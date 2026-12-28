@@ -21,7 +21,8 @@ local PIECES = 4 -- a yard of line near the body is drawn in this many
 local RECHECK = 0.5 -- seconds between asking which continent we are on
 local STALE = 0.1 -- seconds after which the ground line's last place for the player is old
 
-local Line = { BLUE = { 0.10, 0.65, 1 } } -- the glow's colour, which the map's route shares
+-- BLUE is the glow's colour, which the map's route shares; opacity and thickness are fractions of the line's own
+local Line = { BLUE = { 0.10, 0.65, 1 }, opacity = 1, thickness = 1 }
 Navi.Line = Line
 
 function Line.hidden() return false end
@@ -781,6 +782,21 @@ local function Near_body()
 	return Off_body((x1 + x2) / 2, (y1 + y2) / 2) <= reach
 end
 
+-- what the two strips are painted with, read from Line once a frame: half widths, strengths, and the core's colour
+local glowHalf, coreHalf, glowAlpha, coreAlpha, paleR, paleG, paleB
+
+-- a part of the colour as the core has it at rest: paler, such that the default blue's 0.10 is 0.35 and 0.65 is 0.85
+local function Pale(c)
+	if c < 0.65 then return 0.35 + (c - 0.10) * (0.50 / 0.55) end
+	return 0.85 + (c - 0.65) * (0.15 / 0.35)
+end
+
+local function Style()
+	glowHalf, coreHalf = GLOW * Line.thickness, CORE * Line.thickness
+	glowAlpha, coreAlpha = 0.30 * Line.opacity, 0.85 * Line.opacity
+	paleR, paleG, paleB = Pale(BLUE[1]), Pale(BLUE[2]), Pale(BLUE[3])
+end
+
 -- the two strips between the sections, which lie about t of the way from sample i to the next, mid yards along
 local function Paint(i, t, mid, from, to, feet, now)
 	local heights = path.ground or path.z
@@ -801,12 +817,14 @@ local function Paint(i, t, mid, from, to, feet, now)
 		if fade <= 0 then return end
 	end
 	local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
-	Strip(1, GLOW, BLUE[1], BLUE[2], BLUE[3], 0.30 * fade)
-	Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
+	Strip(1, glowHalf, BLUE[1], BLUE[2], BLUE[3], glowAlpha * fade)
+	Strip(2, coreHalf, paleR + (1 - paleR) * pulse, paleG + (1 - paleG) * pulse, paleB + (1 - paleB) * pulse,
+		coreAlpha * fade)
 end
 
 local function Ribbon(segment, fraction, feet, now)
 	Line.feet = feet -- the height the line is drawn from
+	Style()
 	local arc, last = path.arc, path.stretch[segment].stop
 	local at = arc[segment]
 	if fraction > 0 then at = at + fraction * (arc[segment + 1] - at) end

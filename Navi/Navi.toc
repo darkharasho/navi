@@ -74,3 +74,5 @@ Line.lua
 Map.lua
 Minimap.lua
 Core.lua
+Settings.lua
+Button.lua
