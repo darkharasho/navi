@@ -29,7 +29,7 @@ client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WAR
 local Secret = {} -- arithmetic on these errors, as in the game
 local secret = false
 -- client.secret(true) hides everything; client.secret("facing") only that kind of value:
--- position, facing, zoom, marker, waypoint, quest, form, cursor or speed
+-- position, facing, zoom, marker, waypoint, quest, form, cursor, speed or radius
 local function S(v, kind)
 	if v ~= nil and (secret == true or secret == kind) then return setmetatable({}, Secret) end
 	return v
@@ -429,7 +429,10 @@ function GameTooltip:GetOwner() return self.owner end
 ---------------------------------------------------------------- the player
 function GetPlayerFacing() return S(client.player.facing % (2 * pi), "facing") end
 function GetCameraZoom() return S(client.camera.zoom, "zoom") end
-function GetCVar(name) if name == "cameraFov" then return "90" end end
+function GetCVar(name)
+	if name == "cameraFov" then return "90" end
+	if name == "rotateMinimap" then return client.rotateMinimap and "1" or "0" end
+end
 function UnitRace() return client.race, client.race, client.raceID end
 function IsMounted() return client.mounted end
 function GetShapeshiftFormID() return S(client.form, "form") end
@@ -651,7 +654,15 @@ C_Item = {
 }
 C_MountJournal = { GetMountIDs = function() return {} end, GetMountInfoByID = function() end }
 C_QuestLog = { GetQuestObjectives = function() end, GetTitleForQuestID = function() end, IsComplete = function() return false end }
-C_Minimap = { IsInsideQuestBlob = function() return false end }
+-- the minimap: what it shows is set by client.viewRadius (yards), client.rotateMinimap and client.minimapShape
+client.viewRadius, client.rotateMinimap, client.minimapShape = 100, false, nil
+Minimap = CreateFrame("Frame")
+Minimap:SetSize(140, 140)
+C_Minimap = {
+	IsInsideQuestBlob = function() return false end,
+	GetViewRadius = function() return S(client.viewRadius, "radius") end,
+}
+function GetMinimapShape() return client.minimapShape or "ROUND" end
 C_NamePlate = { GetNamePlates = function() return {} end }
 C_TaxiMap = { GetAllTaxiNodes = function() return {} end, ShouldMapShowTaxiNodes = function() return false end }
 

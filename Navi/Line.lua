@@ -19,6 +19,7 @@ local BEHIND = 0.25 -- the part of its strength the line keeps behind the body
 local BESIDE = 0.8 -- yards over which a spot goes from nearer than the character to beyond them
 local PIECES = 4 -- a yard of line near the body is drawn in this many
 local RECHECK = 0.5 -- seconds between asking which continent we are on
+local STALE = 0.1 -- seconds after which the ground line's last place for the player is old
 
 local Line = { BLUE = { 0.10, 0.65, 1 } } -- the glow's colour, which the map's route shares
 Navi.Line = Line
@@ -70,6 +71,7 @@ local revision
 local progress -- index of the sample the player is at
 local absent -- the continent the path was found to have nothing on
 local searched -- when the whole path was last searched for a player who had left it
+local reached, located -- yards along the path of the place nearest the player, and when the ground line found it
 local continent, checked
 
 -- heights for points without one, from the neighbours that have one; false where none do
@@ -874,25 +876,41 @@ local function Swap(x, y, now)
 	end
 end
 
-function Line.Draw(x, y, feet, now)
-	used = 0
-	local distance
+-- finds the player on the path: the continent, the segment and fraction of it nearest them, and the yards to it
+local function Locate(x, y, now)
 	if coming then Swap(x, y, now) end
 	if path then Grow() end
+	reached = nil
 	local map = path and Usable(x) and Usable(y) and Usable(now) and Continent(now)
 	local i = map and Track(map, x, y)
-	if i then
-		local segment, fraction
-		segment, fraction, distance = Nearest(i, x, y)
-		-- the window only follows; after a short cut the player may be somewhere else along the path altogether
-		if distance > LOST and (not searched or now - searched >= SEARCH_EVERY or now < searched) then
-			searched = now
-			local found, least = Search(map, x, y, progress, REJOIN)
-			if found and distance - least >= GAIN then
-				progress = found
-				segment, fraction, distance = Nearest(found, x, y)
-			end
+	if not i then return end
+	local segment, fraction, distance = Nearest(i, x, y)
+	-- the window only follows; after a short cut the player may be somewhere else along the path altogether
+	if distance > LOST and (not searched or now - searched >= SEARCH_EVERY or now < searched) then
+		searched = now
+		local found, least = Search(map, x, y, progress, REJOIN)
+		if found and distance - least >= GAIN then
+			progress = found
+			segment, fraction, distance = Nearest(found, x, y)
 		end
+	end
+	reached = path.arc[segment]
+	if fraction > 0 then reached = reached + fraction * (path.arc[segment + 1] - reached) end
+	return map, segment, fraction, distance
+end
+
+-- How far along the path of that revision the player is, in yards: what the ground line found, or looked for here
+-- while it is not being drawn. Nothing until the line has that path.
+function Line.At(x, y, now, wanted)
+	if not (located and now - located >= 0 and now - located < STALE) then Locate(x, y, now) end
+	if not coming and revision == wanted then return reached end
+end
+
+function Line.Draw(x, y, feet, now)
+	used = 0
+	local map, segment, fraction, distance = Locate(x, y, now)
+	located = now
+	if map then
 		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
 		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
 			if Terrain and Terrain.Has(map) then
@@ -928,6 +946,7 @@ end
 local function Clear()
 	coming = nil
 	path, revision, progress, absent, searched, checked = nil, nil, nil, nil, nil, nil
+	reached, located = nil, nil
 	Line.Hide()
 end
 

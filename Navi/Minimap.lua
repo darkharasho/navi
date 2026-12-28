@@ -1,0 +1,280 @@
+-- The route on the minimap: the walk ahead as a line, a dot where it ends and one at the next stop. Drawn on a frame
+-- of our own over the minimap, so the game's blips and arrow cannot be drawn above it; a gap is left for the arrow.
+local _, Navi = ...
+
+local Engine, Trip, Camera, Line = Navi.Engine, Navi.Trip, Navi.Camera, Navi.Line
+local Usable = Engine.Usable
+
+local abs, max, min, sqrt, sin, cos = math.abs, math.max, math.min, math.sqrt, math.sin, math.cos
+
+-- in the minimap's units
+local THICK, EDGE = 2.5, 4.5 -- the line, and the dark edge under it
+local DOT, RIM = 6, 9
+local ARROW = 7 -- radius left clear round the player's arrow
+local EVERY = 1 / 30 -- seconds between redraws at most
+local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local DRAWN = { walking = true, waiting = true, planning = true }
+
+local Small = {}
+Navi.Minimap = Small
+
+local frame = CreateFrame("Frame", nil, Minimap)
+frame:SetAllPoints(Minimap)
+frame:SetFrameLevel(Minimap:GetFrameLevel() + 1) -- under other addons' pins and buttons
+Small.frame = frame
+
+local edges, cores, used, shown = {}, {}, 0, 0
+local since = 0
+-- yards along the path to each of its points, as the ground line counts them
+local measured, along = nil, {}
+-- what the drawing was made from
+local drawn = {}
+-- this drawing: the player, the turn, pixels a yard, and the half size of the face and whether it is square
+local px, py, turnCos, turnSin, halfW, halfH, square
+local scale = { x = 1, y = 1 }
+
+local function Dot()
+	local dot = {
+		rim = frame:CreateTexture(nil, "OVERLAY", nil, 1),
+		middle = frame:CreateTexture(nil, "OVERLAY", nil, 2),
+	}
+	for texture, size in pairs({ [dot.rim] = RIM, [dot.middle] = DOT }) do
+		texture:SetTexture(CIRCLE)
+		texture:SetSize(size, size)
+		texture:Hide()
+	end
+	dot.rim:SetVertexColor(1, 1, 1, 1)
+	return dot
+end
+local goalDot, stopDot = Dot(), Dot()
+Small.goal, Small.stop = goalDot, stopDot
+
+local function HideDot(dot)
+	dot.rim:Hide()
+	dot.middle:Hide()
+end
+
+local function HideLines(first)
+	for i = first, shown do
+		edges[i]:Hide()
+		cores[i]:Hide()
+	end
+	shown = first - 1
+end
+
+local function Clear()
+	HideLines(1)
+	HideDot(goalDot)
+	HideDot(stopDot)
+	drawn.path, drawn.x = nil, nil
+end
+
+local function Stroke(pool, layer, x1, y1, x2, y2, thick, r, g, b, a)
+	local line = pool[used]
+	if not line then
+		line = frame:CreateLine(nil, layer)
+		pool[used] = line
+	end
+	line:SetThickness(thick)
+	line:SetColorTexture(r, g, b, a)
+	line:SetStartPoint("CENTER", frame, x1, y1)
+	line:SetEndPoint("CENTER", frame, x2, y2)
+	line:Show()
+end
+
+local function Piece(x1, y1, x2, y2)
+	used = used + 1
+	local blue = Line.BLUE
+	Stroke(edges, "BACKGROUND", x1, y1, x2, y2, EDGE, 0, 0, 0, 0.6)
+	Stroke(cores, "ARTWORK", x1, y1, x2, y2, THICK, blue[1], blue[2], blue[3], 1)
+end
+
+-- where a segment is within the circle of this radius about the centre, as fractions of the way along it
+local function Within(x, y, dx, dy, radius)
+	local a, b = dx * dx + dy * dy, x * dx + y * dy
+	local root = b * b - a * (x * x + y * y - radius * radius)
+	if a <= 0 or root <= 0 then return end
+	root = sqrt(root)
+	return (-b - root) / a, (-b + root) / a
+end
+
+-- the part of a segment on the face, less what would cover the arrow
+local function Segment(x1, y1, x2, y2)
+	local dx, dy = x2 - x1, y2 - y1
+	local from, to = 0, 1
+	local w, h = halfW - EDGE / 2, halfH - EDGE / 2
+	if square then
+		if dx ~= 0 then
+			local a, b = (-w - x1) / dx, (w - x1) / dx
+			from, to = max(from, min(a, b)), min(to, max(a, b))
+		elseif abs(x1) > w then
+			return
+		end
+		if dy ~= 0 then
+			local a, b = (-h - y1) / dy, (h - y1) / dy
+			from, to = max(from, min(a, b)), min(to, max(a, b))
+		elseif abs(y1) > h then
+			return
+		end
+	else
+		-- an oval, should an addon stretch the minimap
+		local a, b = Within(x1 / w, y1 / h, dx / w, dy / h, 1)
+		if not a then return end
+		from, to = max(from, a), min(to, b)
+	end
+	if to - from <= 1e-6 then return end
+	local a, b = Within(x1, y1, dx, dy, ARROW)
+	if not a or b <= from or a >= to then
+		return Piece(x1 + dx * from, y1 + dy * from, x1 + dx * to, y1 + dy * to)
+	end
+	if a - from > 1e-6 then Piece(x1 + dx * from, y1 + dy * from, x1 + dx * a, y1 + dy * a) end
+	if to - b > 1e-6 then Piece(x1 + dx * b, y1 + dy * b, x1 + dx * to, y1 + dy * to) end
+end
+
+-- a world point from the centre of the minimap: right and up
+local function Place(x, y)
+	local north, west = x - px, y - py
+	return (north * turnSin - west * turnCos) * scale.x, (north * turnCos + west * turnSin) * scale.y
+end
+
+local function Measure(path)
+	measured = path
+	local length = 0
+	for i, p in ipairs(path) do
+		local q = path[i - 1]
+		if q and q.map == p.map then length = length + sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2) end
+		along[i] = length
+	end
+end
+
+-- the walk from `at` yards along it, the first piece starting at the player
+local function Walk(path, map, at, reach)
+	local started = false
+	local xLow, xHigh, yLow, yHigh = px - reach, px + reach, py - reach, py + reach
+	for i = 2, #path do
+		local p, q = path[i - 1], path[i]
+		if p.map == map and q.map == map and along[i] > at then
+			local x, y = p.x, p.y
+			if along[i - 1] < at then
+				local t = (at - along[i - 1]) / (along[i] - along[i - 1])
+				x, y = x + (q.x - x) * t, y + (q.y - y) * t
+			end
+			if not started then
+				started = true
+				Segment(0, 0, Place(x, y))
+			end
+			if not (x > xHigh and q.x > xHigh or x < xLow and q.x < xLow or y > yHigh and q.y > yHigh
+				or y < yLow and q.y < yLow) then
+				local x1, y1 = Place(x, y)
+				Segment(x1, y1, Place(q.x, q.y))
+			end
+		end
+	end
+end
+
+local function Mark(dot, map, on, x, y)
+	if on == map then
+		local right, up = Place(x, y)
+		local w, h = halfW - RIM / 2, halfH - RIM / 2
+		local inside
+		if square then
+			inside = abs(right) <= w and abs(up) <= h
+		else
+			inside = (right / w) ^ 2 + (up / h) ^ 2 <= 1
+		end
+		if inside then
+			local blue = Line.BLUE
+			dot.middle:SetVertexColor(blue[1], blue[2], blue[3], 1)
+			dot.rim:SetPoint("CENTER", frame, "CENTER", right, up)
+			dot.middle:SetPoint("CENTER", frame, "CENTER", right, up)
+			dot.rim:Show()
+			dot.middle:Show()
+			return
+		end
+	end
+	HideDot(dot)
+end
+
+-- the dock, flight master or the like that the walk is leading to
+local function Stop()
+	local plan, index = Engine.Plan()
+	local leg = plan and plan.legs[index]
+	if leg and leg.mode == "walk" then leg = plan.legs[index + 1] end
+	if leg and leg.mode ~= "walk" and leg.mode ~= "teleport" then return leg.from end
+end
+
+local function Draw()
+	local s = Trip.Snapshot()
+	if not DRAWN[s.state] then return Clear() end
+	local map, x, y = Camera.Player()
+	local radius, width, height = C_Minimap.GetViewRadius(), Minimap:GetWidth(), Minimap:GetHeight()
+	local facing = 0
+	if GetCVar("rotateMinimap") == "1" then facing = GetPlayerFacing() end
+	if not (x and Usable(map) and Usable(radius) and Usable(width) and Usable(height) and Usable(facing))
+		or radius <= 0 or width <= 2 * RIM or height <= 2 * RIM then
+		return Clear()
+	end
+	local shape = GetMinimapShape and GetMinimapShape() == "SQUARE" or false
+	local at = s.path and Line.At(x, y, GetTime(), s.revision) or 0
+	local goal, stop = s.goal, s.state ~= "planning" and Stop() or nil
+	local stopMap, stopX, stopY = stop and stop.map, stop and stop.x, stop and stop.y
+	local blue = Line.BLUE
+	local r, g, b = blue[1], blue[2], blue[3]
+	if x == drawn.x and y == drawn.y and map == drawn.map and facing == drawn.facing and radius == drawn.radius
+		and width == drawn.width and height == drawn.height and shape == drawn.shape and at == drawn.at
+		and s.path == drawn.path and goal == drawn.goal and stopMap == drawn.stopMap and stopX == drawn.stopX
+		and stopY == drawn.stopY and r == drawn.r and g == drawn.g and b == drawn.b then
+		return
+	end
+	drawn.x, drawn.y, drawn.map, drawn.facing, drawn.radius = x, y, map, facing, radius
+	drawn.width, drawn.height, drawn.shape, drawn.at = width, height, shape, at
+	drawn.path, drawn.goal, drawn.stopMap, drawn.stopX, drawn.stopY = s.path, goal, stopMap, stopX, stopY
+	drawn.r, drawn.g, drawn.b = r, g, b
+
+	px, py, turnCos, turnSin, square = x, y, cos(facing), sin(facing), shape
+	halfW, halfH = width / 2, height / 2
+	scale.x, scale.y = halfW / radius, halfH / radius
+
+	used = 0
+	if s.path then
+		if s.path ~= measured then Measure(s.path) end
+		-- a square face shows further into its corners than the view's radius
+		Walk(s.path, map, at, radius * 1.5)
+	end
+	HideLines(used + 1)
+	shown = used
+	Mark(goalDot, map, goal.map, goal.x, goal.y)
+	Mark(stopDot, map, stopMap, stopX, stopY)
+end
+
+local function OnUpdate(_, elapsed)
+	since = since + elapsed
+	if since < EVERY - 1e-6 then return end
+	since = 0
+	local ok, problem = pcall(Draw)
+	if not ok then Navi.Fail("minimap", problem) end
+end
+
+local function On()
+	local settings = NaviDB and NaviDB.settings
+	return not settings or settings.minimap ~= false
+end
+
+local function Refresh()
+	if On() and DRAWN[Trip.Snapshot().state] then
+		since = EVERY -- drawn on the next frame
+		frame:SetScript("OnUpdate", OnUpdate)
+	else
+		frame:SetScript("OnUpdate", nil)
+		Clear()
+	end
+end
+
+function Small.Show(on)
+	NaviDB = NaviDB or {}
+	NaviDB.settings = NaviDB.settings or {}
+	NaviDB.settings.minimap = on and true or false
+	Refresh()
+end
+
+Trip.OnChange(Refresh)
