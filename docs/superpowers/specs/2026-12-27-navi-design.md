@@ -46,12 +46,17 @@ no trip is running, or if the line visibly slides over the ground in normal play
 4. **Act.** When something other than walking is needed, one line of text appears near the top centre of the screen,
    with a second smaller line only for a wait time. Examples:
    - `Take the boat to Theramore` / `leaves in about 2 min`
-   - `Talk to the flight master and fly to Crossroads`
+   - `Right-click the flight master` / `flying to Crossroads`
    - `Use your Hearthstone`
 
    It appears within about 40 yards of the boarding place, or at once when no walk is needed. The line leads all the
    way to the dock, tower or flight master. If no departure has been observed, leave the wait out rather than guess.
-   Text only: Navi does not click, cast or book flights **(call)**.
+   Navi does not cast or use items for the player **(call)**; the Hearthstone step is text only.
+
+   **Flights are automatic (owner asked for this).** The game does not let an addon open a flight master from afar or
+   click one, so the player right-clicks them once. Navi then picks "show me where I can fly" if there is a chat
+   window, and takes the trip's flight at once. Only when the trip's next step is a flight; holding Shift while
+   clicking skips it. Upstream's `Transport/Taxi.lua` (`autoTaxi`) does exactly this and is the reference.
 5. **Ride.** During a flight or crossing there is no ground line; the text says where you are going
    (`Flying to Crossroads`). The line returns on landing.
 6. **Stray.** More than about 15 yards off the route, Navi replans from where you are. The old line stays until the
@@ -66,7 +71,8 @@ trip resumes outside. While dead, everything hides until the character is alive 
 When it cannot help, the text line says so plainly and goes away after a few seconds: `I can't find a way there`, or
 `I can't draw the line here, follow the map`. A click on ground nobody can reach goes to the nearest reachable spot.
 
-**Flights on day one (call).** The game only reveals which flight points a character has when a flight master's map is
+**Flights on day one (call).** If OpenMap is installed, first import the flight points it has already saved for this
+character (`OpenMapCharDB`, `flightsKnown`, keyed by point name; import only, never write). Otherwise: The game only reveals which flight points a character has when a flight master's map is
 open. Until Navi has seen one, it plans without flights, and on a trip long enough for a flight to matter it says
 `Open any flight master's map once so I can use your flights`. It replans when that happens. It never assumes flights.
 
