@@ -13,6 +13,9 @@ local SAME = 2 -- yards the game may move the body's place on telling it again
 local STRAY, AGAIN = 15, 3 -- yards off the walk that call for another, and seconds between searches
 local ELSEWHERE = 30 -- yards from where no way was found before looking again
 local FLOOR = 4 -- yards the walking floor may be from the terrain and still be the ground
+local CLOSE = 60 -- yards from the body within which a wrong height for it puts the line far off the ground
+local PER_YARD = 7 -- and how many more for each yard it may be wrong by, which looks as wrong
+local APART = 3 -- yards between the floors where it lies from which it cannot be told which it lies on
 
 local Corpse = {}
 Navi.Corpse = Corpse
@@ -55,10 +58,37 @@ local function Told()
 	end
 end
 
--- The height of the body over the feet of a ghost at a spot, or nothing where the ground is not known. The line knows
--- the feet best, off the ground too, while it is drawn.
+-- The height the body lies at, as far as known, and the yards from it within which that is not sure enough: the game
+-- tells its place on the map only, so there may be another floor over or under it, and in water it may lie on the bed.
+local function Height(goal)
+	if goal.settled then return goal.height, goal.unsure end
+	local floors, pending, wet = Engine.Floors(goal.map, goal.x, goal.y)
+	local terrain, built = Terrain.Height(goal.map, goal.x, goal.y), nil
+	local low, high = terrain or math.huge, terrain or -math.huge
+	for _, z in ipairs(floors) do
+		-- the floors of buildings, where Navi has them, are finer than the walking map
+		local fine, known
+		if Terrain.Floor then fine, known = Terrain.Floor(goal.map, goal.x, goal.y, z) end
+		if known then z, built = fine, fine end
+		low, high = math.min(low, z), math.max(high, z)
+	end
+	local one = high - low <= APART
+	goal.height = one and built or terrain or floors[1]
+	if not one then
+		goal.unsure = math.max(CLOSE, PER_YARD * math.max(high - goal.height, goal.height - low))
+	else
+		goal.unsure = (pending or wet) and CLOSE or 0
+	end
+	goal.settled = not pending
+	return goal.height, goal.unsure
+end
+
+-- The height of the body over the feet of a ghost at a spot, or nothing where it is not known well enough to draw by
+-- from there. The line knows the feet best, off the ground too, while it is drawn.
 local function Rise(goal, map, x, y)
-	local body, terrain, floor = Terrain.Height(goal.map, goal.x, goal.y), Terrain.Height(map, x, y), Engine.Feet(map, x, y)
+	local body, unsure = Height(goal)
+	if (x - goal.x) ^ 2 + (y - goal.y) ^ 2 < unsure ^ 2 then return end
+	local terrain, floor = Terrain.Height(map, x, y), Engine.Feet(map, x, y)
 	if not (body and (terrain or floor)) then return end
 	local feet = floor and not (terrain and math.abs(floor - terrain) <= FLOOR) and floor or terrain
 	if Line.feet and math.abs(Line.feet - feet) <= FLOOR then feet = Line.feet end
@@ -180,8 +210,10 @@ function Check()
 	Follow()
 end
 
--- puts the line away until the next death; whether there was one
+-- Puts the line away until the next death. False when there is none to speak of; within reach of the body, where it is
+-- only out of sight, nothing is done.
 function Corpse.Dismiss()
+	if way and near then return true end
 	if not shown then return false end
 	dismissed = true
 	End()

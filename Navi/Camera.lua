@@ -757,7 +757,15 @@ function Camera.Restore(saved)
 		local uiMap, x, y = PlainPoint(C_Map.GetUserWaypoint())
 		if not uiMap then return end
 		local pin = saved and saved.pinMap and { uiMap = saved.pinMap, x = saved.pinX, y = saved.pinY }
-		if not (Marked(x, y) or pin and Matches(pin, uiMap, x, y)) then return end
+		if not (Marked(x, y) or pin and Matches(pin, uiMap, x, y)) then
+			-- the player's own: only the quest let go for them is still to come back
+			if saved and Quest() == 0 then
+				held = saved
+				Restore(false)
+				held = nil
+			end
+			return
+		end
 	elseif not saved then
 		return
 	end

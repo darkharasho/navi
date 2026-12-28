@@ -28,7 +28,8 @@ local drawn -- a copy of the path's points, to tell a new path from the same one
 local active, goal, ticker, queued, starting
 local searching -- set while there is nothing to draw yet
 local lost -- set while a walk cannot be drawn
-local fighting -- set by a pick made in combat, until the fight ends
+local fighting -- set by a pick made in combat, or by living again in one, until the fight ends
+local waited -- the trip stood still when last looked at
 local stop -- the dock or flight master you came near and have not yet left
 local docked -- the boat, zeppelin or tram step whose stop you have reached and not yet left
 local held -- set while the words are too new to change
@@ -330,8 +331,10 @@ end
 local function Look()
 	if Paused() then
 		Ride.Reset()
+		waited = true
 		return "paused"
 	end
+	if waited then waited, fighting = nil, InCombatLockdown() end
 	local plan, index = Engine.Plan()
 	local flying = UnitOnTaxi("player")
 	local ride, was, how = Ride.Update(plan, index, Usable(flying) and flying)
@@ -351,6 +354,7 @@ local function Look()
 		fighting = nil
 	end
 	local busy, problem = Engine.Status()
+	local old = shown.goal == goal and shown.path or nil -- one to somewhere else is never shown for this trip
 	local leg = plan and plan.legs[index]
 	-- once at the stop, you may walk about it or the deck: whatever is planned from there, no line leads off it
 	if leg and SHIPS[leg.mode] and Within(leg.from, AWAY) then
@@ -365,7 +369,7 @@ local function Look()
 	if not leg then
 		if problem then return "failed" end
 		-- the path being replaced stays until its replacement can be drawn
-		if shown.path then return "walking", shown.path end
+		if old then return "walking", old end
 		return "planning"
 	end
 	if leg.mode ~= "walk" then
@@ -377,7 +381,7 @@ local function Look()
 	if Drawable(leg) then
 		path, lost = leg.walkPoints, nil
 	elseif busy then
-		path = shown.path
+		path = old
 	end
 	local ride = plan.legs[index + 1]
 	-- with no stop reached, as when the trip starts aboard, only the walk itself tells
