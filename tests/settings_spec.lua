@@ -97,10 +97,11 @@ local function widgets()
 end
 
 -- a fresh session, with what was saved before it
-local function session(saved, combat)
+local function session(saved, combat, affecting)
 	client = dofile("tests/client.lua")
 	widgets()
 	client.combat = combat or false
+	if affecting then UnitAffectingCombat = function() return true end end
 	NaviDB, NaviSettingsFrame, LibDBIcon10_Navi, OmniGrid = saved, nil, nil, nil
 	Navi = client.login()
 	Settings, Line, Camera = Navi.Settings, Navi.Line, Navi.Camera
@@ -233,7 +234,18 @@ case("the panel: words, order, tooltips, defaults", function()
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
 		control("CheckButton", "Hide in combat"), control("CheckButton", "Friend of Fishes"), control("Button", "Reset") }
-	for i = 2, #order do assert(order[i].point[3] < order[i - 1].point[3] or order[i].point[5] < order[i - 1].point[5], "order " .. i) end
+	for i, c in ipairs(order) do
+		is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)
+		is(c.point[2], p, "anchored to the panel " .. i)
+		if i > 1 then assert(c.point[5] < order[i - 1].point[5], "order " .. i) end
+	end
+end)
+
+case("it opens right of the middle, off the line ahead", function()
+	session()
+	local p = panel()
+	is(p.point[1] .. " " .. p.point[3], "LEFT CENTER")
+	assert(p.point[4] >= 180 and p.point[5] == 0, "over the line: " .. p.point[4])
 end)
 
 case("Escape and the X close it, and where it was put is kept", function()
@@ -301,6 +313,27 @@ case("damaged saves fall back to the defaults", function()
 		panel()
 		Settings.Set("opacity", 50)
 		is(Settings.Get("opacity"), 50)
+	end
+end)
+
+case("after a reload in a fight, before lockdown says so", function()
+	session({ settings = { hideInCombat = true } }, false, true)
+	is(Camera.overlay:GetAlpha(), 0)
+	fight(false)
+	is(Camera.overlay:GetAlpha(), 1)
+end)
+
+case("a NaviDB that is no table is the defaults, and the engine is set up all the same", function()
+	for _, damaged in ipairs({ 7, true, "nonsense" }) do
+		session(damaged)
+		defaults()
+		is(NaviPathData.ns.db.arrivalDistance, 8, tostring(damaged))
+		is(NaviPathData.ns.db.followRoads, true)
+		local b = LibDBIcon10_Navi
+		b.scripts.OnDragStart(b)
+		b.scripts.OnUpdate(b, 0.1)
+		b.scripts.OnDragStop(b)
+		is(type(NaviDB.button), "number")
 	end
 end)
 
