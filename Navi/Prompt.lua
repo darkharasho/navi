@@ -263,7 +263,7 @@ end
 
 -- a few seconds of a made-up instruction, unless a real one is up
 function Prompt.Sample()
-	if standing then return end
+	if standing or flash then return end
 	local this = { text = "Take the boat to Menethil Harbor", sub = "leaves in about 2 min",
 		info = { kind = "boat", yards = 35, leaves = GetTime() + 110, period = 180, next = "Then: walk to Thelsamar" } }
 	sample = this
