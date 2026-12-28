@@ -71,6 +71,7 @@ client.maps = {
 	[1429] = { continent = 0, north = -8000, west = 1500, size = 3000 },
 	[1430] = { continent = 1, north = 7000, west = 2000, size = 4000 },
 }
+client.placeless = false -- set where the game gives the player no place at all, as in a dungeon
 client.parents = {} -- by map, the one it is part of
 local function ToWorld(uiMap, mx, my)
 	local m = client.maps[uiMap]
@@ -105,6 +106,7 @@ end
 
 C_Map = {
 	GetBestMapForUnit = function()
+		if client.placeless then return end
 		return S(client.uiMap or MapAt(client.player.map, client.player.x, client.player.y), "position")
 	end,
 	GetMapPosFromWorldPos = function(continent, world, uiMap)
@@ -125,7 +127,7 @@ C_Map = {
 		return client.maps[uiMap].continent, Vector(x, y)
 	end,
 	GetPlayerMapPosition = function(uiMap)
-		if not client.maps[uiMap] then return end
+		if client.placeless or not client.maps[uiMap] then return end
 		local mx, my = ToMap(uiMap, client.player.x, client.player.y)
 		return Vector(S(mx, "position"), S(my, "position"))
 	end,
@@ -751,6 +753,7 @@ function geterrorhandler() return function(message) error(message, 0) end end
 -- the player's own speed, which a transport adds nothing to
 function GetUnitSpeed() return S(client.player.speed or 0, "speed"), 7 end
 function UnitPosition()
+	if client.placeless then return end
 	return S(client.player.x, "position"), S(client.player.y, "position"), 0, S(client.player.map, "position")
 end
 function UnitClass() return client.class, client.class end

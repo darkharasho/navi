@@ -349,6 +349,31 @@ case("alive again in a fight: no line until it is over, and the usual words", fu
 	end
 end)
 
+case("out of a dungeon alive and in a fight: the line in hand is there, and no words about the fight", function()
+	start()
+	h.place(at(0, 0))
+	local goal = trip(at(400, 0))
+	assert(quads() > 0)
+	client.instance, client.instanceID, client.placeless = true, STOCKADE, true
+	client.fire("PLAYER_ENTERING_WORLD")
+	run(3)
+	is(snap().state, "paused")
+	client.combat = true
+	client.fire("PLAYER_REGEN_DISABLED")
+	client.instance, client.instanceID, client.placeless = false, 0, false
+	client.fire("PLAYER_ENTERING_WORLD")
+	run(3)
+	is(snap().goal, goal)
+	is(snap().state, "walking")
+	assert(words() ~= AFTER_FIGHT, AFTER_FIGHT)
+	assert(quads() > 0, "no line")
+	client.combat = false
+	client.fire("PLAYER_REGEN_ENABLED")
+	run(3)
+	is(snap().state, "walking")
+	clean()
+end)
+
 case("alive again in a fight within reach of the body: the same", function()
 	start()
 	local goal = trip(at(-700, 100))

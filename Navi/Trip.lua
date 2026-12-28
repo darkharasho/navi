@@ -29,7 +29,7 @@ local active, goal, ticker, queued, starting
 local searching -- set while there is nothing to draw yet
 local lost -- set while a walk cannot be drawn
 local fighting -- set by a pick made in combat, or by living again in one, until the fight ends
-local waited -- the trip stood still when last looked at
+local waited -- you have been dead since the trip was last under way
 local stop -- the dock or flight master you came near and have not yet left
 local docked -- the boat, zeppelin or tram step whose stop you have reached and not yet left
 local held -- set while the words are too new to change
@@ -331,7 +331,7 @@ end
 local function Look()
 	if Paused() then
 		Ride.Reset()
-		waited = true
+		if Engine.Down() then waited = true end
 		return "paused"
 	end
 	if waited then waited, fighting = nil, InCombatLockdown() end
