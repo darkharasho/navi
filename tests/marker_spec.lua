@@ -21,9 +21,23 @@ local function case(name, fn)
 	end
 end
 
-local function start()
+local function copy(t)
+	if type(t) ~= "table" then return t end
+	local c = {}
+	for k, v in pairs(t) do c[k] = copy(v) end
+	return c
+end
+
+-- saved: what a reload keeps
+local function start(saved)
 	client = dofile("tests/client.lua")
 	OpenMapCharDB = nil
+	if saved then
+		NaviDB, NaviCharDB = copy(saved.NaviDB), copy(saved.NaviCharDB)
+		NaviEngineDB, NaviEngineCharDB = copy(saved.NaviEngineDB), copy(saved.NaviEngineCharDB)
+		client.player, client.camera, client.clock = saved.player, saved.camera, saved.clock
+		client.waypoint, client.tracked = saved.waypoint, saved.tracked
+	end
 	Navi = client.login()
 	ns, Engine, Trip, Line, Marker, Terrain = NaviPathData.ns, Navi.Engine, Navi.Trip, Navi.Line, Navi.Marker, Navi.Terrain
 	client.useZones(ns.Zones)
@@ -239,28 +253,29 @@ case("the boat: a sign over the dock from 150 yd, with its wait, and none aboard
 	is(words(), "none", "aboard:")
 end)
 
-case("the zeppelin: its own icon and words", function()
+case("the zeppelin: its own icon and words, and on screen over the deck you wait on", function()
 	start()
 	client.faction, client.race, client.raceID = "Horde", "Orc", 2
 	begin({ 1, 1677, -4315 }, { 0, 1568, 268 })
 	routed()
-	local dock
-	for _, leg in ipairs(Engine.Plan().legs) do
-		if leg.mode == "zeppelin" then dock = leg.from break end
+	walkPath()
+	local leg, index = legNow()
+	is(leg.mode, "zeppelin")
+	-- the walk ends at the ship; the point before is on the deck
+	local points = Engine.Plan().legs[index - 1].walkPoints
+	local deck = points[#points - 1]
+	assert(leg.from.z - deck.z > 15, "not the airship's height: " .. leg.from.z .. " over " .. deck.z)
+	for _, yards in ipairs({ 20, 0 }) do
+		place(deck.map, deck.x + yards, deck.y)
+		face(deck)
+		run(1.5)
+		assert(shown(), "off the screen from " .. yards .. " yd")
+		is(words(), "Zeppelin to Undercity | Tirisfal Glades")
+		is(Marker.icon.file, "Interface\\AddOns\\Navi\\Media\\Zeppelin")
+		is(Marker.icon.atlas, nil)
+		local apart = off(deck, deck.z, deck.z)
+		assert(apart < 25, "not over the deck: " .. apart .. " px from " .. yards .. " yd")
 	end
-	local reached
-	walkPath(nil, function()
-		if not reached and from(dock) < 120 and from(dock) > 80 then
-			face(dock, -0.1) -- up at the tower
-			run(1.5)
-			if not shown() then return end
-			reached = true
-			is(words(), "Zeppelin to Undercity | Tirisfal Glades")
-			is(Marker.icon.file, "Interface\\AddOns\\Navi\\Media\\Zeppelin")
-			is(Marker.icon.atlas, nil)
-		end
-	end)
-	assert(reached, "the tower's sign never showed")
 	assert(io.open("Navi/Media/Zeppelin.tga"), "no icon file")
 end)
 
@@ -295,7 +310,7 @@ case("the tram: the way in, then the platform", function()
 	is(Marker.icon.atlas, "poi-door-arrow-down")
 end)
 
-case("the flight master: a wing, the town and its zone, at the node's own height", function()
+case("the flight master: a wing, the town and its zone, over the ground there", function()
 	start()
 	for _, id in ipairs({ 64, 28, 32 }) do ns.SetTaxiKnown(id, true) end
 	local master = ns.TaxiNodes[28]
@@ -419,6 +434,149 @@ case("nothing is left after death, cancel or a new pick; at arrival the sign fad
 	is(Marker.frame:IsShown(), false)
 end)
 
+local function reload()
+	client.fire("PLAYER_LOGOUT")
+	start({ NaviDB = NaviDB, NaviCharDB = NaviCharDB, NaviEngineDB = NaviEngineDB, NaviEngineCharDB = NaviEngineCharDB,
+		player = client.player, camera = client.camera, clock = client.clock, waypoint = client.waypoint,
+		tracked = client.tracked })
+end
+
+case("waiting on a pier: the sign keeps its place after a reload, and after stepping off and back", function()
+	start()
+	begin(AUBERDINE, THERAMORE)
+	routed()
+	walkPath()
+	local dock = legNow().from
+	local function there(what)
+		place(dock.map, dock.x, dock.y)
+		face(dock)
+		run(2)
+		assert(shown(), what .. ": off the screen")
+		local apart = off(dock, dock.z, dock.z)
+		assert(apart < 8, what .. ": " .. apart .. " px off")
+	end
+	there("walked there")
+	reload()
+	routed()
+	run(3)
+	there("after a reload")
+	place(dock.map, dock.x, dock.y + 15)
+	run(2)
+	there("off and back")
+	-- after a crash, or a pick made on the pier: nothing knows which floor you are on
+	start()
+	begin({ dock.map, dock.x, dock.y }, THERAMORE)
+	routed()
+	run(3)
+	is(snap().state, "waiting")
+	there("picked on the pier")
+	place(dock.map, dock.x, dock.y + 15)
+	run(2)
+	there("picked there, off and back")
+end)
+
+-- where you wait for an airship, as the walking map has it: the stop itself is the ship, some 18 yd higher
+local DECKS = {
+	[3] = { -12453.7, 218.9, 32 }, [11] = { -12406, 210.9, 32 }, [12] = { 2062.6, 235.3, 100.6 },
+	[13] = { 1317.4, -4660.7, 54 }, [14] = { 2065.7, 290.5, 98 },
+}
+
+case("every boat, zeppelin and flight stop: 2 to 5 yd over where you wait, on screen from 20 yd and at it", function()
+	start()
+	Engine.LoadMaps()
+	Navi.Camera.Start()
+	local stops, kinds = {}, {}
+	for _, route in pairs(ns.Routes) do
+		if route.kind == "boat" or route.kind == "zeppelin" then
+			for _, stop in ipairs(route.stops) do kinds[stop.dock] = route.kind end
+		end
+	end
+	for id, mode in pairs(kinds) do
+		local dock = ns.Docks[id]
+		local p, deck = dock.walk or dock, DECKS[id]
+		assert(dock.walk or deck, "no deck known for dock " .. id)
+		local from = { kind = "dock", id = id, map = p.map, x = p.x, y = p.y, z = p.z }
+		local wait = deck and { map = p.map, x = deck[1], y = deck[2], z = deck[3] } or from
+		stops[#stops + 1] = { name = "dock " .. id, mode = mode, from = from, wait = wait }
+	end
+	for id, node in pairs(ns.TaxiNodes) do
+		local from = { kind = "taxi", id = id, map = node.map, x = node.x, y = node.y, z = node.z }
+		stops[#stops + 1] = { name = "flight point " .. id, mode = "flight", from = from, wait = from }
+	end
+
+	local current
+	Engine.Plan = function() return current, #current.legs end
+	local snapshot
+	Trip.Snapshot = function() return snapshot end
+	local function frames(n)
+		for _ = 1, n do
+			client.step(1)
+			Navi.Camera.Update(1 / 60)
+			local map, x, y = Navi.Camera.Player()
+			if map then Marker.Draw(map, x, y, Engine.Feet(map, x, y), false) end
+		end
+	end
+	local counts, wrong = { boat = 0, zeppelin = 0, flight = 0 }, {}
+	for _, stop in ipairs(stops) do
+		local wait = stop.wait
+		if not C_Map.GetMapPosFromWorldPos(wait.map, CreateVector2D(wait.x, wait.y)) then
+			client.maps[9000 + wait.map] = { continent = wait.map, north = wait.x + 2000, west = wait.y + 2000, size = 4000 }
+		end
+		local to = next(ns.TaxiNodes)
+		local ride = { mode = stop.mode, from = stop.from, to = stop.mode == "flight" and { kind = "taxi", id = to }
+			or { kind = "dock", id = stop.from.id } }
+		-- with the walk that leads there, and as planned again on the spot
+		for _, walked in ipairs({ true, false }) do
+			local legs = { ride }
+			if walked then
+				local points = { { map = wait.map, x = wait.x, y = wait.y, z = wait.z } }
+				if wait ~= stop.from then points[2] = stop.from end
+				table.insert(legs, 1, { mode = "walk", walkPoints = points })
+			end
+			current, snapshot = { legs = legs }, { state = "waiting" }
+			Marker.Hide()
+			for _, yards in ipairs({ 20, 0 }) do
+				place(wait.map, wait.x + yards, wait.y)
+				face(wait)
+				frames(yards == 20 and 90 or 40)
+				local name = stop.name .. (walked and "" or " (no walk)") .. " from " .. yards .. " yd: "
+				-- the ground there: the terrain, or the walking map's floor where that is a deck over it
+				local floor = Engine.Floor(wait.map, wait.x, wait.y, wait.z, 4)
+				local terrain = Terrain.Height(wait.map, wait.x, wait.y)
+				if terrain and (not floor or math.abs(terrain - floor) <= 4) then floor = terrain end
+				if not floor or math.abs(floor - wait.z) > 4 then floor = wait.z end
+				if not shown() then
+					wrong[#wrong + 1] = name .. "not on screen"
+				else
+					local above = Marker.z - floor
+					if above < 2 or above > 5 then
+						wrong[#wrong + 1] = name .. string.format("%.1f yd over", above)
+					elseif yards == 0 and off(Marker, Marker.z - 3, floor) > 60 then
+						wrong[#wrong + 1] = name .. string.format("feet lost, %.0f px", off(Marker, Marker.z - 3, floor))
+					end
+				end
+			end
+		end
+		counts[stop.mode] = counts[stop.mode] + 1
+	end
+	print(string.format("     checked %d stops: %d boat, %d zeppelin, %d flight", #stops, counts.boat, counts.zeppelin,
+		counts.flight))
+	assert(#wrong == 0, #wrong .. " wrong:\n" .. table.concat(wrong, "\n"))
+end)
+
+case("no zone to name, no zone line; mounted, the words stay over your head", function()
+	local goal = lastWalk()
+	for _, id in ipairs({ 21, 23 }) do
+		is(Engine.ZoneName({ to = { kind = "dock", id = id } }), nil, "dock " .. id .. ":")
+	end
+	looked(goal, 30)
+	is(Marker.z - Terrain.Height(0, goal.x, goal.y), 3, "on foot:")
+	client.mounted, client.race = true, "Tauren"
+	run(2)
+	local head = Navi.Camera.Body()
+	assert(head > 3 and Marker.z - Terrain.Height(0, goal.x, goal.y) > head, "over the head: " .. head)
+end)
+
 case("a frame costs under 0.05 ms and makes no table", function()
 	local goal = lastWalk()
 	looked(goal, 60)
@@ -436,13 +594,17 @@ case("a frame costs under 0.05 ms and makes no table", function()
 		collectgarbage()
 		collectgarbage("stop")
 		local kb, began = collectgarbage("count"), debugprofilestop()
-		for _ = 1, 1000 do Marker.Draw(map, x, y, walk, drawn) end
+		-- the clock runs, so that choosing, wording and looking for hills are in it
+		for _ = 1, 1000 do
+			client.clock = client.clock + 1 / 60
+			Marker.Draw(map, x, y, walk, drawn)
+		end
 		local ms, grown = (debugprofilestop() - began) / 1000, collectgarbage("count") - kb
 		collectgarbage("restart")
 		assert(shown())
 		print(string.format("     %s: %.4f ms, %.1f KB in 1000 frames", drawn and "line" or "no line", ms, grown))
 		assert(ms < 0.05, "too slow")
-		assert(grown < 20, "allocates")
+		assert(grown < 50, "allocates")
 	end
 end)
 

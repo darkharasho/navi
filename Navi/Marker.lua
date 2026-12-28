@@ -6,7 +6,8 @@ local abs, max, min, sqrt, floor = math.abs, math.max, math.min, math.sqrt, math
 local Camera, Line, Engine, Trip, Terrain, Air = Navi.Camera, Navi.Line, Navi.Engine, Navi.Trip, Navi.Terrain, Navi.Air
 
 local RANGE, FADE_OVER = 150, 15 -- yards from the spot the sign shows, and over which it fades in
-local ABOVE = 3 -- yards over the spot
+local ABOVE, HIGHEST = 3, 5 -- yards over the spot: as a rule, and at most, to clear a rider's head
+local AT_STOP = 60 -- yards around a dock or a flight master where the floor under your feet is taken to be its
 local FULL, SMALLEST = 20, 0.6 -- yards at which it is full size, and the least it shrinks to
 local CLOSE, GONE = 5, 2 -- yards within which the icon fades away, to leave the character in view
 local NEAR = 0.6 -- yards in front of the camera below which nothing is drawn
@@ -15,10 +16,12 @@ local CHOOSE, WORDS, LOOK = 0.2, 0.5, 0.1 -- seconds between choosing a sign, wo
 local FLOOR = 4 -- yards the walking floor may be from the terrain and still be the ground
 local DOORWAY = 8 -- yards the middle of a doorway may be over its floor
 local TRAM = 369
+local ROOF = 30 -- yards of terrain over a stop beyond which it is indoors or below ground
 local ICON = 24 -- pixels
 
-local Marker = {}
+local Marker = {} -- x, y, z: where in the world the sign stands, when shown
 Navi.Marker = Marker
+local Usable = Engine.Usable
 
 local RIDE = { boat = "Boat to ", zeppelin = "Zeppelin to ", tram = "Tram to ", flight = "Fly to ",
 	portal = "Portal to ", passage = "Go through to " }
@@ -57,6 +60,7 @@ local function Art(mode)
 	local name = ATLAS[mode]
 	if mode == "flight" then
 		local side = UnitFactionGroup("player")
+		side = Usable(side) and side
 		name = "taxinode_" .. ((side == "Alliance" or side == "Horde") and side:lower() or "neutral")
 	end
 	if art == (name or mode) then return end
@@ -116,11 +120,11 @@ local function Choose(s)
 		local plan, index = Engine.Plan()
 		local legs = plan and plan.legs
 		if legs and legs[index] then
-			local ride
+			local ride, at
 			for i = index, #legs do
 				local mode = legs[i].mode
 				if mode ~= "walk" and mode ~= "lift" then
-					ride = legs[i]
+					ride, at = legs[i], i
 					break
 				end
 			end
@@ -128,7 +132,9 @@ local function Choose(s)
 				if RIDE[ride.mode] then
 					local place = Engine.PlaceName(ride)
 					if place and place ~= "" and place ~= UNKNOWN then
-						nextKind, nextLeg, point = "ride", ride, ride.from
+						local before = legs[at - 1]
+						nextKind, nextLeg = "ride", ride
+						point = Engine.WaitingSpot(ride, before and before.mode == "walk" and before or nil)
 					end
 				end
 			elseif index == #legs and legs[index].mode == "walk" then
@@ -154,14 +160,39 @@ local function Ground()
 	return spot.z or feet
 end
 
+local function Swimming()
+	local swimming = IsSwimming and IsSwimming()
+	return Usable(swimming) and swimming
+end
+
+-- Your floor by the dock or flight master you wait for, out of the water: the ground where that is level with it, and
+-- its own floor where the terrain is far under a pier or a tower, or is the mountain over a hall.
+local function Stop(map, x, y, walk, terrain)
+	if kind ~= "ride" or not (spot.kind == "dock" or spot.kind == "taxi") then return end
+	if spot.map ~= map or (spot.x - x) ^ 2 + (spot.y - y) ^ 2 > AT_STOP ^ 2 or Swimming() then return end
+	local over = terrain and terrain - spot.z
+	-- a little over the stop is a hillside, and the terrain is right
+	if over and abs(over) <= FLOOR then
+		-- a walking map's floor well off the terrain is a deck over it
+		return walk and abs(walk - spot.z) <= FLOOR and abs(walk - terrain) > FLOOR and walk or terrain
+	end
+	if over and over > 0 and over <= ROOF then return end
+	local floor = Engine.Floor(map, x, y, spot.z, FLOOR)
+	-- the walking map may know only the water or ground below
+	return floor and abs(floor - spot.z) <= FLOOR and floor or spot.z
+end
+
 -- the player's feet while no line is drawn, which is what knows them otherwise
 local function Stand(map, x, y, walk, now)
 	-- looked for again only on moving, and now and then
 	if x ~= atX or y ~= atY or chosen == now or not under then
 		atX, atY = x, y
 		local terrain = Terrain.Height(map, x, y)
+		local stop = Stop(map, x, y, walk, terrain)
 		local near = walk or under or feet
-		if terrain and (not near or abs(terrain - near) <= FLOOR) then
+		if stop then
+			under = stop
+		elseif terrain and (not near or abs(terrain - near) <= FLOOR) then
 			under = terrain
 		elseif near then
 			-- a deck, a pier or a tower: the floor that goes on from the one you were on
@@ -206,12 +237,15 @@ function Marker.Draw(map, x, y, walk, drawn, fading)
 		height = Ground()
 		Words()
 	end
-	local z = height + ABOVE
+	local tall = Camera.Body()
+	local z = height + max(ABOVE, min(HIGHEST, tall + 0.5))
 	local sx, sy, depth = Camera.View(spot.x, spot.y, z - feet)
 	if depth < NEAR then return frame:Hide() end
 	sx, sy = Camera.Screen(sx, sy, depth)
 	local wide, tall = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
-	if not (sx >= 0 and sx <= wide and sy >= 0 and sy <= tall) then return frame:Hide() end
+	if not (Usable(wide) and Usable(tall) and sx >= 0 and sx <= wide and sy >= 0 and sy <= tall) then
+		return frame:Hide()
+	end
 
 	if not looked or now - looked >= LOOK or now < looked then
 		looked = now
@@ -231,6 +265,7 @@ function Marker.Draw(map, x, y, walk, drawn, fading)
 		end
 	end
 	local scale = max(SMALLEST, min(1, sqrt(FULL / max(away, 1))))
+	Marker.x, Marker.y, Marker.z = spot.x, spot.y, z
 	frame:SetScale(scale)
 	frame:SetPoint("BOTTOM", Camera.overlay, "BOTTOMLEFT", sx / scale, sy / scale)
 	frame:SetAlpha(shade * min(1, (RANGE - away) / FADE_OVER))
