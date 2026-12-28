@@ -68,7 +68,10 @@ local function TryPick(uiMap, x, y)
 	local now = GetTime()
 	if now == picked then return end
 	picked = now
-	if OnMarker() then return Trip.Cancel() end
+	if OnMarker() then
+		if not Navi.Quests.Cancel() then Trip.Cancel() end
+		return
+	end
 	if not (Usable(uiMap) and Usable(x) and Usable(y)) then return end
 	local map, wx, wy = Engine.MapPoint(uiMap, x, y)
 	if map then Trip.Start({ map = map, x = wx, y = wy }) end

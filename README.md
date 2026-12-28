@@ -13,6 +13,18 @@ A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and f
 
 The line is drawn over the picture, so it does not hide behind buildings, trees or characters.
 
+## Follow my quests
+
+Turn it on in the settings, or right-click the Navi button on the minimap (off until you do, and remembered for each
+character). Navi then draws the way to your next quest objective, or to whom a finished quest is handed in: the quest
+you have focused if there is one, otherwise the nearest among those you watch. It stays with that objective until it is
+done, lets the line go while you are there, and moves on to the next by itself. Your own Alt-click comes first; when
+you get there, the quests take over again. To stop, right-click the button again or type `/navi` while a quest line is
+drawn.
+
+Places come from [Questie](https://github.com/Questie/Questie) when you have it, and otherwise from the game's own
+quest markers.
+
 ## Settings
 
 Click the Navi button on the minimap, or type `/navi settings`. Drag the button to move it round the minimap.

@@ -43,6 +43,11 @@ function Trip.Active()
 	return active == true
 end
 
+-- the destination of the trip under way, the very table it was started with
+function Trip.Goal()
+	return active and goal or nil
+end
+
 function Trip.Snapshot()
 	return shown
 end
