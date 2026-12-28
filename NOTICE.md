@@ -19,7 +19,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   upstream's paint, as its cracked ground is painted with its road texture. `Navi_Maps/RoadEdges.lua` is not
   upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
 - Town streets are changed (2026-12-28). The bake patches upstream's `tools/bake_road_coverage.lua` so that, inside the
-  town boxes listed in `tools/import_engine.py`, a floor over water counts as road in full, water never counts as road,
+  boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as road in full (but keeps its recorded trail's level outside Darnassus and Thunder
+  Bluff), water never counts as road,
   and in Darnassus and Thunder Bluff (whose paving is painted) a recorded trail off the paint counts a third. The boxes
   are also written to `Navi_Maps/RoadEdges.lua`, and between two places in one town `Routing/Path.lua` draws a walk
   along streets up to 2.5 times the plain walk's cost, not 1.6.

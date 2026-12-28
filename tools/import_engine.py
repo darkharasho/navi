@@ -1301,23 +1301,24 @@ def solid_roads(cells, zone_cells, nav):
     return b"\n".join(lines)
 
 
-# The towns' streets. Upstream knows a capital's only from the trails players were recorded walking, which count a third,
+# The towns' streets. The road data changes in the towns marked decks (not Auberdine, where it moved the line nearer a
+# pier's edge); every town here takes its streets further out of the way (TOWN_STRETCH). Upstream knows a capital's only from the trails players were recorded walking, which count a third,
 # two thirds or whole by how many walked there, so the line wove between them. In town:
 #   - where the terrain itself has the paving painted (paved), the paint is the street and a trail beside it, over
 #     grass, counts a third. Elsewhere the trails are the streets and keep their levels, which holds a line to the middle
-#   - a deck over water (bridge, pier, canal walk) is whole road
+#   - a deck over water (bridge, pier, canal walk) is whole road, unless its recorded trail already says how much
 #   - water is never road
 # Boxes are world yards: map, then the south, east, north and west edges.
 TOWNS = """
-	{ "Stormwind", 0, -9180, 260, -8250, 1200 },
-	{ "Ironforge", 0, -5150, -1400, -4550, -700 },
-	{ "Undercity", 0, 1200, -20, 1950, 700 },
-	{ "Orgrimmar", 1, 1350, -4850, 2100, -4100 },
-	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true },
-	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true },
+	{ "Stormwind", 0, -9180, 260, -8250, 1200, decks = true },
+	{ "Ironforge", 0, -5150, -1400, -4550, -700, decks = true },
+	{ "Undercity", 0, 1200, -20, 1950, 700, decks = true },
+	{ "Orgrimmar", 1, 1350, -4850, 2100, -4100, decks = true },
+	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true, decks = true },
+	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true, decks = true },
 	{ "Goldshire", 0, -9720, -220, -9200, 300 },
-	{ "Lakeshire", 0, -9560, -2510, -9040, -1990 },
-	{ "Astranaar", 1, 2530, -610, 3050, -90 },
+	{ "Lakeshire", 0, -9560, -2510, -9040, -1990, decks = true },
+	{ "Astranaar", 1, 2530, -610, 3050, -90, decks = true },
 	{ "Auberdine", 1, 6130, 260, 6650, 780 },
 	{ "Crossroads", 1, -700, -2900, -180, -2380 },
 """
@@ -1358,7 +1359,7 @@ return function(Grid, map, trails)
      '''			local val, z = Grid.grid(st, k), st.z[k]
 			for cell = 0, st.C * st.C - 1 do
 				local town = townOf(k, cell)
-				if town then
+				if town and town.decks then
 					local floors, water = { cell }, nil
 					local sibling = at[-(cell + 1)]
 					while sibling and at[sibling + 1] == cell do
@@ -1375,7 +1376,7 @@ return function(Grid, map, trails)
 						if val[node + 1] == 2 then
 							nodes[node] = painted > 0 and 0 or nodes[node] and 0
 						elseif val[node + 1] == 1 and water and z[node + 1] > water then
-							nodes[node] = 63
+							nodes[node] = not town.paved and nodes[node] and nodes[node] > 0 and nodes[node] or 63
 						elseif val[node + 1] == 1 and nodes[node] and nodes[node] > 0 then
 							nodes[node] = painted > 0 and math.max(painted, nodes[node]) or town.paved and 21 or nodes[node]
 						end
