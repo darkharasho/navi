@@ -4,7 +4,8 @@ A World of Warcraft: Forever addon (client 1.60.1, interface 16001). Pick a spot
 ground to it, including flights, boats, zeppelins, the tram, portals and the Hearthstone.
 
 "Owner" below means the person this is for. Points marked **(call)** were chosen by the author of this document, not
-by the owner.
+by the owner. What the owner asked for while playing is under "Added since"; where it differs from the first version
+below, it wins.
 
 ## Why
 
@@ -21,7 +22,7 @@ the product, and having nothing to learn matters as much as the line.
 
 ## Non-goals (first version)
 
-- Quest guides, nearby services, farming routes, multiple stops, corpse runs, dungeons and raids.
+- Quest guides (what to do and in which order), nearby services, farming routes, multiple stops, dungeons and raids.
 - An arrow, compass, step list or tracker section.
 - An API for other addons, and translations. Text is English.
 - Publishing. It is built for the owner to use; keep it publishable, but do not release it as part of this work.
@@ -31,6 +32,29 @@ the product, and having nothing to learn matters as much as the line.
 The owner asked for a settings icon: one small, plain panel with nothing to learn, opened by a round minimap button
 (`LibDBIcon10_Navi`, so Omni gathers it) or `/navi settings`. It has: prefer roads, line color, opacity, thickness,
 hide in combat, Friend of Fishes (long swims; off, so Navi tells people to swim off) and Reset. Changes show at once.
+
+It also has: show on minimap, Follow my quests, show the way to your body, and the look of the top message.
+
+## Added since
+
+Asked for by the owner while playing the first version, 2026-12-27 and 28.
+
+- **Roads.** On by default and strongly preferred, most of all in towns: a street may be up to 1.6 times as long there.
+  Never at the price of a jump the plain walk doesn't make. Routes are smoothed and kept to the middle of streets,
+  piers and bridges; staying on a deck matters more than turning less.
+- **Real floors.** The walking maps are too coarse for stairs, bridges and docks, so `Navi_Maps/Floors` holds floor
+  heights worked out from the owner's own game files (`tools/import_floors.py`). Numbers only, none of the game's
+  models or names. The line keeps still when the player jumps or climbs.
+- **Signs.** One floats at the next boarding place and says where the ride goes, so the player learns the docks.
+  Another marks the end.
+- **Minimap.** The route shows there too.
+- **Top message.** A card instead of plain text, in four looks (Fairy by default, Plaque, GPS, Floating words). It
+  stays clear of the game's zone and error text.
+- **Follow my quests.** Off by default; right-click the minimap fairy. Leads to the focused quest, else the nearest
+  watched one, then to its hand-in. Places come from Questie when it is there, else from the game. The player's own
+  trip always comes first and the quests resume after it.
+- **The way back to the body.** On by default. After release the line leads straight to the body, over water. Where the
+  height at the body is unsure, only the map and minimap lead near it. The trip resumes once alive.
 
 ## Anti-goals
 
@@ -72,7 +96,7 @@ no trip is running, or if the line visibly slides over the ground in normal play
    `/navi` with no trip prints the one-sentence instruction.
 
 A trip survives `/reload` and logging out: it replans on login. In a dungeon or raid the line and text hide, and the
-trip resumes outside. While dead, everything hides until the character is alive again.
+trip resumes outside. While dead, the way back to the body takes the trip's place (see "Added since").
 
 When it cannot help, the text line says so plainly and goes away after a few seconds: `I can't find a way there`, or
 `I can't draw the line here, follow the map`. A click on ground nobody can reach goes to the nearest reachable spot.
@@ -118,7 +142,7 @@ collide if Shortest Path Forever were also installed.
 
 ## Structure
 
-Two folders in one download: `Navi` (code) and `Navi_Maps` (about 40 MB of walking, road and terrain data, loaded on
+Two folders in one download: `Navi` (code) and `Navi_Maps` (about 77 MB of walking, road, terrain and floor data, loaded on
 the first trip so idle play costs almost no memory). Upstream's data files write to their own addon's private table, so
 the copy script also points them at one table shared by both folders. The small transport and flight tables needed for
 background learning stay in `Navi`.
@@ -131,7 +155,14 @@ background learning stay in `Navi`.
 | `Engine` | Copied upstream files plus the adapter. One entry: plan from the player to a place; returns ordered legs | `Navi_Maps` |
 | `Trip` | The state machine: planning, walking, waiting, riding, arrived; replanning; saving | `Engine` |
 | `Map` | Alt-click, destination marker, route on the world map | `Trip` |
-| `Prompt` | The one line of text | `Trip` |
+| `Prompt` | The message at the top, in four looks | `Trip` |
+| `Minimap` | The route on the minimap | `Trip` |
+| `Marker` | Signs over boarding places and the end | `Camera`, `Trip` |
+| `Ride`, `Air`, `Flights` | Noticing boats, lifts, flights and jumps; buying the trip's flight | game API |
+| `Floors` | Heights of stairs, bridges and docks | `Navi_Maps` |
+| `Corpse` | The way back to the body | `Camera`, `Trip` |
+| `Quests`, `QuestSources` | Which quest place is next; where places come from | `Trip`, Questie or the game |
+| `Settings`, `Button`, `Icons` | The panel, the minimap fairy, the pictures | |
 
 A leg is `{ mode, seconds, from, to, points, wait }`. `points` exist for walks only, each with map, x, y and height.
 Everything outside `Engine` uses only this shape and never touches upstream internals.
