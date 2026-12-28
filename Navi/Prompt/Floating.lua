@@ -7,7 +7,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 local LEAST, RULE = 440, 420
 local TITLE, DETAIL = 29, 17
-local DIAMOND, CANVAS, CENTRE = 36, 62, 31 -- the diamond's side, its texture, and its middle below the top
+local CANVAS, CENTRE = 62, 31 -- the diamond's texture, and its middle below the top
 local HEAD = 55 -- the title's top: under the diamond
 local OUTLINE = "OUTLINE"
 
