@@ -52,6 +52,7 @@ function ns.IsPlayerJourney() return true end
 ---------------------------------------------------------------- Navi.Engine
 local listeners = {}
 local leg -- the step last reported
+local ended -- why the trip just ended, until it can be reported
 
 local function Changed(reason)
 	for _, fn in ipairs(listeners) do
@@ -65,8 +66,26 @@ end)
 
 hooksecurefunc(ns, "JourneyReplanned", function() Changed("route") end)
 
+-- A listener may start the next trip, so an end is reported only once the engine is done with the old one.
+local function Ended()
+	local reason = ended
+	ended = nil
+	-- the last thing upstream does to end a trip may have been part of planning it, which yields between frames
+	local thread, main = coroutine.running()
+	if thread and not main then
+		C_Timer.After(0, function()
+			if not ns.JourneyGoal() then Changed(reason) end
+		end)
+	else
+		Changed(reason)
+	end
+end
+
 hooksecurefunc(ns, "RefreshTracker", function()
-	if not ns.JourneyGoal() then return end
+	if not ns.JourneyGoal() then
+		if ended then Ended() end
+		return
+	end
 	local _, index = ns.JourneyPlan()
 	local reason = index == leg and "times" or "leg"
 	leg = index
@@ -75,11 +94,12 @@ end)
 
 hooksecurefunc(ns, "JourneyChanged", function(goal, reason)
 	leg = 1
-	if goal then
-		Changed("route")
-	else
-		Changed(reason == "arrived" and "arrived" or "cleared")
-	end
+	ended = not goal and (reason == "arrived" and "arrived" or "cleared") or nil
+end)
+
+-- not from JourneyChanged: at that point the plan is still the old trip's
+hooksecurefunc(ns, "StartJourney", function()
+	if ns.JourneyGoal() then Changed("route") end
 end)
 
 function Engine.OnChange(fn)
@@ -91,7 +111,10 @@ function Engine.Go(point)
 end
 
 function Engine.Clear()
+	-- a trip saved before a reload may still be waiting to start
+	ns.ForgetKeptJourney()
 	if ns.JourneyGoal() then ns.ClearJourney() end
+	if ns.charDB then ns.charDB.journey = nil end
 end
 
 function Engine.Goal()
@@ -142,9 +165,9 @@ function Engine.Project(point, uiMapID)
 end
 
 local mapsLoaded
+local afterCombat -- waits to load the maps asked for in combat
 
-function Engine.LoadMaps()
-	if mapsLoaded then return true end
+local function Load()
 	if not C_AddOns.LoadAddOn("Navi_Maps") then return false end
 	mapsLoaded = true
 	-- a journey planned without the maps keeps the walks it had to guess, unless its search starts over
@@ -154,4 +177,20 @@ function Engine.LoadMaps()
 		ns.StartJourney(goal)
 	end
 	return true
+end
+
+-- Loading the maps stalls the game for a moment, so it waits out combat: false then, and they load when it ends
+-- if a trip is on.
+function Engine.LoadMaps()
+	if mapsLoaded then return true end
+	if not InCombatLockdown() then return Load() end
+	if not afterCombat then
+		afterCombat = CreateFrame("Frame")
+		afterCombat:SetScript("OnEvent", function(self)
+			self:UnregisterAllEvents()
+			if not mapsLoaded and ns.JourneyGoal() then Load() end
+		end)
+	end
+	afterCombat:RegisterEvent("PLAYER_REGEN_ENABLED")
+	return false
 end

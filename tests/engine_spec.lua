@@ -16,9 +16,13 @@ local function allowed(name)
 		or name:match("^SLASH_NAVI")
 end
 
-local function start()
+-- saved: the character's saved data from the last session
+local function start(saved)
 	client = dofile("tests/client.lua")
-	for name in pairs(_G) do globalsBefore[name] = true end
+	NaviEngineCharDB = saved
+	if not next(globalsBefore) then
+		for name in pairs(_G) do globalsBefore[name] = true end
+	end
 	Navi = client.login()
 	ns, Engine = NaviPathData.ns, Navi.Engine
 	client.useZones(ns.Zones)
@@ -241,12 +245,244 @@ check(Engine.LoadMaps(), "maps did not load")
 plan = go({ 1, 1677, -4315 }, { 0, 1568, 268 })
 check(modes(plan):find("zeppelin"), "Orgrimmar to Undercity: " .. modes(plan))
 
+local atEnd = memory() -- before the sessions below start afresh
+
+---------------------------------------------------------------- trips that follow one another
+local failures = {}
+local function case(name, fn)
+	local ok, problem = pcall(fn)
+	if not ok then
+		failures[#failures + 1] = name
+		print("FAIL " .. name .. ": " .. tostring(problem))
+	end
+end
+
+local ELWYNN = { 0, -9300, 180 } -- on the road between the gates and Goldshire
+
+local function point(p) return { map = p[1], x = p[2], y = p[3] } end
+
+local function run(seconds)
+	for _ = 1, seconds * 60 do client.step(1) end
+end
+
+local function measured()
+	local plan = Engine.Plan()
+	return plan ~= nil and plan.legs[#plan.legs].measured == true
+end
+
+local function session(saved, maps)
+	start(saved)
+	place(GATES)
+	if maps ~= false then check(Engine.LoadMaps(), "maps did not load") end
+end
+
+local function heads(plan, goal)
+	local to = plan.legs[#plan.legs].to
+	return to.x == goal.x and to.y == goal.y
+end
+
+-- the game's Lua answers nil outside a coroutine; luajit may answer with the main thread and true
+local function inCoroutine()
+	local thread, main = coroutine.running()
+	return thread ~= nil and not main
+end
+
+-- on the first report of `reason`, starts a trip to B; the player then walks there
+local function chain(reason, first, finish)
+	local chained, inPlanner, arrived = false, false, 0
+	Engine.OnChange(function(r)
+		if r == "arrived" then arrived = arrived + 1 end
+		if r == "arrived" or r == "cleared" then inPlanner = inPlanner or inCoroutine() end
+		if r == reason and not chained then
+			chained = true
+			Engine.Go(point(ELWYNN))
+		end
+	end)
+	Engine.Go(point(first))
+	run(3)
+	finish()
+	run(3)
+	check(chained, "no " .. reason .. " report")
+	check(Engine.Goal() and Engine.Goal().x == ELWYNN[2], "the chained trip has no goal")
+	check(ns.IsJourneyGuided(), "the chained trip is not being followed")
+	check(measured() and heads(Engine.Plan(), Engine.Goal()), "the chained trip was not planned")
+	local before = arrived
+	place(ELWYNN)
+	run(3)
+	check(not Engine.Goal() and arrived == before + 1, "the chained trip never arrived")
+	check(not inPlanner, "the end was reported from inside the planner")
+	check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
+end
+
+case("a trip chained from arrived", function()
+	session()
+	chain("arrived", GOLDSHIRE, function() place(GOLDSHIRE) end)
+end)
+
+case("a trip chained from arriving on the spot", function()
+	session()
+	chain("arrived", GATES, function() end)
+end)
+
+case("a trip chained from cleared", function()
+	session()
+	chain("cleared", GOLDSHIRE, function() Engine.Clear() end)
+end)
+
+case("no report pairs a new goal with the old legs", function()
+	session()
+	local wrong, reports = 0, 0
+	Engine.OnChange(function()
+		reports = reports + 1
+		local plan, goal = Engine.Plan(), Engine.Goal()
+		if plan and goal and not heads(plan, goal) then wrong = wrong + 1 end
+	end)
+	Engine.Go(point(GOLDSHIRE))
+	run(3)
+	reports = 0
+	Engine.Go(point(ELWYNN))
+	check(reports > 0, "no report of the new trip")
+	run(3)
+	check(wrong == 0, wrong .. " reports had the old trip's legs")
+	check(measured() and heads(Engine.Plan(), Engine.Goal()), "the new trip was not planned")
+end)
+
+case("the old plan stays while the same goal replans", function()
+	session(nil, false)
+	Engine.Go(point(GOLDSHIRE))
+	run(3)
+	check(Engine.Plan(), "no plan")
+	Engine.Go(point(GOLDSHIRE))
+	check(Engine.Plan(), "the plan was dropped by going there again")
+	run(1)
+	check(Engine.LoadMaps(), "maps did not load")
+	for _ = 1, 600 do
+		check(Engine.Plan() and heads(Engine.Plan(), Engine.Goal()), "the plan was dropped while the maps were read")
+		client.step(1)
+	end
+	check(measured(), "not replanned on the maps")
+end)
+
+local KEPT = { journey = { map = 0, x = GOLDSHIRE[2], y = GOLDSHIRE[3] } }
+local function kept() return { journey = { map = KEPT.journey.map, x = KEPT.journey.x, y = KEPT.journey.y } } end
+
+case("a kept trip comes back", function()
+	session(kept())
+	run(5)
+	check(Engine.Goal() and Engine.Goal().x == GOLDSHIRE[2], "the kept trip did not start: the next case checks nothing")
+end)
+
+case("clear drops the kept trip", function()
+	session(kept())
+	run(1)
+	Engine.Clear()
+	check(ns.charDB.journey == nil, "the trip is still saved")
+	run(5)
+	check(Engine.Goal() == nil, "the kept trip started after clear")
+end)
+
+for _, answer in ipairs({ "false", "nil" }) do
+	case("maps that answer " .. answer, function()
+		session(nil, false)
+		local load = C_AddOns.LoadAddOn
+		C_AddOns.LoadAddOn = function()
+			if answer == "false" then return false, "DISABLED" end
+			return nil, "MISSING"
+		end
+		Engine.Go(point(GOLDSHIRE))
+		check(Engine.LoadMaps() == false, "reported as loaded")
+		run(3)
+		check(Engine.Goal() and Engine.Plan(), "the trip was lost")
+		C_AddOns.LoadAddOn = load
+		check(Engine.LoadMaps() == true, "no second try")
+		run(5)
+		check(measured(), "not replanned on the maps")
+		check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
+	end)
+end
+
+local function combat(on)
+	client.combat = on
+	client.fire(on and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
+end
+
+local function counted()
+	local calls, load = { 0 }, C_AddOns.LoadAddOn
+	C_AddOns.LoadAddOn = function(...)
+		calls[1] = calls[1] + 1
+		return load(...)
+	end
+	return calls
+end
+
+case("maps asked for in combat load when it ends", function()
+	session(nil, false)
+	local calls = counted()
+	Engine.Go(point(GOLDSHIRE))
+	run(1)
+	combat(true)
+	check(Engine.LoadMaps() == false and Engine.LoadMaps() == false, "loaded in combat")
+	run(3)
+	check(calls[1] == 0, "loaded in combat")
+	combat(false)
+	check(calls[1] == 1, "loaded " .. calls[1] .. " times when combat ended")
+	run(5)
+	check(measured(), "the trip did not get the maps")
+end)
+
+case("maps asked for in combat with no trip stay unloaded", function()
+	session(nil, false)
+	local calls = counted()
+	combat(true)
+	check(Engine.LoadMaps() == false, "loaded in combat")
+	combat(false)
+	check(calls[1] == 0, "loaded with no trip")
+	check(Engine.LoadMaps() == true and calls[1] == 1, "not loaded on asking again")
+end)
+
+case("start, replace and cancel in quick succession", function()
+	session()
+	reasons = {}
+	Engine.Go(point(GOLDSHIRE))
+	Engine.Go(point(ELWYNN))
+	Engine.Clear()
+	run(3)
+	check(not Engine.Goal() and not Engine.Plan() and not ns.IsJourneyGuided(), "something outlived the cancel")
+	check(reasons[#reasons] == "cleared", "last report " .. tostring(reasons[#reasons]))
+	Engine.Go(point(GOLDSHIRE))
+	client.step(1)
+	Engine.Clear()
+	Engine.Go(point(GOLDSHIRE))
+	client.step(1)
+	Engine.Go(point(ELWYNN))
+	run(5)
+	check(Engine.Goal().x == ELWYNN[2] and measured() and heads(Engine.Plan(), Engine.Goal()), "the last trip was not planned")
+	place(ELWYNN)
+	run(3)
+	check(not Engine.Goal() and reasons[#reasons] == "arrived", "the last trip never arrived")
+	check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
+end)
+
+case("a trip started in combat", function()
+	session()
+	combat(true)
+	Engine.Go(point(GOLDSHIRE))
+	check(Engine.Goal(), "no goal")
+	run(5)
+	check(not measured() and Engine.Status() == true, "planned in combat")
+	combat(false)
+	run(5)
+	check(measured() and Engine.Status() == false, "not planned after combat")
+	place(GOLDSHIRE)
+	run(3)
+	check(not Engine.Goal(), "never arrived")
+	check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
+end)
+
 ---------------------------------------------------------------- budget, silence and globals
 table.sort(times)
 local p95, worst = times[math.ceil(#times * 0.95)], times[#times]
 check(p95 <= 3, "planning takes " .. p95 .. " ms a frame at the 95th percentile")
-
-local atEnd = memory()
 
 _G.print = print
 check(#printed == 0, "the engine wrote to chat: " .. tostring(printed[1] and printed[1][1]))
@@ -259,6 +495,7 @@ for _, name in ipairs(newGlobals) do
 	check(not name:find("ShortestPathForever"), "global " .. name)
 end
 
+check(#failures == 0, #failures .. " cases failed")
 print(string.format("engine: planning p95 %.2f ms, worst %.1f ms a frame over %d frames; memory %.1f MB at login"
 	.. " (%.1f MB over the client), maps add %.1f MB, %.1f MB after the trips",
 	p95, worst, #times, atLogin, atLogin - base, withMaps - mapless, atEnd))

@@ -224,9 +224,12 @@ UIParent, WorldFrame, SlashCmdList = New(), New(), {}
 function hooksecurefunc(object, name, hook)
 	assert(type(object[name]) == "function", "hooksecurefunc: no function " .. tostring(name))
 	local original = object[name]
+	local function after(args, ...)
+		hook(unpack(args, 1, args.n))
+		return ...
+	end
 	object[name] = function(...)
-		original(...)
-		hook(...)
+		return after({ n = select("#", ...), ... }, original(...))
 	end
 end
 
