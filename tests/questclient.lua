@@ -231,7 +231,12 @@ function h.start(options)
 	local saved = options.saved or {}
 	NaviDB, NaviCharDB = copy(saved.NaviDB), copy(saved.NaviCharDB)
 	NaviEngineDB, NaviEngineCharDB = copy(saved.NaviEngineDB), copy(saved.NaviEngineCharDB)
-	client.quests, client.watches = options.quests or {}, options.watches or {}
+	client.quests, client.watches = options.quests or {}, options.watches
+	-- the game watches what is accepted, until the player says otherwise
+	if not client.watches then
+		client.watches = {}
+		for i, q in ipairs(client.quests) do client.watches[i] = q.id end
+	end
 	client.hidden = function()
 		local secret
 		client.secret(true)

@@ -573,6 +573,9 @@ function Engine.MapPoint(uiMapID, x, y)
 	if Usable(wx) and Usable(wy) then return map, wx, wy end
 end
 
+-- the zones there are, by map ID
+function Engine.ZoneMaps() return ns.Zones end
+
 function Engine.Project(point, uiMapID)
 	return ns.ProjectToMap(point, uiMapID)
 end

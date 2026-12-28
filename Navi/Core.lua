@@ -257,6 +257,9 @@ end)
 SLASH_NAVI1 = "/navi"
 SlashCmdList.NAVI = function(message)
 	if (message or ""):lower():match("^%s*settings%s*$") then return Navi.Settings.Open() end
+	local ran, place = pcall(function() return Navi.Coords.Go(message or "") end)
+	if not ran then return Navi.Fail("coordinates", place) end
+	if place then return end
 	if Navi.Corpse.Dismiss() then return end
 	if not Trip.Active() then return print(INSTRUCTION) end
 	local ok, problem = pcall(function()

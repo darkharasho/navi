@@ -252,7 +252,7 @@ local function Build()
 	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
 	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
 	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
-	Checkbox("followQuests", "Follow my quests", "Draws the way to your next quest objective.", -270)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -270)
 	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -298)
 	Styles(-330)
 
