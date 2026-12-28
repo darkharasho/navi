@@ -862,6 +862,546 @@ Path.Unroaded = Unroaded
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
 
+-- A drawn corner sharper than this is rounded into an arc of joints no sharper than the second, leaving each leg at
+-- most this many yards before the corner and passing at most this far inside it. A turn back on itself is kept.
+local ROUND_JOINT, ROUND_STEP, ROUND_REACH, ROUND_DEPTH, ROUND_MOST = math.rad(25), math.rad(22), 8, 2, math.rad(160)
+
+-- The node a drawn point at height z stands on.
+local function under(st, x, y, z)
+	local k, cell = locate(st, x, y)
+	if not k then
+		return nil
+	end
+	local node, gap = standing(st, k, cell, z, x, y)
+	if node and gap <= ZTOL then
+		return k, node
+	end
+end
+
+-- Whether the line through these points can be walked floor to floor, keeping out of water the corner was not in and
+-- of ground a hazard profile charges more than the corner did. Gives each point the height it is walked at.
+local function walkRound(st, P, line, corner)
+	local k, node = under(st, line[1].x, line[1].y, line[1].z)
+	local last = line[#line]
+	local wk, wn = under(st, last.x, last.y, last.z)
+	local ck, cn = under(st, corner.x, corner.y, corner.z or corner.ground)
+	if not (k and wk and ck) then
+		return false
+	end
+	local water, limit = false, P.factor and 1
+	for _, on in ipairs({ { k, node }, { ck, cn }, { wk, wn } }) do
+		water = water or grid(st, on[1])[on[2] + 1] == 2
+		limit = limit and max(limit, P.factor(on[1], on[2]))
+	end
+	for i = 2, #line do
+		local a, b = line[i - 1], line[i]
+		k, node = toward(st, P, k, node, (a.x - st.x0) / st.cs, (a.y - st.y0) / st.cs, (b.x - st.x0) / st.cs,
+			(b.y - st.y0) / st.cs, water, limit, nil, false, i == #line and wk or nil, i == #line and wn or nil)
+		if not k then
+			return false
+		end
+		grid(st, k)
+		b.z = st.z[k][node + 1]
+	end
+	return k == wk and node == wn
+end
+
+-- The points that replace corner b between a and c, or nil when no arc there can be walked.
+local function arc(st, P, a, b, c, bend)
+	local ux, uy, vx, vy = b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y
+	local l1, l2 = sqrt(ux * ux + uy * uy), sqrt(vx * vx + vy * vy)
+	local az, bz, cz = a.z or a.ground, b.z or b.ground, c.z or c.ground
+	if not (az and bz and cz) or math.abs(bend) > ROUND_MOST then
+		return nil
+	end
+	ux, uy, vx, vy = ux / l1, uy / l1, vx / l2, vy / l2
+	local turned = math.abs(bend)
+	local reach = min(l1 / 2, l2 / 2, ROUND_REACH, ROUND_DEPTH / math.tan(turned / 4))
+	-- an arc shorter than this is no rounder than the corner
+	if reach < 1.5 then
+		return nil
+	end
+	for _ = 1, 2 do
+		local function before(d)
+			return { map = b.map, x = b.x - ux * d, y = b.y - uy * d, z = bz + (az - bz) * d / l1 }
+		end
+		local function after(d)
+			return { map = b.map, x = b.x + vx * d, y = b.y + vy * d, z = bz + (cz - bz) * d / l2 }
+		end
+		local first, last = before(reach), after(reach)
+		local line = { before(min(l1, reach + 4)), first }
+		local n = math.ceil(turned / ROUND_STEP)
+		local chord = 2 * reach / math.tan(turned / 2) * math.sin(turned / (2 * n))
+		local x, y, heading = first.x, first.y, math.atan2(uy, ux)
+		for i = 1, n - 1 do
+			local to = heading + (i - 0.5) * bend / n
+			x, y = x + chord * math.cos(to), y + chord * math.sin(to)
+			line[#line + 1] = { map = b.map, x = x, y = y, z = bz }
+		end
+		line[#line + 1] = last
+		line[#line + 1] = after(min(l2, reach + 4))
+		if walkRound(st, P, line, b) then
+			table.remove(line)
+			table.remove(line, 1)
+			return line
+		end
+		reach = reach / 2
+	end
+end
+
+-- Rounds the drawn line's corners. A corner where that cannot be checked stays, marked sharp; one at a jump or under
+-- cover is left alone.
+local function rounded(st, P, points)
+	local out = { points[1] }
+	local function add(point)
+		local last = out[#out]
+		if (point.x - last.x) ^ 2 + (point.y - last.y) ^ 2 > 0.01 then
+			out[#out + 1] = point
+		end
+	end
+	for i = 2, #points - 1 do
+		local a, b, c = points[i - 1], points[i], points[i + 1]
+		local ux, uy, vx, vy = b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y
+		local bend = math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+		local line
+		if math.abs(bend) > ROUND_JOINT then
+			if not (a.jump or b.jump or a.depth or b.depth or c.depth or a.depthCut or b.depthCut) then
+				line = arc(st, P, a, b, c, bend)
+			end
+			b.sharp = not line or nil
+		end
+		if line then
+			for j, point in ipairs(line) do
+				-- marks the segments that are new geometry: the ones ending on the arc past its first point
+				point.arc = j > 1 or nil
+				add(point)
+			end
+		else
+			out[#out + 1] = b
+		end
+	end
+	if #points > 1 then
+		out[#out + 1] = points[#points]
+	end
+	return out
+end
+
+-- On a pier, a bridge or another walkway with water or a drop on both sides, the drawn line moves to the middle of
+-- what can be walked. The walking data knows that no finer than its cells, so the middle is read across them every few
+-- yards and averaged along the walk. Wider than WIDE yards between its edges, or bounded by what rises from it, ground
+-- is open and the line is left where it is.
+local SPACING, WIDE, LOOK, BLEND, SHIFT, SLACK, PASSES = 4, 34, 12, 15, 12, 3, 3
+
+-- The height of the walking surface at (x, y) within 3 yards of z, dry ground only unless the walk swims there.
+local function floorAt(st, x, y, z, wet)
+	local k, cell = locate(st, x, y)
+	local val = k and grid(st, k)
+	if not val then
+		return nil
+	end
+	local best
+	local node, heights, at = cell, st.z[k], st.at[k]
+	while node do
+		local v = val[node + 1]
+		if v == 1 or wet and v == 2 then
+			local h = heights[node + 1]
+			if math.abs(h - z) <= 3 and (not best or math.abs(h - z) < math.abs(best - z)) then
+				best = h
+			end
+		end
+		node = node == cell and at[-(cell + 1)] or node + 1
+		if node and at[node + 1] ~= cell then
+			node = nil
+		end
+	end
+	return best
+end
+
+-- Whether cell ground past an edge at height z is water or lies well below.
+local function fallsAway(st, x, y, z)
+	local k, cell = locate(st, x, y)
+	local val = k and grid(st, k)
+	if not val then
+		return false
+	end
+	local node, heights, at = cell, st.z[k], st.at[k]
+	while node do
+		if val[node + 1] == 2 or val[node + 1] == 1 and heights[node + 1] < z - 3 then
+			return true
+		end
+		node = node == cell and at[-(cell + 1)] or node + 1
+		if node and at[node + 1] ~= cell then
+			node = nil
+		end
+	end
+	return false
+end
+
+-- How far from (x, y) along (nx, ny) the walkable cells reach, when they end within WIDE at water or a drop.
+local function reach(st, x, y, z, wet, nx, ny)
+	local fx, fy = (x - st.x0) / st.cs, (y - st.y0) / st.cs
+	local sx, sy = nx > 0 and 1 or -1, ny > 0 and 1 or -1
+	local alongX, alongY = nx ~= 0 and st.cs / math.abs(nx) or huge, ny ~= 0 and st.cs / math.abs(ny) or huge
+	local atX = nx ~= 0 and (sx > 0 and floor(fx) + 1 - fx or fx - floor(fx)) * alongX or huge
+	local atY = ny ~= 0 and (sy > 0 and floor(fy) + 1 - fy or fy - floor(fy)) * alongY or huge
+	while true do
+		local d = min(atX, atY)
+		if d > WIDE then
+			return nil
+		end
+		if atX <= atY then
+			atX = atX + alongX
+		else
+			atY = atY + alongY
+		end
+		local px, py = x + nx * (d + 0.01), y + ny * (d + 0.01)
+		local h = floorAt(st, px, py, z, wet)
+		if not h then
+			return fallsAway(st, px, py, z) and d or nil
+		end
+		z = h
+	end
+end
+
+-- How far left of where it is a sample heading along (dx, dy) would be in the middle of a walkway.
+local function sideways(st, sample, dx, dy)
+	local x, y = sample.x, sample.y
+	local h = floorAt(st, x, y, sample.z, sample.wet)
+	local left = h and reach(st, x, y, h, sample.wet, -dy, dx)
+	local right = left and reach(st, x, y, h, sample.wet, dy, -dx)
+	if not right or left + right > WIDE then
+		return 0
+	end
+	return max(-SHIFT, min(SHIFT, (left - right) / 2))
+end
+
+-- Whether the straight line from a to b crosses only cells the walk itself could step between, floor to floor, landing
+-- on dry ground unless an end of it is in water. A pull asks more of a dry line: clearance that no step between two
+-- cells over water has, so no pull would ever run down the middle of a pier.
+local stepK, stepN, nextK, nextN, stepCost = {}, {}, {}, {}, {}
+local function straight(st, P, a, b)
+	local k, node = under(st, a.x, a.y, a.z)
+	local wk, wn = under(st, b.x, b.y, b.z)
+	if not (k and wk) then
+		return false
+	end
+	local water = grid(st, k)[node + 1] == 2 or grid(st, wk)[wn + 1] == 2
+	local limit = P.factor and max(1, P.factor(k, node), P.factor(wk, wn))
+	local fx, fy = (a.x - st.x0) / st.cs, (a.y - st.y0) / st.cs
+	local tx, ty = (b.x - st.x0) / st.cs, (b.y - st.y0) / st.cs
+	local x, y, ex, ey = floor(fx), floor(fy), floor(tx), floor(ty)
+	local dx, dy = tx - fx, ty - fy
+	local sx, sy = dx > 0 and 1 or -1, dy > 0 and 1 or -1
+	local alongX, alongY = dx ~= 0 and 1 / math.abs(dx) or huge, dy ~= 0 and 1 / math.abs(dy) or huge
+	local atX = (sx > 0 and x + 1 - fx or fx - x) * alongX
+	local atY = (sy > 0 and y + 1 - fy or fy - y) * alongY
+	local ks, ns_, count = { k }, { node }, 1
+	while x ~= ex or y ~= ey do
+		tick()
+		local mx, my = 0, 0
+		if x == ex then
+			my = sy
+		elseif y == ey then
+			mx = sx
+		elseif math.abs(atX - atY) < 1e-9 then
+			mx, my = sx, sy
+		elseif atX < atY then
+			mx = sx
+		else
+			my = sy
+		end
+		if mx ~= 0 then
+			atX = atX + alongX
+		end
+		if my ~= 0 then
+			atY = atY + alongY
+		end
+		-- a diagonal passes the corner of the cells to either side, which must be dry ground too
+		if mx ~= 0 and my ~= 0 and not water then
+			local z = st.z[ks[1]][ns_[1] + 1]
+			local beside = floorAt(st, st.x0 + (x + mx + 0.5) * st.cs, st.y0 + (y + 0.5) * st.cs, z)
+			if not (beside and floorAt(st, st.x0 + (x + 0.5) * st.cs, st.y0 + (y + my + 0.5) * st.cs, z)) then
+				return false
+			end
+		end
+		local kk, nn, kept = {}, {}, 0
+		for i = 1, count do
+			for j = 1, Grid.neighbours(st, ks[i], ns_[i], x, y, mx, my, true, stepK, stepN, stepCost) do
+				local tk, tn = stepK[j], stepN[j]
+				local dry = water or grid(st, tk)[tn + 1] ~= 2
+				if dry and stepCost[j] == 0 and (not limit or P.factor(tk, tn) <= limit) then
+					local seen = false
+					for m = 1, kept do
+						seen = seen or kk[m] == tk and nn[m] == tn
+					end
+					if not seen then
+						kept = kept + 1
+						kk[kept], nn[kept] = tk, tn
+					end
+				end
+			end
+		end
+		if kept == 0 then
+			return false
+		end
+		ks, ns_, count = kk, nn, kept
+		x, y = x + mx, y + my
+	end
+	for i = 1, count do
+		if ks[i] == wk and ns_[i] == wn then
+			return true
+		end
+	end
+	return false
+end
+
+-- One stretch of the line with no jump or cover in it, moved to the middle and simplified again.
+local function centre(st, P, run)
+	local samples, along = {}, 0
+	for i = 1, #run do
+		local a, b = run[i], run[i + 1]
+		local za = a.z or a.ground
+		samples[#samples + 1] = { point = a, x = a.x, y = a.y, z = za, at = along, seg = i }
+		if b then
+			local dx, dy, zb = b.x - a.x, b.y - a.y, b.z or b.ground
+			local length = sqrt(dx * dx + dy * dy)
+			local n = math.ceil(length / SPACING)
+			for j = 1, n - 1 do
+				local t = j / n
+				samples[#samples + 1] =
+					{ x = a.x + dx * t, y = a.y + dy * t, z = za + (zb - za) * t, at = along + length * t, seg = i }
+			end
+			along = along + length
+		end
+	end
+	local n = #samples
+	for i = 1, n do
+		local at = samples[i]
+		local k, node = under(st, at.x, at.y, at.z)
+		at.wet = k ~= nil and grid(st, k)[node + 1] == 2
+		-- the ground's own height, so simplifying pass after pass cannot drift off it
+		at.z = floorAt(st, at.x, at.y, at.z, at.wet) or at.z
+		at.hx, at.hy = at.x, at.y
+	end
+	-- the point of the line so many yards from its start
+	local function spotAt(where, from)
+		local i = from
+		while i > 1 and samples[i].at > where do
+			i = i - 1
+		end
+		while i < n - 1 and samples[i + 1].at < where do
+			i = i + 1
+		end
+		local a, b = samples[i], samples[i + 1]
+		local t = b.at > a.at and max(0, min(1, (where - a.at) / (b.at - a.at))) or 0
+		return a.hx + (b.hx - a.hx) * t, a.hy + (b.hy - a.hy) * t
+	end
+	for i = 2, n - 1 do
+		local sample = samples[i]
+		local ax, ay = spotAt(sample.at - LOOK, i)
+		local bx, by = spotAt(sample.at + LOOK, i)
+		local dx, dy = bx - ax, by - ay
+		local length = sqrt(dx * dx + dy * dy)
+		if length > 0.1 then
+			sample.dx, sample.dy = dx / length, dy / length
+			sample.off = sideways(st, sample, sample.dx, sample.dy)
+		end
+		tick()
+	end
+	-- averaged along the walk, so a staircase of cells does not swing the line; the ends stay where they are
+	for i = 1, n do
+		local sample = samples[i]
+		local sum, weight = 0, 0
+		for _, step in ipairs({ -1, 1 }) do
+			local j = step == 1 and i or i - 1
+			while j >= 1 and j <= n and math.abs(samples[j].at - sample.at) <= BLEND do
+				local w = BLEND + SPACING - math.abs(samples[j].at - sample.at)
+				sum, weight, j = sum + (samples[j].off or 0) * w, weight + w, j + step
+			end
+		end
+		local ramp = min(sample.at, samples[n].at - sample.at)
+		sample.shift = sample.dx and max(-ramp, min(ramp, sum / weight)) or 0
+		sample.hz = sample.z
+	end
+	local function place(sample)
+		sample.x, sample.y, sample.z, sample.moved = sample.hx, sample.hy, sample.hz, nil
+		if math.abs(sample.shift) > 0.5 then
+			local x, y = sample.hx - sample.dy * sample.shift, sample.hy + sample.dx * sample.shift
+			local h = floorAt(st, x, y, sample.hz, sample.wet)
+			if h then
+				sample.x, sample.y, sample.z, sample.moved = x, y, h, true
+			end
+		end
+	end
+	for i = 1, n do
+		place(samples[i])
+	end
+	-- Where a moved segment cannot be walked, the whole stretch round it gives up half its shift, and in the end all of
+	-- it: putting single samples back would leave the line stepping sideways and back.
+	local last = 3
+	for round = 1, last do
+		local failed = {}
+		for i = 2, n do
+			local a, b = samples[i - 1], samples[i]
+			if (a.moved or b.moved) and not straight(st, P, a, b) then
+				failed[#failed + 1] = i
+			end
+		end
+		if #failed == 0 then
+			break
+		end
+		local scale = {}
+		for _, i in ipairs(failed) do
+			for _, step in ipairs({ -1, 1 }) do
+				local j = step == 1 and i or i - 1
+				while j >= 1 and j <= n and math.abs(samples[j].at - samples[i].at) <= BLEND do
+					-- least at the failure, easing back to the whole shift at BLEND yards from it
+					local near = math.abs(samples[j].at - samples[i].at) / BLEND
+					local keep = round == last and near or (1 + near) / 2
+					scale[j], j = min(scale[j] or 1, keep), j + step
+				end
+			end
+		end
+		for j, keep in pairs(scale) do
+			samples[j].shift = samples[j].shift * keep
+			place(samples[j])
+		end
+	end
+	local moved = false
+	for i = 1, n do
+		moved = moved or samples[i].moved
+	end
+	if not moved then
+		return run
+	end
+	-- Simplify: the furthest sample a straight line reaches while passing every one between within SLACK yards and
+	-- at its height. Samples nothing moved are held to the line as pulled.
+	local function near(i, j)
+		local a, b = samples[i], samples[j]
+		local dx, dy = b.x - a.x, b.y - a.y
+		local long = dx * dx + dy * dy
+		local shifted = a.moved or b.moved
+		for k = i + 1, j - 1 do
+			local c = samples[k]
+			shifted = shifted or c.moved
+			local t = long > 0 and max(0, min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / long)) or 0
+			local most = c.moved and SLACK or 0.3
+			if
+				(c.x - a.x - t * dx) ^ 2 + (c.y - a.y - t * dy) ^ 2 > most * most
+				or math.abs(a.z + (b.z - a.z) * t - c.z) > GRADE
+			then
+				return false
+			end
+		end
+		return true, shifted
+	end
+	local out, i = { run[1] }, 1
+	while i < n do
+		local j = i + 1
+		while j < n do
+			local fits, shifted = near(i, j + 1)
+			if not fits or shifted and not straight(st, P, samples[i], samples[j + 1]) then
+				break
+			end
+			j = j + 1
+		end
+		local sample = samples[j]
+		if j == n or not sample.moved and sample.point then
+			out[#out + 1] = sample.point
+		else
+			out[#out + 1] = { map = run[1].map, x = sample.x, y = sample.y, z = sample.z }
+		end
+		i = j
+		tick()
+	end
+	return out
+end
+
+-- Drops the little steps left in the line: a point on a leg shorter than STUB yards, when the straight line past it
+-- stays within 2 yards of every point dropped, keeps their height and can be walked.
+local STUB = 5
+local function tidy(st, P, points)
+	local out, dropped = { points[1] }, {}
+	for i = 2, #points - 1 do
+		local a, b, c = out[#out], points[i], points[i + 1]
+		local dx, dy = c.x - a.x, c.y - a.y
+		local long = dx * dx + dy * dy
+		local az, cz = a.z or a.ground, c.z or c.ground
+		local short = (b.x - a.x) ^ 2 + (b.y - a.y) ^ 2 < STUB ^ 2 or (c.x - b.x) ^ 2 + (c.y - b.y) ^ 2 < STUB ^ 2
+		local drop = short and az and cz and long > 0 and not (a.jump or b.jump or a.depth or b.depth or c.depth)
+		if drop then
+			dropped[#dropped + 1] = b
+			for _, d in ipairs(dropped) do
+				local t = max(0, min(1, ((d.x - a.x) * dx + (d.y - a.y) * dy) / long))
+				local dz = d.z or d.ground
+				drop = drop and (d.x - a.x - t * dx) ^ 2 + (d.y - a.y - t * dy) ^ 2 <= 4
+					and math.abs(az + (cz - az) * t - dz) <= GRADE
+			end
+			drop = drop and straight(st, P, { x = a.x, y = a.y, z = az }, { x = c.x, y = c.y, z = cz })
+		end
+		if not drop then
+			-- a point kept for its height still need not step sideways
+			if short and long > 0 and not (a.jump or b.jump or a.depth or b.depth or c.depth) then
+				local t = max(0, min(1, ((b.x - a.x) * dx + (b.y - a.y) * dy) / long))
+				local x, y = a.x + dx * t, a.y + dy * t
+				local on = { x = x, y = y, z = b.z or b.ground }
+				if
+					(b.x - x) ^ 2 + (b.y - y) ^ 2 <= 9
+					and t > 0
+					and t < 1
+					and on.z
+					and az
+					and cz
+					and straight(st, P, { x = a.x, y = a.y, z = az }, on)
+					and straight(st, P, on, { x = c.x, y = c.y, z = cz })
+				then
+					b.x, b.y = x, y
+				end
+			end
+			out[#out + 1], dropped = b, {}
+		end
+	end
+	if #points > 1 then
+		out[#out + 1] = points[#points]
+	end
+	return out
+end
+
+local function centred(st, P, points)
+	local out, run = {}, {}
+	local function flush()
+		if #run > 2 or #run == 2 then
+			-- each pass reads the middle again from where the last one left the line
+			for _ = 1, PASSES do
+				local before = run
+				run = centre(st, P, run)
+				if run == before then
+					break
+				end
+			end
+			for _, point in ipairs(run) do
+				out[#out + 1] = point
+			end
+		elseif run[1] then
+			out[#out + 1] = run[1]
+		end
+		run = {}
+	end
+	for _, point in ipairs(points) do
+		if point.depth or point.depthCut or not (point.z or point.ground) then
+			flush()
+			out[#out + 1] = point
+		else
+			run[#run + 1] = point
+			if point.jump then
+				flush()
+			end
+		end
+	end
+	flush()
+	return tidy(st, P, out)
+end
+
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
 local function run(map, from, to, waterCost, costOnly, hz, job)
 	if hz and hz.ConnectorWalk and hz.ConnectorWalk(from, to) then
@@ -1366,7 +1906,21 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		shaped[#shaped + 1] = b
 	end
-	shaped.wet, points = wetYards, shaped
+	local function dress(walk)
+		if Path.centring ~= false then
+			walk = centred(st, P, walk)
+		end
+		if Path.rounding ~= false then
+			walk = rounded(st, P, walk)
+		end
+		walk.wet = wetYards
+		return walk
+	end
+	if job and job.dress then
+		shaped.wet, job.dress[shaped], points = wetYards, dress, shaped
+	else
+		points = dress(shaped)
+	end
 	-- Smoothing only changes drawing: planning and FindMany use the same hazard-selected graph route and real cost.
 	return points, cost
 end
@@ -2370,9 +2924,10 @@ local function Capped(job, search)
 end
 
 -- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
--- does not.
+-- does not. Only the walk that is kept is smoothed, so the choice is made on the lines as the search found them.
 local function AlongRoads(job)
 	local hz = job.hazards
+	job.dress = {}
 	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 	if not plain then
 		return plain, plainCost
@@ -2382,11 +2937,13 @@ local function AlongRoads(job)
 		return run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 	end)
 	job.cap = nil
+	local dress = job.dress
+	job.dress = nil
 	if road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
 		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
-		return road, plainCost
+		return dress[road](road), plainCost
 	end
-	return plain, plainCost
+	return dress[plain](plain), plainCost
 end
 
 local function start(job)

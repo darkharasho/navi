@@ -29,6 +29,13 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     10 s. A walk given up on is not searched along roads again for the same destination until the engine drops its
     measured walks, as when roads are switched off and on. A replan or a cancelled journey stops the search, and a
     replan that keeps the route starts it again.
+- The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
+  - `Routing/PathGrid.lua`: with roads preferred, the string pull no longer weighs how much of a straight segment is
+    painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it.
+  - `Routing/Path.lua`: on a walkway (water or a drop past both edges, at most 34 yd wide) the line is moved to the
+    middle of the walkable cells. Corners over 25 degrees are rounded where every piece of the curve can be walked, and
+    kept sharp where it cannot. A moved segment may cross cells next to water that the string pull would refuse, but
+    only from one dry floor to another. With roads preferred, only the walk that is kept is smoothed.
 
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.
