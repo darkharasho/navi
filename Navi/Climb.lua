@@ -581,7 +581,9 @@ end
 
 ---------------------------------------------------------------- round what nobody can climb
 local BIG = 1048576
-local WINDOWS = { 30, 80, 200 } -- cells of the walk before and after such a step that are walked another way
+-- cells of the walk before and after such a step that are walked another way; the wide one, which takes a while, only until
+-- it finds nothing once
+local WINDOWS = { 30, 80 }
 
 -- The entrances the engine searches between leave out many a way round. For a walk P with steps nobody can take: the
 -- same walk with each of them walked round cell by cell, as a list of clusters and one of nodes, where there is a way;
@@ -597,7 +599,7 @@ function Climb.Around(st, P, price)
 		local cell = cellOf(st, k, node)
 		return floor(k / ny) * C + floor(cell / C), k % ny * C + cell % C
 	end
-	local changed, left, K, V, cost = false, {}, {}, {}, {}
+	local changed, left, wide, K, V, cost = false, {}, true, {}, {}, {}
 	for _ = 1, 16 do
 		local gx, gy, first = {}, {}, nil
 		for i = 1, #clusters do gx[i], gy[i] = At(clusters[i], nodes[i]) end
@@ -611,7 +613,8 @@ function Climb.Around(st, P, price)
 		end
 		if not first then break end
 		local found
-		for _, window in ipairs(WINDOWS) do
+		for w = 1, wide and 2 or 1 do
+			local window = WINDOWS[w]
 			local a, b = max(1, first - window), min(#clusters, first + window)
 			local lowX, highX, lowY, highY = math.huge, -math.huge, math.huge, -math.huge
 			for i = a, b do
@@ -668,7 +671,7 @@ function Climb.Around(st, P, price)
 				clusters, nodes, changed = newK, newN, true
 				break
 			end
-			if a == 1 and b == #clusters and window > 30 then break end
+			wide = w == 1
 		end
 		if not found then left[clusters[first - 1] * BIG + nodes[first - 1]] = true end
 	end

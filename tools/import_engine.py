@@ -80,31 +80,79 @@ PATCHES = {
 \t\telseif off(p) or off(q) then
 \t\t\treturn false
 """),
-        ("""-- edge is four symbols (preference and real ratio for walking, then for water walking). A ratio q is
+        ("""-- RoadEdges.lua's edge ratios for cluster k: a default run is "=" and its length in two base64 symbols, any other
+-- edge is four symbols (preference and real ratio for walking, then for water walking). A ratio q is
 -- 1 + q / 63 * (limit - 1), where limit is the factor the set was baked at.
-""",
-         """-- edge is four symbols (preference and real ratio for walking, then for water walking). The preference takes in how
--- steep the ground is (Climb.lua): a symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up
--- what nobody can climb, q - 55 times, and is read as that number below nothing.
-local RATIO_MAX = 32
-local function ratioOf(q)
-\treturn q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
-end
-"""),
-        ("""\tlocal baked, limit = ns.RoadEdges, OFFROAD
+local function decodeRoadEdges(st, k, strong)
+\tlocal baked, limit = ns.RoadEdges, OFFROAD
 \tif strong then
 \t\tbaked, limit = ns.RoadEdgesStrong, ROAD_MAX
 \tend
-\tlocal list""",
-         """\tlocal baked = strong and ns.RoadEdgesStrong or ns.RoadEdges
-\tlocal list"""),
-        ("""\t\t\tratios[e * 4 - 3] = 1 + a / 63 * (limit - 1)
+\tlocal list = baked and baked[st.map]
+\tlocal s = list and list[k + 1]
+\tlocal ratios, e = {}, 0
+\tif not s then
+\t\treturn ratios
+\tend
+\tlocal choice, real = defaultRatios(strong)
+\tlocal pos = 1
+\twhile pos <= #s do
+\t\tif byte(s, pos) == 61 then -- "="
+\t\t\tlocal n = num(s, pos + 1, 2)
+\t\t\tpos = pos + 3
+\t\t\tfor _ = 1, n do
+\t\t\t\te = e + 1
+\t\t\t\tratios[e * 4 - 3], ratios[e * 4 - 2] = choice, real
+\t\t\t\tratios[e * 4 - 1], ratios[e * 4] = choice, real
+\t\t\tend
+\t\telse
+\t\t\tlocal a, b, c, d = B64[byte(s, pos)], B64[byte(s, pos + 1)], B64[byte(s, pos + 2)], B64[byte(s, pos + 3)]
+\t\t\tpos = pos + 4
+\t\t\te = e + 1
+\t\t\tratios[e * 4 - 3] = 1 + a / 63 * (limit - 1)
 \t\t\tratios[e * 4 - 2] = 1 + b / 63 * (limit - 1)
 \t\t\tratios[e * 4 - 1] = 1 + c / 63 * (limit - 1)
 \t\t\tratios[e * 4] = 1 + d / 63 * (limit - 1)
+\t\tend
+\tend
+\treturn ratios
+end
+
 """,
-         """\t\t\tratios[e * 4 - 3], ratios[e * 4 - 2] = ratioOf(a), ratioOf(b)
-\t\t\tratios[e * 4 - 1], ratios[e * 4] = ratioOf(c), ratioOf(d)
+         """-- RoadEdges.lua's edge ratios for cluster k, as a string of four symbols an edge, read where they are needed: preference
+-- and real ratio for walking, then for water walking. The preference takes in how steep the ground is (Climb.lua): a
+-- symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up what nobody can climb, q - 55 times,
+-- and is read as that number below nothing. "=" is what an edge without ratios reads.
+local RATIO_MAX = 32
+local RATIO = {}
+for symbol, q in pairs(B64) do
+\tRATIO[symbol] = q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
+end
+local function roadEdgeSymbols(st, k, strong)
+\tlocal baked = strong and ns.RoadEdgesStrong or ns.RoadEdges
+\tlocal s = baked and baked[st.map] and baked[st.map][k + 1]
+\treturn s and C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib) or ""
+end
+
+"""),
+        ("""data = { ratios = decodeRoadEdges(st, k, strong), at = {}, byId = {} }""",
+         """data = { ratios = roadEdgeSymbols(st, k, strong), at = {}, byId = {} }"""),
+        ("""charge(st, k, arrayBytes(#data.ratios) + arrayBytes(#data.at))""",
+         """charge(st, k, #data.ratios + arrayBytes(#data.at))"""),
+        ("""\tfor e = 1, #adj / 3 do
+\t\tlocal j = (base + e) * 4
+\t\tr[e * 4 - 3] = data.ratios[j - 3] or choice
+\t\tr[e * 4 - 2] = data.ratios[j - 2] or real
+\t\tr[e * 4 - 1] = data.ratios[j - 1] or choice
+\t\tr[e * 4] = data.ratios[j] or real
+\tend
+""",
+         """\tfor e = 1, #adj / 3 do
+\t\tlocal j = (base + e) * 4
+\t\tlocal wet, wetReal, dry, dryReal = byte(data.ratios, j - 3, j)
+\t\tr[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+\t\tr[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
+\tend
 """),
         ("""-- What an edge without baked ratios reads. A strong edge without them has nothing cheaper than the 1.5 walk.
 ---@return number|false choice, number|false real
@@ -136,19 +184,6 @@ end"""),
 \t\treturn sees(a, b) and not (P.refuses and P.refuses(X[a], Y[a], PZ[at[a] or 1], X[b], Y[b], PZ[at[b] or n]))
 \tend
 \t-- Nodes are reached in order, so best[b] already holds"""),
-        ("""\tlocal ratios, e = {}, 0
-\tif not s then
-\t\treturn ratios
-\tend
-""",
-         """\tlocal ratios, e = {}, 0
-\tif s and ns.RoadEdgesPacked then
-\t\ts = C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
-\tend
-\tif not s then
-\t\treturn ratios
-\tend
-"""),
     ),
     "Routing/Path.lua": (
         # A drop costs only its yards, so a walk jumps off a bridge to save a few steps. A high one costs FALL_PRICE more,
@@ -178,7 +213,11 @@ local RETRIES = 8 -- other cells"""),
 \t\t\t\tlocal dy = cb % C - ca % C
 \t\t\t\tlocal d = DIRECTION[((cb - ca - dy) / C + 1) * 3 + dy + 1]
 \t\t\t\tif d then
-\t\t\t\t\tchoice = choice + ns.Climb.Price(climb, a, b, d)
+\t\t\t\t\tlocal price = ns.Climb.Price(climb, a, b, d)
+\t\t\t\t\tchoice = choice + price
+\t\t\t\t\tif price >= ns.Climb.WALL then
+\t\t\t\t\t\tstep = step + WALLED
+\t\t\t\t\tend
 \t\t\t\tend
 \t\t\tend
 \t\tend
@@ -323,7 +362,7 @@ local function TownOf(map, from, to)
 end
 
 -- What run asks while roads are preferred, in one table: a function may have no more than 60 upvalues.
-local Prefer = {}
+local Prefer = { unwalled = unwalled }
 
 function Prefer.near(map, from, to)
 \treturn Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
@@ -1348,14 +1387,31 @@ local function edgeRoad(ratios, strong, edge, swum, walked, blend, offroad)
 \treturn choice, real
 end
 """,
-         """-- An edge's cost for choosing a route and its real yards.
+         """-- Real yards say how many steps nobody can take they go over: each adds WALLED to them. For the way of travel each counts
+-- as DELAY yards; a walk that is drawn has its own length.
+local WALLED, DELAY = 1000000, 200
+-- the yards, with what the steps take if counted is set, and the number of those
+local function unwalled(real, counted)
+\tlocal walls = math.floor(real / WALLED)
+\treturn real - walls * (WALLED - (counted and DELAY or 0)), walls
+end
+
+-- An edge's cost for choosing a route and its real yards.
 local function edgeRoad(ratios, edge, swum, walked, blend)
 \tlocal at = edge * 4
 \tlocal wet, dry, wetReal, dryReal = ratios[at - 3], ratios[at - 1], swum * ratios[at - 2], walked * ratios[at]
 \tlocal wall = ns.Climb and ns.Climb.WALL or 0
 \t-- below nothing is a number of steps nobody can take, over ground priced as rough
-\twet = wet < 0 and swum * 4 - wet * wall or swum * wet
-\tdry = dry < 0 and walked * 4 - dry * wall or walked * dry
+\tif wet < 0 then
+\t\twet, wetReal = swum * 4 - wet * wall, wetReal - wet * WALLED
+\telse
+\t\twet = swum * wet
+\tend
+\tif dry < 0 then
+\t\tdry, dryReal = walked * 4 - dry * wall, dryReal - dry * WALLED
+\telse
+\t\tdry = walked * dry
+\tend
 \treturn dry + (wet - dry) * blend, dryReal + (wetReal - dryReal) * blend
 end
 """),
@@ -1364,11 +1420,89 @@ end
          """\tlocal roadExtra = offroad - 1
 \tlocal climb = ns.Climb and ns.Climb.Of(st.map, k)
 \ttree.gen"""),
+        ("""\tif costOnly then
+\t\treturn cost
+\tend
+""",
+         """\tcost = Prefer.unwalled(cost, costOnly)
+\tif costOnly then
+\t\treturn cost
+\tend
+"""),
+        ("""\t\t\tif cost > realCost * charged and realCost > 0 then
+\t\t\t\tcharged = cost / realCost
+\t\t\tend
+""",
+         """\t\t\tlocal yards, walls = unwalled(realCost)
+\t\t\tlocal charge = cost - walls * (ns.Climb and ns.Climb.WALL or 0)
+\t\t\tif charge > yards * charged and yards > 0 then
+\t\t\t\tcharged = charge / yards
+\t\t\tend
+"""),
+        ("""\t\t\tjob.radius = hk[1] / charged
+""",
+         """\t\t\tnearer()
+"""),
+        ("""\t\t\tjob.radius = hn > 0 and hk[1] / charged or huge
+""",
+         """\t\t\tnearer()
+"""),
+        ("""\tlocal function prepare(k)
+\t\tlocal list""",
+         """\t-- What is not settled yet is taken to go over as many steps nobody can take as the nearest of it.
+\tlocal function nearer()
+\t\tif hn == 0 then
+\t\t\tjob.radius = huge
+\t\t\treturn
+\t\tend
+\t\tlocal _, walls = unwalled(real[hv[1]])
+\t\tjob.radius = walls * DELAY + max(0, hk[1] - walls * (ns.Climb and ns.Climb.WALL or 0)) / charged
+\tend
+\tlocal function prepare(k)
+\t\tlocal list"""),
+        ("""\t\t\t\tcosts[-u], left = real[u], left - 1
+""",
+         """\t\t\t\tcosts[-u], left = unwalled(real[u], true), left - 1
+"""),
         ("""\tlocal strongRoads = roadsOn and offroad > OFFROAD
 
 \tlocal S, G""",
          """
 \tlocal S, G"""),
+        ("""\t\t\t\tpush(gv + (v == GOAL and 0 or h(v)), v)
+\t\t\tend
+\t\tend
+\t\tfor id, distance in pairs(source) do""",
+         """\t\t\t\tpush(gv + (v == GOAL and 0 or h(v) * eager), v)
+\t\t\tend
+\t\tend
+\t\tfor id, distance in pairs(source) do"""),
+        ("""\t\tlocal function relax(v, gv, rv, fromNode)
+\t\t\tif stamp[v]""",
+         """\t\t-- A goal up on a rock costs what no walk is worth, and the search for it goes over half the continent. The
+\t\t-- longer one takes, the more it heads for the goal.
+\t\tlocal eager, patience = 1, 3000
+\t\tlocal function hurry()
+\t\t\teager, patience = eager * 4, 3000
+\t\t\tlocal size, waiting = hn, hv
+\t\t\thk, hv, hn = {}, {}, 0
+\t\t\tfor i = 1, size do
+\t\t\t\tlocal v = waiting[i]
+\t\t\t\tif closed[v] ~= gen then
+\t\t\t\t\tpush(g[v] + (v == GOAL and 0 or h(v) * eager), v)
+\t\t\t\tend
+\t\t\tend
+\t\tend
+\t\tlocal function relax(v, gv, rv, fromNode)
+\t\t\tif stamp[v]"""),
+        ("""\t\t\t\tgu, ru = g[u], distances[u]
+\t\t\t\tif target[u] then""",
+         """\t\t\t\tpatience = patience - 1
+\t\t\t\tif patience == 0 then
+\t\t\t\t\thurry()
+\t\t\t\tend
+\t\t\t\tgu, ru = g[u], distances[u]
+\t\t\t\tif target[u] then"""),
         ("""\t\t\t\tlocal adj = adjacent(st, u, roadsOn == true)
 \t\t\t\tlocal ratios = roadsOn and Grid.roadEdges(st, u) or nil
 \t\t\t\tlocal strong = strongRoads and Grid.roadEdges(st, u, true) or nil
@@ -1917,6 +2051,9 @@ def replaced(path, pairs):
     path.write_text(text, encoding="utf-8")
 
 
+BASE64 = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
 def bake_edges(source, cells, engine, root):
     """Data/RoadEdges.lua as upstream's own tool bakes it from these road cells, with the engine files given."""
     with tempfile.TemporaryDirectory() as folder:
@@ -1939,15 +2076,24 @@ def bake_edges(source, cells, engine, root):
         edges = subprocess.run(["nice", "-n", "19", "luajit", "tools/bake_roads.lua"], cwd=folder, check=True,
                                stdout=subprocess.PIPE).stdout
 
-    # the ratios of a cluster, which are most of the file, packed as the walking maps are
+    # The ratios of a cluster, which are most of the file, packed as the walking maps are; with a run of edges that have
+    # none, "=" and its length in two symbols, written out, so that every edge takes four and none is read for another.
     def packed(line):
-        return line[1] + base64.b64encode(zlib.compress(line[2], 9)) + line[3]
+        symbols, flat, at = line[2], b"", 0
+        while at < len(symbols):
+            if symbols[at] == ord("="):
+                flat += b"====" * (BASE64.index(symbols[at + 1]) * 64 + BASE64.index(symbols[at + 2]))
+                at += 3
+            else:
+                flat += symbols[at:at + 4]
+                at += 4
+        return line[1] + base64.b64encode(zlib.compress(flat, 9)) + line[3]
 
     ratios, mark, rest = edges.partition(b"ns.RoadNodeCoverage = {")
     if not mark:
         sys.exit("the bake has no coverage")
     ratios = re.sub(rb'^(\t\t\[\d+\] = ")([^"]*)(",)$', packed, ratios, flags=re.MULTILINE)
-    edges = ratios + mark + rest + b"\n-- Each string of RoadEdges and RoadEdgesStrong is base64 of zlib.\nns.RoadEdgesPacked = true\n"
+    edges = ratios + mark + rest + b"\n-- Each string of RoadEdges and RoadEdgesStrong is base64 of zlib of four symbols an edge.\n"
     return edges + ("\n-- Where the towns are: name, map, south, east, north, west.\nns.Towns = {%s}\n" % TOWNS).encode()
 
 

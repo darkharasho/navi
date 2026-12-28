@@ -39,14 +39,31 @@ local function waterPrice(st, waterCost)
 	local swim = waterCost and math.min(waterCost, st.swim) or st.swim
 	return swim, st.swim > 1 and (swim - 1) / (st.swim - 1) or 0
 end
+-- Real yards say how many steps nobody can take they go over: each adds WALLED to them. For the way of travel each counts
+-- as DELAY yards; a walk that is drawn has its own length.
+local WALLED, DELAY = 1000000, 200
+-- the yards, with what the steps take if counted is set, and the number of those
+local function unwalled(real, counted)
+	local walls = math.floor(real / WALLED)
+	return real - walls * (WALLED - (counted and DELAY or 0)), walls
+end
+
 -- An edge's cost for choosing a route and its real yards.
 local function edgeRoad(ratios, edge, swum, walked, blend)
 	local at = edge * 4
 	local wet, dry, wetReal, dryReal = ratios[at - 3], ratios[at - 1], swum * ratios[at - 2], walked * ratios[at]
 	local wall = ns.Climb and ns.Climb.WALL or 0
 	-- below nothing is a number of steps nobody can take, over ground priced as rough
-	wet = wet < 0 and swum * 4 - wet * wall or swum * wet
-	dry = dry < 0 and walked * 4 - dry * wall or walked * dry
+	if wet < 0 then
+		wet, wetReal = swum * 4 - wet * wall, wetReal - wet * WALLED
+	else
+		wet = swum * wet
+	end
+	if dry < 0 then
+		dry, dryReal = walked * 4 - dry * wall, dryReal - dry * WALLED
+	else
+		dry = walked * dry
+	end
 	return dry + (wet - dry) * blend, dryReal + (wetReal - dryReal) * blend
 end
 -- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
@@ -381,7 +398,11 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 				local dy = cb % C - ca % C
 				local d = DIRECTION[((cb - ca - dy) / C + 1) * 3 + dy + 1]
 				if d then
-					choice = choice + ns.Climb.Price(climb, a, b, d)
+					local price = ns.Climb.Price(climb, a, b, d)
+					choice = choice + price
+					if price >= ns.Climb.WALL then
+						step = step + WALLED
+					end
 				end
 			end
 		end
@@ -909,7 +930,7 @@ local function TownOf(map, from, to)
 end
 
 -- What run asks while roads are preferred, in one table: a function may have no more than 60 upvalues.
-local Prefer = {}
+local Prefer = { unwalled = unwalled }
 
 function Prefer.near(map, from, to)
 	return Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
@@ -1873,10 +1894,24 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
 		-- Encoded drops can cost less than their horizontal span. Settle the shared frontier by cost
 		-- so a cheaper approach can reach a landing before it closes.
+		-- A goal up on a rock costs what no walk is worth, and the search for it goes over half the continent. The
+		-- longer one takes, the more it heads for the goal.
+		local eager, patience = 1, 3000
+		local function hurry()
+			eager, patience = eager * 4, 3000
+			local size, waiting = hn, hv
+			hk, hv, hn = {}, {}, 0
+			for i = 1, size do
+				local v = waiting[i]
+				if closed[v] ~= gen then
+					push(g[v] + (v == GOAL and 0 or h(v) * eager), v)
+				end
+			end
+		end
 		local function relax(v, gv, rv, fromNode)
 			if stamp[v] ~= gen or gv < g[v] then
 				g[v], distances[v], parent[v], stamp[v] = gv, rv, fromNode, gen
-				push(gv + (v == GOAL and 0 or h(v)), v)
+				push(gv + (v == GOAL and 0 or h(v) * eager), v)
 			end
 		end
 		for id, distance in pairs(source) do
@@ -1895,6 +1930,10 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 				if u == GOAL then
 					found = true
 					break
+				end
+				patience = patience - 1
+				if patience == 0 then
+					hurry()
 				end
 				gu, ru = g[u], distances[u]
 				if target[u] then
@@ -1938,6 +1977,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		}
 		st.pathCount = (st.pathCount or 0) + 1
 	end
+	cost = Prefer.unwalled(cost, costOnly)
 	if costOnly then
 		return cost
 	end
@@ -2596,11 +2636,22 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	local function relax(id, cost, realCost)
 		if not dist[id] or cost < dist[id] then
 			dist[id], real[id] = cost, realCost
-			if cost > realCost * charged and realCost > 0 then
-				charged = cost / realCost
+			local yards, walls = unwalled(realCost)
+			local charge = cost - walls * (ns.Climb and ns.Climb.WALL or 0)
+			if charge > yards * charged and yards > 0 then
+				charged = charge / yards
 			end
 			push(cost, id)
 		end
+	end
+	-- What is not settled yet is taken to go over as many steps nobody can take as the nearest of it.
+	local function nearer()
+		if hn == 0 then
+			job.radius = huge
+			return
+		end
+		local _, walls = unwalled(real[hv[1]])
+		job.radius = walls * DELAY + max(0, hk[1] - walls * (ns.Climb and ns.Climb.WALL or 0)) / charged
 	end
 	local function prepare(k)
 		local list = clusters[k]
@@ -2676,13 +2727,13 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	while hn > 0 and left > 0 do
 		-- Until the popped node's outgoing edges are relaxed, its key still bounds the frontier.
 		if job then
-			job.radius = hk[1] / charged
+			nearer()
 		end
 		u = pop()
 		if not closed[u] then
 			closed[u] = true
 			if u < 0 then
-				costs[-u], left = real[u], left - 1
+				costs[-u], left = unwalled(real[u], true), left - 1
 				if job then
 					job.revision = job.revision + 1
 				end
@@ -2709,7 +2760,7 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 			end
 		end
 		if job then
-			job.radius = hn > 0 and hk[1] / charged or huge
+			nearer()
 		end
 		expanded()
 	end

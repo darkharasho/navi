@@ -1761,45 +1761,19 @@ local function defaultRatios(strong)
 	return strong and ROAD_MAX or 1, 1
 end
 
--- RoadEdges.lua's edge ratios for cluster k: a default run is "=" and its length in two base64 symbols, any other
--- edge is four symbols (preference and real ratio for walking, then for water walking). The preference takes in how
--- steep the ground is (Climb.lua): a symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up
--- what nobody can climb, q - 55 times, and is read as that number below nothing.
+-- RoadEdges.lua's edge ratios for cluster k, as a string of four symbols an edge, read where they are needed: preference
+-- and real ratio for walking, then for water walking. The preference takes in how steep the ground is (Climb.lua): a
+-- symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up what nobody can climb, q - 55 times,
+-- and is read as that number below nothing. "=" is what an edge without ratios reads.
 local RATIO_MAX = 32
-local function ratioOf(q)
-	return q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
+local RATIO = {}
+for symbol, q in pairs(B64) do
+	RATIO[symbol] = q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
 end
-local function decodeRoadEdges(st, k, strong)
+local function roadEdgeSymbols(st, k, strong)
 	local baked = strong and ns.RoadEdgesStrong or ns.RoadEdges
-	local list = baked and baked[st.map]
-	local s = list and list[k + 1]
-	local ratios, e = {}, 0
-	if s and ns.RoadEdgesPacked then
-		s = C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
-	end
-	if not s then
-		return ratios
-	end
-	local choice, real = defaultRatios(strong)
-	local pos = 1
-	while pos <= #s do
-		if byte(s, pos) == 61 then -- "="
-			local n = num(s, pos + 1, 2)
-			pos = pos + 3
-			for _ = 1, n do
-				e = e + 1
-				ratios[e * 4 - 3], ratios[e * 4 - 2] = choice, real
-				ratios[e * 4 - 1], ratios[e * 4] = choice, real
-			end
-		else
-			local a, b, c, d = B64[byte(s, pos)], B64[byte(s, pos + 1)], B64[byte(s, pos + 2)], B64[byte(s, pos + 3)]
-			pos = pos + 4
-			e = e + 1
-			ratios[e * 4 - 3], ratios[e * 4 - 2] = ratioOf(a), ratioOf(b)
-			ratios[e * 4 - 1], ratios[e * 4] = ratioOf(c), ratioOf(d)
-		end
-	end
-	return ratios
+	local s = baked and baked[st.map] and baked[st.map][k + 1]
+	return s and C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib) or ""
 end
 
 -- An entrance's edge ratios, aligned with adjacent(st, id): for edge e, the preference and real ratio with normal
@@ -1811,7 +1785,7 @@ local function roadEdges(st, id, strong)
 	if not data then
 		nodesOf(st, k)
 		-- Edge offsets come from the degrees: no entrance's edges are decoded to find another's ratios.
-		data = { ratios = decodeRoadEdges(st, k, strong), at = {}, byId = {} }
+		data = { ratios = roadEdgeSymbols(st, k, strong), at = {}, byId = {} }
 		local degree, offset = st.outDeg[k], 0
 		for i = 1, degree and #degree or 0 do
 			data.at[i] = offset
@@ -1819,7 +1793,7 @@ local function roadEdges(st, id, strong)
 		end
 		if degree then
 			cache[k] = data
-			charge(st, k, arrayBytes(#data.ratios) + arrayBytes(#data.at))
+			charge(st, k, #data.ratios + arrayBytes(#data.at))
 		end
 	end
 	local cached = data.byId[id]
@@ -1832,10 +1806,9 @@ local function roadEdges(st, id, strong)
 	local r = {}
 	for e = 1, #adj / 3 do
 		local j = (base + e) * 4
-		r[e * 4 - 3] = data.ratios[j - 3] or choice
-		r[e * 4 - 2] = data.ratios[j - 2] or real
-		r[e * 4 - 1] = data.ratios[j - 1] or choice
-		r[e * 4] = data.ratios[j] or real
+		local wet, wetReal, dry, dryReal = byte(data.ratios, j - 3, j)
+		r[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+		r[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
 	end
 	-- Reading the edges may have released the cluster's graph, and these ratios with it.
 	if cache[k] == data then
