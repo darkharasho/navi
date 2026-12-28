@@ -211,7 +211,7 @@ end
 local ENDED = { idle = true, arrived = true, failed = true }
 
 local function Changed(s)
-	if s.text then Prompt.Show(s.text, s.sub) else Prompt.Hide() end
+	if s.text then Prompt.Show(s.text, s.sub, s.info) else Prompt.Hide() end
 	if s.text == CANNOT then said = true end
 	if not ENDED[s.state] then
 		if not running or s.goal ~= goal then Begin(s.goal) end

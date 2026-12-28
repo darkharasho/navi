@@ -257,7 +257,7 @@ function Texture:SetVertexOffset(i, x, y)
 	self.offsets[i] = o
 end
 
-function Region:SetFont(font, size, flags) self.fontFlags = flags end
+function Region:SetFont(font, size, flags) self.fontSize, self.fontFlags = size, flags end
 STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 C_Texture = { GetAtlasInfo = function() return { width = 32, height = 32 } end }
 
@@ -269,9 +269,25 @@ function Region:CreateTexture()
 	return t
 end
 
+-- text measured roughly: every letter half as wide as the font is tall
+local FONT_SIZES = { GameFontNormalLarge = 16, GameFontNormal = 12, GameFontHighlight = 12 }
+function Region:SetWidth(width) self.width = width end
+function Region:SetHeight(height) self.height = height end
+function Region:SetWordWrap() end
+function Region:SetNonSpaceWrap() end
+function Region:SetJustifyH() end
+function Region:SetTextColor(r, g, b) self.textColor = { r, g, b } end
+function Region:SetBlendMode() end
+function Region:GetUnboundedStringWidth() return #(self.text or "") * self.fontSize / 2 end
+function Region:GetStringHeight()
+	local wide = self:GetUnboundedStringWidth()
+	local lines = self.width and self.width > 0 and math.ceil(wide / self.width) or 1
+	return math.max(1, lines) * self.fontSize
+end
+
 function Region:CreateFontString(_, _, font)
 	local s = New(self)
-	s.font = font
+	s.font, s.fontSize = font, FONT_SIZES[font] or 12
 	self.strings = self.strings or {}
 	self.strings[#self.strings + 1] = s
 	return s

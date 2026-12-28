@@ -5,8 +5,8 @@ A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and f
 ## Using it
 
 - Hold **Alt** and click a spot on your world map. The line appears on the ground, on the map and on the minimap. Follow it.
-- When there is something else to do, such as taking a boat or a flight, a line of text near the top of the screen
-  says what.
+- When there is something else to do, such as taking a boat or a flight, a card near the top of the screen says what,
+  and how far off it is.
 - Signs stand over the boat, zeppelin, tram or flight master to go to next, and over the end of your walk.
 - To stop, Alt-click the destination marker or type `/navi`. Alt-click somewhere else to go there instead.
 
