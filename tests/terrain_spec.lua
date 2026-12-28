@@ -34,6 +34,13 @@ local function start()
 	Engine.LoadMaps()
 end
 
+-- as start, with water at upstream's price, for a spec written about the route that price gives: at Navi's the baked
+-- walks differ by a few yards, on dry ground too
+local function startUpstream()
+	start()
+	ns.PlanContext.SwimCost = function() return ns.Planner.FOOT_SWIM end
+end
+
 local function walking(map, from, to)
 	client.player.map, client.player.x, client.player.y = map, from[1], from[2]
 	Engine.Go({ map = map, x = to[1], y = to[2] })
@@ -557,6 +564,12 @@ local AGREE = {
 	{ "Stranglethorn descent", 0, { -11759, -241 }, { -11650, -150 } },
 	{ "Auberdine bridge", 1, { 6402, 490 }, { 6520, 420 }, floor = true },
 	{ "Darnassus causeway", 1, { 9946, 2420 }, { 9946, 2520 }, floor = true },
+	-- a drop the player runs down: the feet may part for a moment, half a second at most
+	{ "Coldridge", 0, { -6142, 287 }, { -6256, 401 }, drop = true },
+	-- Past 150 yd is the hold's mouth, where the walking map followed as the player goes and the one followed along the
+	-- route come out on floors 6 yd apart and only the game can say which is walked on: it is held to 1.15 s (1.05 to
+	-- 1.13 s as measured), not to the half second.
+	{ "Timbermaw", 1, { 6898, -2413 }, { 6898, -2253 }, drop = true, mouth = 150 },
 }
 
 -- Walks each route, on foot and mounted, at three frame rates. The line is drawn from START yards ahead, so what it
@@ -585,7 +598,7 @@ test("feet and line agree at the character, at every frame rate and speed, over 
 				end
 			end
 		end
-		local worst, where, worstFloor = 0, "", 0
+		local worst, where, worstFloor, longest, mouth = 0, "", 0, 0, 0
 		for _, speed in ipairs({ 7, 14 }) do
 			for _, fps in ipairs({ 20, 30, 60 }) do
 				start()
@@ -600,7 +613,7 @@ test("feet and line agree at the character, at every frame rate and speed, over 
 					return 0, 0, 0
 				end
 				Line.SetPath(path, 1)
-				local drawn, s = {}, 0 -- { arc, height } of the line's near end, frame by frame
+				local drawn, s, apart = {}, 0, 0 -- { arc, height } of the line's near end, frame by frame
 				while s < min(arc[#path] - 3, 400) do
 					p.x, p.y = spot(s)
 					client.step(60 / fps)
@@ -620,6 +633,12 @@ test("feet and line agree at the character, at every frame rate and speed, over 
 						if a[1] <= s and b[1] >= s then
 							if not ledge(s) then
 								local h = a[2] + (b[2] - a[2]) * (s - a[1]) / (b[1] - a[1])
+								apart = abs(Line.feet - h) > 1 and apart + 1 / fps or 0
+								if r.mouth and s > r.mouth then
+									mouth = max(mouth, apart)
+								else
+									longest = max(longest, apart)
+								end
 								if abs(Line.feet - h) > worst then
 									worst = abs(Line.feet - h)
 									where = string.format("%d yd/s %d fps at %.0f yd", speed, fps, s)
@@ -636,10 +655,11 @@ test("feet and line agree at the character, at every frame rate and speed, over 
 				assert(#drawn > 20, "no line drawn on " .. r[1])
 			end
 		end
-		print(string.format("     %s: feet and line within %.2f yd (%s)%s", r[1], worst, where,
-			r.floor and string.format(", from the walking floor %.2f yd", worstFloor) or ""))
-		overall = max(overall, worst)
-		if worst > 1 or worstFloor > 2 then failed[#failed + 1] = r[1] end
+		print(string.format("     %s: feet and line within %.2f yd (%s)%s%s", r[1], worst, where,
+			r.floor and string.format(", from the walking floor %.2f yd", worstFloor) or "",
+			r.drop and string.format(", over 1 yd for %.2f s at most%s", longest, r.mouth and string.format(", %.2f s at the mouth", mouth) or "") or ""))
+		if not r.drop then overall = max(overall, worst) end
+		if r.drop and (longest > 0.5 or mouth > 1.15) or not r.drop and (worst > 1 or worstFloor > 2) then failed[#failed + 1] = r[1] end
 	end
 	print(string.format("     worst of all: %.2f yd", overall))
 	assert(#failed == 0, "apart on " .. table.concat(failed, ", "))
@@ -648,14 +668,9 @@ end)
 -- the walk from the deck of Lakeshire's bridge to the far bank leaves the deck over its side: until there the line
 -- is on the deck, however near the terrain the rest of the way down comes
 test("the line stays on the Lakeshire deck up to where the route drops off it", function()
-	-- the route this is about swims the lake; at Navi's price for water it stays on the bridge longer
-	local function swimming()
-		start()
-		ns.PlanContext.SwimCost = function() return ns.Planner.FOOT_SWIM end
-	end
-	swimming()
+	startUpstream()
 	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
-	swimming()
+	startUpstream()
 	local p = client.player
 	p.map, p.x, p.y = 0, path[1].x, path[1].y
 	Engine.Go({ map = 0, x = -9270, y = -2215 })
@@ -679,6 +694,197 @@ test("the line stays on the Lakeshire deck up to where the route drops off it", 
 	end
 	print(string.format("     lowest on the deck %.1f", least))
 	assert(least > 68 and least < math.huge, "the line is at " .. least .. " on a deck at 72")
+end)
+
+-- run off the side of Lakeshire's bridge along the route, the walk at the deck's 72 while still on it (the walking map
+-- has that floor past y -2262): the route starts down some 10 yd before the deck ends, and the feet are not to go with it
+test("the feet stay on the Lakeshire deck until the player leaves it", function()
+	startUpstream()
+	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
+	startUpstream()
+	local p = client.player
+	p.map, p.x, p.y = 0, path[1].x, path[1].y
+	Engine.Go({ map = 0, x = -9270, y = -2215 })
+	for _ = 1, 600 do client.step(1) end
+	Camera.Body = function() return 0, 0 end
+	Camera.View = function() return 0, 0, 0 end
+	Line.SetPath(path, 1)
+	local least, leg, x, y = math.huge, 2, path[1].x, path[1].y
+	while leg <= #path and y < -2265 do
+		local q = path[leg]
+		local d = sqrt((q.x - x) ^ 2 + (q.y - y) ^ 2)
+		if d <= 7 / 30 then
+			x, y, leg = q.x, q.y, leg + 1
+		else
+			x, y = x + (q.x - x) / d * 7 / 30, y + (q.y - y) / d * 7 / 30
+		end
+		p.x, p.y = x, y
+		client.step(2)
+		Line.Draw(x, y, 72, GetTime())
+		if y < -2265 then least = min(least, Line.feet) end
+	end
+	print(string.format("     lowest feet on the deck %.1f", least))
+	assert(least >= 71 and least < math.huge, "the feet are at " .. least .. " on a deck at 72")
+end)
+
+---------------------------------------------------------------- decks over slopes, late maps and drops
+for _, case in ipairs({ { 5, 0.3 }, { 6, 0.6 }, { 7, 1 }, { 6, 0 } }) do
+	local depth, cross = case[1], case[2]
+	test(string.format("a level deck %d yd over ground sloping %.1f across it keeps the line and feet", depth, cross), function()
+		client = dofile("tests/client.lua")
+		client.ns.Terrain = { Has = function() return true end, Blocked = function() return false end,
+			Height = function(_, _, y) return -depth + cross * (y - 100) end }
+		client.ns.Engine = { Floor = function() return 0 end }
+		client.load("Navi/Camera.lua")
+		client.ns.Camera.Body = function() return 0, 0 end
+		client.load("Navi/Line.lua")
+		local line, seen = client.ns.Line, {}
+		client.ns.Camera.View = function(x, y, z)
+			if y == 100 then seen[#seen + 1] = z end
+			return 0, 0, 0
+		end
+		line.SetPath(straight({ { 0, 0 }, { 200, 0 } }), 1)
+		local worstLine, worstFeet = 0, 0
+		for frame = 1, 300 do
+			for i = #seen, 1, -1 do seen[i] = nil end
+			line.Draw(-9000 + frame * 7 / 30, 100, 0, frame / 30)
+			worstFeet = max(worstFeet, abs(line.feet))
+			for _, z in ipairs(seen) do worstLine = max(worstLine, abs(z + line.feet)) end
+		end
+		assert(worstFeet <= 1 and worstLine <= 1, "off the deck: feet " .. worstFeet .. ", line " .. worstLine)
+	end)
+end
+
+-- The heights the line is drawn at near a spot, from a player standing at the start of a path
+local function near_spot(map, path, goal, x, y, within)
+	start()
+	local p = client.player
+	p.map, p.x, p.y = map, path[1].x, path[1].y
+	Engine.Go({ map = map, x = goal[1], y = goal[2] })
+	for _ = 1, 600 do client.step(1) end
+	local seen = {}
+	Camera.Body = function() return 0, 0 end
+	Camera.View = function(vx, vy, vz)
+		seen[#seen + 1] = { vx, vy, vz }
+		return 0, 0, 0
+	end
+	Line.SetPath(path, 1)
+	for _ = 1, 30 do
+		client.step(1)
+		seen = {}
+		Line.Draw(p.x, p.y, Engine.Feet(map, p.x, p.y), GetTime())
+	end
+	local found = {}
+	for i = 1, #seen, 2 do
+		if (seen[i][1] - x) ^ 2 + (seen[i][2] - y) ^ 2 <= within ^ 2 then
+			found[#found + 1] = { x = seen[i][1], y = seen[i][2], h = seen[i][3] + Line.feet }
+		end
+	end
+	assert(#found > 0, "no line drawn near the spot")
+	return found
+end
+
+local function planned(map, from, to, upstream)
+	if upstream then startUpstream() else start() end
+	return walking(map, from, to)
+end
+
+-- a level floor over sloping ground, where the line used to go under it
+for _, r in ipairs({
+	{ "Talondeep", 1, { 1985, -522 }, { 2071, -436 }, { 2028, -479 }, deck = 110, within = 4 },
+	{ "a Redridge bridge", 0, { -9274, -2994 }, { -9194, -3074 }, { -9234, -3034 }, deck = 110, within = 6 },
+	-- along the top of the Loch dam: the planner does not start a walk up there
+	{ "the Loch dam", 0, { -4798, -3110 }, { -4846, -3140 }, { -4824, -3144 }, deck = 310, within = 0.5,
+		path = { { map = 0, x = -4806, y = -3144, z = 310 }, { map = 0, x = -4846, y = -3144, z = 310 } } },
+}) do
+	test("the line keeps to the deck at " .. r[1], function()
+		local path = r.path or planned(r[2], r[3], r[4])
+		local least = math.huge
+		for _, q in ipairs(near_spot(r[2], path, r[4], r[5][1], r[5][2], r.within)) do least = min(least, q.h) end
+		print(string.format("     lowest there %.1f, the deck %d", least, r.deck))
+		assert(least >= r.deck - 4, "line at " .. least .. " under a deck at " .. r.deck)
+	end)
+end
+
+-- a bridge over flat ground, with a walking map that is not decoded until some seconds in
+for _, late in ipairs({ 0.3, 3, 10 }) do
+	test("a walking map " .. late .. " s late is still followed, the line easing to it", function()
+		local now = 0
+		client = dofile("tests/client.lua")
+		client.ns.Terrain = { Has = function() return true end, Blocked = function() return false end,
+			Height = function() return 0 end }
+		client.ns.Engine = { Floor = function(_, x)
+			if now < late then return nil, true end
+			return deck(12)(x + 9000), false
+		end }
+		client.load("Navi/Camera.lua")
+		client.ns.Camera.Body = function() return 0, 0 end
+		client.load("Navi/Line.lua")
+		local line, seen = client.ns.Line, {}
+		client.ns.Camera.View = function(x, _, z)
+			seen[#seen + 1] = { x + 9000, z }
+			return 0, 0, 0
+		end
+		line.SetPath(straight({ { 0, 0 }, { 200, 0 } }), 1)
+		local before, jump, off = {}, 0, 0
+		for frame = 1, (late + 3) * 30 do
+			now = frame / 30
+			for i = #seen, 1, -1 do seen[i] = nil end
+			line.Draw(-9000 + 20, 100, 0, now)
+			off = 0
+			for i = 1, #seen, 2 do
+				local ahead, h = seen[i][1], seen[i][2] + line.feet
+				local key = math.floor(ahead * 4)
+				if before[key] then jump = max(jump, abs(h - before[key])) end
+				before[key] = h
+				off = max(off, abs(h - deck(12)(ahead)))
+			end
+		end
+		print(string.format("     %.2f yd from the deck in the end, most a spot moved in a frame %.2f yd", off, jump))
+		assert(#seen > 100, "no line drawn")
+		assert(off <= 2, "line " .. off .. " yd off the deck after the map arrived")
+		assert(jump <= 2, "the line jumped " .. jump)
+	end)
+end
+
+test("a walk height the walking map has no floor near is not the feet's", function()
+	local line = made(function() return 0 end, function() return nil end)
+	line.SetPath(straight({ { 0, 0 }, { 100, 0 } }), 1)
+	for frame = 1, 60 do line.Draw(-9000 + frame / 10, 100, 25, frame / 30) end
+	near(line.feet, 0, 0.5, "feet")
+end)
+
+-- off the terrain, on a floor that falls away just less steeply than would count as a jump, then levels
+test("after a drop the feet are within a yard of the floor in half a second", function()
+	for _, fps in ipairs({ 20, 30, 60 }) do
+		for _, speed in ipairs({ 7, 14 }) do
+			local function ground(ahead) return -max(0, min(12, (ahead - 30) * 4)) end
+			local line = made(ground)
+			line.SetPath(straight({ { 0, 0 }, { 30, 0 }, { 33, -12 }, { 120, -12 } }), 1)
+			local ahead, now, since = 0, 0, nil
+			while ahead < 60 do
+				ahead, now = ahead + speed / fps, now + 1 / fps
+				line.Draw(-9000 + ahead, 100, nil, now)
+				if ahead >= 33 then
+					since = since or now
+					if now - since >= 0.5 then
+						near(line.feet, -12, 1, speed .. " yd/s " .. fps .. " fps, " .. (now - since) .. " s after")
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- a leg too long to work out in one frame, with the player already well along it
+test("the line appears for a player who is partway along a long leg", function()
+	local line, seen = made(function() return 0 end)
+	line.SetPath(straight({ { 0, 0 }, { 300, 0 } }), 1)
+	for frame = 1, 10 do
+		for i = #seen, 1, -1 do seen[i] = nil end
+		line.Draw(-9000 + 100, 100, 0, frame / 30)
+	end
+	assert(#seen > 100, "no line drawn")
 end)
 
 ---------------------------------------------------------------- what the eye would catch
@@ -718,5 +924,107 @@ test("a hidden stretch does not pop back when the feet leave the terrain for a m
 	T.Height = Height
 	assert(behind(draw(30)) == 0, "not hidden again")
 end)
+
+---------------------------------------------------------------- underground
+-- Walks a route indoors on foot, its height the player's floor, and gives the most the line is drawn above and below
+-- the route, and the most the feet are from it.
+local function indoors(map, path)
+	start()
+	local p = client.player
+	p.map, p.x, p.y = map, path[1].x, path[1].y
+	Engine.Go({ map = map, x = path[#path].x, y = path[#path].y })
+	for _ = 1, 600 do client.step(1) end
+	local seen
+	Camera.Body = function() return 0, 0 end
+	Camera.View = function(x, y, z)
+		seen[#seen + 1] = { x, y, z }
+		return 0, 0, 0
+	end
+	Line.SetPath(path, 1)
+	local above, below, feet = 0, 0, 0
+	local leg, x, y, z, frame = 2, path[1].x, path[1].y, path[1].z, 0
+	while leg <= #path do
+		local q = path[leg]
+		local d = sqrt((q.x - x) ^ 2 + (q.y - y) ^ 2)
+		if d <= 7 / 30 then
+			x, y, z, leg = q.x, q.y, q.z, leg + 1
+		else
+			local t = 7 / 30 / d
+			x, y, z = x + (q.x - x) * t, y + (q.y - y) * t, z + (q.z - z) * t
+		end
+		p.x, p.y, frame = x, y, frame + 1
+		client.step(2)
+		seen = {}
+		Line.Draw(x, y, Engine.Feet(map, x, y), GetTime())
+		if #seen > 0 then
+			feet = max(feet, abs(Line.feet - z))
+			if frame % 15 == 0 then
+				-- each section is its middle, then a yard to its left
+				for i = 1, #seen, 2 do
+					local by = seen[i][3] + Line.feet - routeHeight(path, seen[i][1], seen[i][2])
+					above, below = max(above, by), max(below, -by)
+				end
+			end
+		end
+	end
+	return above, below, feet
+end
+
+-- a cave under a hill, in legs of 10 yd, with a yard the walking map has no floor for and a step of 5 yd in it
+test("in a cave under a hill the line and feet stay on the cave's floor", function()
+	client = dofile("tests/client.lua")
+	local function floorAt(d) return d < 60 and 0 or 5 end
+	client.ns.Terrain = { Has = function() return true end, Blocked = function() return false end,
+		Height = function() return 50 end }
+	client.ns.Engine = { Floor = function(_, x)
+		local d = x + 9000
+		if d >= 30 and d < 31 then return nil end
+		return floorAt(d)
+	end }
+	client.load("Navi/Camera.lua")
+	client.ns.Camera.Body = function() return 0, 0 end
+	client.load("Navi/Line.lua")
+	local line, seen = client.ns.Line, {}
+	client.ns.Camera.View = function(x, _, z)
+		seen[#seen + 1] = { x + 9000, z }
+		return 0, 0, 0
+	end
+	local points = {}
+	for d = 0, 120, 10 do points[#points + 1] = { map = 0, x = -9000 + d, y = 100, z = floorAt(d) } end
+	line.SetPath(points, 1)
+	local worst = 0
+	for s = 1, 110 do
+		client.player.x, client.player.y = -9000 + s, 100
+		client.step(9)
+		seen = {}
+		line.Draw(-9000 + s, 100, floorAt(s), GetTime())
+		for _, q in ipairs(seen) do
+			-- (from 50 to 65 yd the route and the line are climbing the step)
+			if q[1] < 50 or q[1] > 65 then worst = max(worst, abs(q[2] + line.feet - floorAt(q[1]))) end
+		end
+		if s < 50 or s > 65 then worst = max(worst, abs(line.feet - floorAt(s))) end
+	end
+	print(string.format("     %.2f yd from the cave floor at most", worst))
+	assert(worst <= 1, worst .. " yd from the cave floor")
+end)
+
+-- the yards the line may be above the route and the feet from it: what 03ce566 measured, which never raised the line
+-- out of a tunnel, and a little. The route is not the floor itself, and in Timbermaw Hold's tunnel the walking map
+-- has a second floor some 20 yd off it.
+local INDOORS = {
+	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 6, feet = 6 },
+	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 11, feet = 23 },
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, feet = 6, upstream = true },
+	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 2, feet = 6 },
+	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 5, feet = 7 },
+}
+for _, r in ipairs(INDOORS) do
+	test("the line and feet stay on the player's floor in " .. r[1], function()
+		local above, below, feet = indoors(r[2], planned(r[2], r[3], r[4], r.upstream))
+		print(string.format("     line %.1f above and %.1f below the route at most, feet %.1f from it", above, below, feet))
+		assert(above <= r.above, "line " .. above .. " yd above the route")
+		assert(feet <= r.feet, "feet " .. feet .. " yd from the route")
+	end)
+end
 
 os.exit(failures == 0 and 0 or 1)

@@ -164,6 +164,14 @@ test("height is kept per mount and form", function()
 	assert(NaviDB.height["Human:form1"] and NaviDB.height["Human:foot"] == nil)
 end)
 
+test("nothing is learned while jumping or falling", function()
+	local w = height_world()
+	w.client.load("Navi/Air.lua")
+	w.client.falling = true
+	play(w, 60)
+	assert(not (NaviDB and NaviDB.height and NaviDB.height["Human:foot"]), "learned in the air")
+end)
+
 test("nothing is learned from one place", function()
 	local w = height_world()
 	play(w, 60, function() end)

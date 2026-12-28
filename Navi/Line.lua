@@ -25,7 +25,7 @@ Navi.Line = Line
 
 function Line.hidden() return false end
 
-local Camera, Terrain, Engine = Navi.Camera, Navi.Terrain, Navi.Engine
+local Camera, Terrain, Engine, Air = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
@@ -38,6 +38,9 @@ local CLIFF = 2 -- yards a yard, more than the terrain or the line under the pla
 local HALF = 4 -- yards, half a cell of the walking map
 local APART = 2 -- yards: where the terrain leaves the walking floor, it is left until this near it again
 local DECODE = 0.5 -- seconds the line waits for the walking map to be decoded
+local ARRIVE = 0.5 -- seconds the line takes to reach the heights of a walking map that came late
+local CATCH = 6 -- a second: how much of what is left the feet make up after a drop
+local SURE = 0.07 -- seconds before that: the client says it is falling a frame or so late
 local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
 local FILL = 80 -- samples whose terrain heights are looked up in a frame
 local BUILD = 300 -- samples a new path is cut into in a frame
@@ -59,8 +62,8 @@ local SWAP = 1 -- seconds the old line is kept at most while a new one is worked
 -- arrays: map, x, y, z (the route's height, false if unknown), arc (yards along), nx, ny (left), stretch (the first
 -- and last sample on its continent), leg (which of the route's straight lines it is on). A new path is cut into
 -- samples a few hundred a frame, and n of them are ready. Over terrain, ground holds the heights drawn at, on
--- whether that is the terrain, and floors the walking map's height (false where it has none); they are worked out as
--- the player nears, from sample lo to hi.
+-- whether that is the terrain, lean the ribbon's tilt, floors the walking map's height (false where it has none) and
+-- rise what that changes between its cells; they are worked out as the player nears, from sample lo to hi.
 local path
 local coming -- a new path, while the old one is still drawn
 local revision
@@ -193,26 +196,27 @@ local function Across(i, map)
 end
 
 -- The walking map's floor under sample i, followed along its leg from the height of the route's point the leg
--- starts at, so that it keeps to a deck however straight the line between the leg's ends runs. The second value is
--- true while the walking map there is still being decoded.
-local function Floor(i, map, leg)
+-- starts at, so that it keeps to a deck however straight the line between the leg's ends runs. followed is where the
+-- march has got to. The second value is true while the walking map there is still being decoded, the third where the
+-- march is now, the fourth what the floor rises between cells there.
+local function Floor(i, map, leg, followed)
 	if not (Engine and Engine.Floor and leg.fromZ) then return false end
-	local from = i == leg.first and leg.fromZ or path.followed
-	local height, pending = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
-	if pending then return false, true end
-	path.followed = height or from
-	return height or false
+	local from = i == leg.first and leg.fromZ or followed
+	local height, pending, rise = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
+	if pending then return false, true, from end
+	return height or false, false, height or from, rise
 end
 
 -- A leg whose floor, followed from its start, does not come out at its end has a ledge or a drop in it: it is
 -- followed from the end as well, and each sample takes whichever is nearer the straight line.
-local function Meet(leg, map)
+local function Meet(leg, map, followed)
 	local floors, z = path.floors, path.z
 	if not (Engine and Engine.Floor and leg.toZ and leg.fromZ) then return end
-	if not path.followed or abs(path.followed - leg.toZ) <= FLOOR then return end
+	if not followed or abs(followed - leg.toZ) <= FLOOR then return end
 	local from = leg.toZ
 	for i = leg.last, leg.first, -1 do
-		local height = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
+		local height, pending = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
+		if pending then leg.late, path.late = true, true end
 		from = height or from
 		if height and z[i] and (not floors[i] or abs(height - z[i]) < abs(floors[i] - z[i])) then floors[i] = height end
 	end
@@ -220,7 +224,8 @@ end
 
 -- Whether the terrain at sample i is another floor than the one walked on: more than a floor from the walking map's,
 -- or, next to where it is, not yet back to it. The walking map's cells are wide, so on a slope it takes more than
--- that to tell: by what the ground rises in half a cell.
+-- that to tell: by what the floor rises in half a cell, where the ground rises too. A level floor over sloping
+-- ground is a deck.
 local function Parted(i, beside)
 	local t, height = path.terrain[i], path.floors[i]
 	if not (t and height) then return false end
@@ -228,7 +233,14 @@ local function Parted(i, beside)
 	if beside and gap > APART then return true end
 	local before = i > path.stretch[i].start and path.terrain[i - 1]
 	local slope = min(1, max(abs(path.across[i] or 0), before and abs(t - before) or 0))
-	return gap > FLOOR + HALF * slope
+	if gap <= FLOOR then return false end
+	-- what the floor changes by here: between the cells around the spot, and along the path for half a cell either way
+	local change = path.rise[i] or 0
+	for k = max(path.lo, path.stretch[i].start, i - HALF), min(path.filled, path.stretch[i].stop, i + HALF) do
+		local other = path.floors[k]
+		if other then change = max(change, abs(other - height)) end
+	end
+	return gap > FLOOR + min(HALF * slope, change / 2)
 end
 
 -- the height drawn at off the terrain: the straight line between the route's points, and the walking floor where
@@ -242,7 +254,6 @@ end
 local function Level(leg)
 	local ground, on, z, t, far = path.ground, path.on, path.z, path.terrain, path.far
 	local map = path.map[leg.first]
-	Meet(leg, map)
 	local parted = false
 	for i = leg.first, leg.last do
 		far[i] = Parted(i, i > path.lo and far[i - 1])
@@ -262,7 +273,7 @@ local function Level(leg)
 	for i = from, leg.last do
 		local before = i > path.lo and i > path.stretch[i].start and ground[i - 1] or nil
 		on[i] = t[i] and not far[i] and (path.floors[i] or walked or Near(t[i], z[i])) and true or false
-		if not on[i] then path.across[i] = 0 end
+		path.lean[i] = on[i] and path.across[i] or 0
 		if on[i] then
 			ground[i] = t[i]
 			-- coming back to the terrain: the samples before climb to meet it
@@ -270,8 +281,9 @@ local function Level(leg)
 			local k, lift = i - 1, abs(short) - BLEND
 			while lift > 0 and k >= path.lo and k >= path.stretch[i].start and not on[k] and ground[k] do
 				local height, under = ground[k] + (short > 0 and lift or -lift), path.floors[k]
-				-- never off a floor the walking map has: there the line steps, as the walk does
-				if under and abs(height - under) > FLOOR and abs(height - under) > abs(ground[k] - under) then break end
+				-- never off a floor the walking map has, unless the route leaves it too: there the line steps, as the walk does
+				if under and abs(height - under) > FLOOR and abs(height - under) > abs(ground[k] - under)
+					and not (z[k] and abs(height - z[k]) <= FLOOR) then break end
 				ground[k] = height
 				k, lift = k - 1, lift - BLEND
 			end
@@ -289,32 +301,106 @@ local function Level(leg)
 	end
 end
 
+---------------------------------------------------------------- a walking map that comes late
+-- puts the heights still easing where they belong
+local function Arrive()
+	if not path.easing then return end
+	for i in pairs(path.easing.by) do path.ground[i] = path.goal[i] end
+	path.easing = nil
+end
+
+local function Ease(now)
+	local easing = path.easing
+	if not easing then return end
+	local left = 1 - (now - easing.since) / ARRIVE
+	if left <= 0 or left > 1 then return Arrive() end
+	for i, by in pairs(easing.by) do path.ground[i] = path.goal[i] + by * left end
+end
+
+-- Works out every height in hand again, and eases the line from where it was drawn to where it now belongs.
+local function Relevel(now)
+	local drawn = {}
+	Ease(now)
+	for i = path.lo, path.hi do drawn[i] = path.ground[i] end
+	path.easing = nil
+	for n = path.leg[path.lo], path.leg[path.hi] do Level(path.legs[n]) end
+	local by = {}
+	for i = path.lo, path.hi do
+		local old, new = drawn[i], path.ground[i]
+		if old and new and abs(old - new) > 0.05 then
+			path.goal[i], by[i], path.ground[i] = new, old - new, old
+		end
+	end
+	if next(by) then path.easing = { since = now, by = by } end
+end
+
+-- Goes back over a leg whose walking map was not decoded when it was worked out, a few samples a frame.
+local function Retry(map, now)
+	if not (path.late and path.hi >= path.lo) then return end
+	local redo = path.redo
+	if not redo then
+		for n = path.leg[path.lo], path.leg[path.hi] do
+			local leg = path.legs[n]
+			if leg.late then
+				redo = { leg = leg, i = leg.first, floors = {}, rise = {} }
+				break
+			end
+		end
+		if not redo then
+			path.late = nil
+			return
+		end
+		path.redo = redo
+	end
+	local leg, budget = redo.leg, FILL
+	while redo.i <= leg.last do
+		if budget == 0 then return end
+		local height, pending, followed, rise = Floor(redo.i, map, leg, redo.followed)
+		if pending then return end -- asked for: looked at again next frame
+		redo.floors[redo.i], redo.rise[redo.i], redo.followed = height, rise, followed
+		redo.i, budget = redo.i + 1, budget - 1
+	end
+	for i = leg.first, leg.last do path.floors[i], path.rise[i] = redo.floors[i], redo.rise[i] end
+	leg.late, path.redo = nil, nil
+	Meet(leg, map, redo.followed)
+	Relevel(now)
+end
+
 -- works the heights out from a little behind the player to past the end of the line, a few each frame
 local function Prepare(segment, map, now)
 	local first = max(path.stretch[segment].start, segment - KEEP)
-	if not path.lo or segment < path.lo or first > path.hi + 1 then
+	-- a leg still being filled is not started over, however far along it the player is
+	if not path.lo or segment < path.lo or (first > path.hi + 1 and path.leg[first] > path.leg[path.hi + 1]) then
 		path.lo = path.legs[path.leg[first]].first
 		path.hi, path.filled = path.lo - 1, path.lo - 1
+		path.easing, path.redo, path.late = nil, nil, nil
 	end
+	Ease(now)
+	Retry(map, now)
 	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stretch[segment].stop, FILL
 	while path.hi < last and (path.hi < segment or path.arc[path.hi] < need) do
 		local leg = path.legs[path.leg[path.hi + 1]]
 		if not leg.done then return end -- still being cut into samples
 		while path.filled < leg.last and budget > 0 do
 			local i = path.filled + 1
-			local height, pending = Floor(i, map, leg)
+			if i == leg.first then leg.late = nil end
+			local height, pending, followed, rise = Floor(i, map, leg, path.followed)
+			path.followed = followed
 			if pending then
 				path.since = path.since or now
 				if now - path.since < DECODE and now >= path.since then return end
+				leg.late, path.late = true, true -- gone on without: the leg is worked out again when it comes
 			else
 				path.since = nil
 			end
-			path.floors[i] = height
+			path.floors[i], path.rise[i] = height, rise
 			path.terrain[i] = Terrain.Height(map, path.x[i], path.y[i]) or false
 			path.across[i] = path.terrain[i] and Across(i, map) or 0
 			path.filled, budget = i, budget - 1
 		end
 		if path.filled < leg.last then return end
+		Meet(leg, map, path.followed)
+		Arrive()
 		Level(leg)
 		path.hi = leg.last
 	end
@@ -322,14 +408,18 @@ end
 
 -- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
-local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff
+local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
 	local heights = path.ground or path.z
 	local line, on, deck = nil, false, false
 	-- the walking map's own height steps from cell to cell, so it is taken evened out between them
-	if walk and Engine and Engine.Floor then walk = Engine.Floor(map, x, y, walk, FLOOR) or walk end
+	-- A walk the walking map has no floor near here is left over from somewhere else.
+	if walk and Engine and Engine.Floor then
+		local even, pending = Engine.Floor(map, x, y, walk, FLOOR)
+		walk = even or (pending and walk) or nil
+	end
 	if not path.ground or (path.hi and segment >= path.lo and segment <= path.hi) then
 		local a = heights[segment]
 		local b = segment < path.stretch[segment].stop and (not path.ground or segment < path.hi) and heights[segment + 1]
@@ -342,7 +432,10 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 				or (path.floors[segment] and abs(walk - path.floors[segment]) <= FLOOR))
 		-- the line is off the terrain here, on a floor the player may well be on: the feet stay with it
 		deck = path.ground and b and distance <= BY and path.terrain[segment]
-			and not (path.on[segment] and path.on[segment + 1]) and (not walk or abs(line - walk) <= FLOOR)
+			and not (path.on[segment] and path.on[segment + 1])
+			-- where the walk has the floor the line is leaving, the feet leave it with the line
+			and (not walk or abs(line - walk) <= FLOOR
+				or (path.floors[segment] and abs(walk - path.floors[segment]) <= FLOOR))
 	else
 		-- the line is not worked out this far yet: the route's own height says which floor
 		local a = path.z[segment]
@@ -353,7 +446,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	-- where the walking map does not know the floor, the route's height stands in for it
 	if terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
-	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR) then
+	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR
+		-- a step down off a low floor the feet take with the line; off a deck high over the ground, not before the walk
+		or (deck and terrain and walk - terrain <= SLACK)) then
 		target, source = line, "line"
 	else
 		target, source = walk or line, "walk"
@@ -362,7 +457,20 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 
 	local off = 0
 	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
-	if moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY then
+	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
+	-- Off the ground the feet follow the jump or the fall, not the floor: nothing is eased or taken for a jump of the
+	-- source. Coming down they make up what is left as they do after a drop.
+	if Air then
+		if not going then Air.Reset() end
+		local height, left = Air.Feet(target, going and feetTarget + feetOff or target, now)
+		if height or left then
+			off = left and max(-SLACK, min(SLACK, left - target)) or 0
+			feetDropped = abs(off) > 1 and now - SURE or nil
+			feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
+			return height or target + off
+		end
+	end
+	if going then
 		off = feetOff
 		-- Only what parts two sources at this spot is settled, not what the ground did under the player meanwhile.
 		local was = target
@@ -381,12 +489,22 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		if abs(change) > max(MOST, (feetSource == "walk" and STEEP or CLIFF) * moved) then
 			off, change = off - change, 0
 		end
+		-- After a drop the player ran down, the feet make it up quickly: once it is clear the client has them on the
+		-- ground, not falling. Not between steps of the walking map.
+		if source == "walk" or feetSource == "walk" or abs(off) < 0.25 then
+			feetDropped = nil
+		elseif abs(off) > 1 then
+			feetDropped = feetDropped or now
+		end
 		local dt = now - feetTime
 		-- settling never adds to a small move so as to make a step of it; a fast climb or fall hides it
 		local settle = EASE * dt
 		if off * change < 0 and abs(change) < MOST then settle = min(settle, MOST - abs(change)) end
+		if feetDropped and now - feetDropped >= SURE then settle = max(settle, abs(off) * min(1, CATCH * dt)) end
 		off = off > 0 and max(0, off - settle) or min(0, off + settle)
 		off = max(-SLACK, min(SLACK, off))
+	else
+		feetDropped = nil
 	end
 	feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
 	return target + off
@@ -434,7 +552,7 @@ local function Section(s, i, t, feet)
 	local nx, ny = path.nx[i] + (path.nx[j] - path.nx[i]) * t, path.ny[i] + (path.ny[j] - path.ny[i]) * t
 	local heights = path.ground or path.z
 	local z = heights[i] and heights[i] + (heights[j] - heights[i]) * t - feet or 0
-	local across = path.across
+	local across = path.lean
 	local lean = across and across[i] and across[i] + ((across[j] or across[i]) - across[i]) * t or 0
 	local r, u, d = Camera.View(x, y, z)
 	local lr, lu, ld = Camera.View(x + nx, y + ny, z + lean)
@@ -738,7 +856,8 @@ local function Swap(x, y, now)
 	local ready = not path.cut and not i
 	if i then
 		if Terrain and Terrain.Has(map) then
-			if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {} end
+			if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {}
+				path.lean, path.rise, path.goal = {}, {}, {} end
 			local segment = Nearest(i, x, y)
 			Prepare(segment, map, now)
 			ready = path.hi > segment or path.hi >= path.stretch[segment].stop
@@ -777,7 +896,8 @@ function Line.Draw(x, y, feet, now)
 		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
 		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
 			if Terrain and Terrain.Has(map) then
-				if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {} end
+				if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {}
+				path.lean, path.rise, path.goal = {}, {}, {} end
 				Prepare(segment, map, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
