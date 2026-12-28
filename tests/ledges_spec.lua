@@ -1,10 +1,8 @@
 -- Stepping off a ledge is a fall and no glide: the line is not taken away, and once down it is on the ground stepped
 -- down to, not on the storey above. Navi whole, off real ledges 3 to 22 yd high. These are the steps of 112 taken at
 -- random that came out right before gliding was looked for at all. Run with: luajit tests/ledges_spec.lua
-local abs, atan2 = math.abs, math.atan2
-local DOWN = 9.6456 -- the client's free fall: yards a second squared
-local TICK = 0.02 -- ms from one look at the clock to the next
-local AFTER = 60 -- frames from landing to when the feet must be right
+local abs = math.abs
+local fall = dofile("tests/ledges.lua")
 
 -- x, y and height a few steps before the edge, and which way to go
 local LEDGES = {
@@ -52,58 +50,6 @@ local LEDGES = {
 	{ name = "Ratchet", map = 1,
 		{ -970.04, -3782.94, 5.6, 0.888, -0.459 }, { -987.15, -3798.62, 5.01, -0.91, 0.415 }, { -977.43, -3799.33, 5.7, 0.883, 0.469 } },
 }
-
--- Walks off the ledge. Returns how far the feet are off a second after landing, how far it was down, and the frames of
--- the fall in which the line was taken for a glide.
-local function fall(map, x, y, z, dx, dy)
-	local client = dofile("tests/client.lua")
-	-- the engine searches for so long a frame: by a clock of its own, a busy computer does not make the new way late
-	local clock = 0
-	function debugprofilestop()
-		clock = clock + TICK
-		return clock
-	end
-	local Navi = client.login()
-	client.useZones(NaviPathData.ns.Zones)
-	local p, ns = client.player, NaviPathData.ns
-	p.map, p.x, p.y, p.speed, p.facing = map, x, y, 0, atan2(dy, dx)
-	client.camera.pitch, client.camera.zoom, client.camera.pivot = 0.35, 12, 1.8
-	client.mouse.right = true
-	ns.charDB.floor = { map = map, x = x, y = y, z = z, nav = ns.NavVersion and ns.NavVersion() }
-	Navi.Engine.LoadMaps()
-	client.step(60)
-	-- the way leads back from the edge, so that nothing but the fall says where they are
-	Navi.Trip.Start({ map = map, x = x - dx * 60, y = y - dy * 60 })
-	for i = 1, 2400 do
-		client.step(1)
-		if i > 180 and not Navi.Engine.Status() then break end
-	end
-	client.step(60)
-	local height, from, frames, landed, glided = z, nil, 0, nil, 0
-	for i = 1, 600 do
-		-- a few steps on from where they came down
-		local pace = (not landed or i - landed < 8) and 7 or 0
-		p.speed, p.x, p.y = pace, p.x + dx * pace / 60, p.y + dy * pace / 60
-		local ground = Navi.Terrain.Floor(map, p.x, p.y, height + 0.8, 0) or height
-		if not from and ground < height - 0.9 then from, frames = height, 0 end
-		if from then
-			frames = frames + 1
-			height = from - DOWN * (frames / 60) ^ 2
-			if height <= ground then
-				height = ground
-				if from - ground > 2.5 then landed = landed or i end
-				from = nil
-			end
-		else
-			height = ground
-		end
-		client.falling = from ~= nil and frames > 1
-		client.step(1)
-		if Navi.Air.Aloft() then glided = glided + 1 end
-		if landed and i - landed == AFTER then return (Navi.Line.feet or 999) - height, z - height, glided end
-	end
-	error("never came down")
-end
 
 local steps, right, wrong = 0, 0, {}
 for _, place in ipairs(LEDGES) do

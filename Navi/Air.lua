@@ -20,6 +20,10 @@ local LOOKS = 0.3 -- seconds between two looks at the falling within one flight,
 local HIGH = 1e4 -- yards: no ground is as high or as low
 local STOOD = 0.25 -- seconds between the spots kept of where they stood
 local LONGEST = 1 -- seconds a jump lasts at most
+local SAME = 2 -- yards two heights of one storey may be apart
+local LAUNCH = 35 -- yards the start of a steered glide may carry them up
+local LOSE = 12 -- yards down to the terrain that are no step but another storey
+local NEAR = 30 -- yards the engine follows a floor in one
 local HOP = 0.7 -- seconds into a flight from which a key pressed is the next jump's
 local LEVEL = 0.3 -- yards between take-off and landing of a jump that counts as level
 
@@ -35,6 +39,8 @@ local felt -- whether the client has said they fall since they got it
 local aloft, aloftAt -- whether they glide, and when that was last looked at
 local spot, former -- where they last stood, and a moment before that
 local top -- the highest they can have begun at
+local landing, landed, floored -- the floor the last glide the aura told of came down on, when, and if it is no terrain
+local rose -- whether a steered glide began with the floor still under them: it carried them up, no edge did it
 local told -- whether the aura told of the glide, and not only how long it goes on
 local down -- when the last glide ended
 local seen, stood -- when this was last looked at, and what the feet were then before
@@ -49,6 +55,10 @@ local function Flag(ask, unit)
 	return v and true or false
 end
 
+function Air.Carried()
+	return Flag(IsSwimming) or Flag(IsFlying) or Flag(UnitOnTaxi, "player") or Flag(UnitInVehicle, "player") or false
+end
+
 -- whether the character is off the ground by jumping or falling: not swimming, flying or carried
 function Air.Falling()
 	local now, falling = GetTime(), Flag(IsFalling)
@@ -57,8 +67,7 @@ function Air.Falling()
 	else
 		falling = fell and now >= fellAt and now - fellAt < KEPT
 	end
-	return falling and not (Flag(IsSwimming) or Flag(IsFlying) or Flag(UnitOnTaxi, "player")
-		or Flag(UnitInVehicle, "player")) or false
+	return falling and not Air.Carried() or false
 end
 
 -- Whether the flight has gone on for as long as it takes to be DEEP under where it began. Looked at in each frame drawn
@@ -102,7 +111,51 @@ local function Stand(map, x, y, now)
 	top, due = nil, nil
 	if spot and now - spot.at < STOOD and now >= spot.at then return end
 	spot, former = former or {}, spot
-	spot.map, spot.x, spot.y, spot.at = map, x, y, now
+	spot.map, spot.x, spot.y, spot.at, spot.z = map, x, y, now, Navi.Line.feet
+end
+
+-- The floor at a spot nearest to where they set off, and no storey above that. Beside a street that is high over the ground
+-- the character may stand a step past where the data has it end: then it is the street, and not the ground far below.
+local function Under(map, x, y, z)
+	local Floor = Navi.Terrain.Floor
+	local height, sure, own = Floor(map, x, y, z, SAME)
+	if height and not own and z - height > LOSE then
+		for i = 0, 3 do
+			local beside, _, real = Floor(map, x + (i < 2 and 4 * i - 2 or 0), y + (i > 1 and 4 * i - 10 or 0), z, SAME)
+			if real and z - beside <= LOSE then return beside, true, true end
+		end
+	end
+	return height, sure, own
+end
+
+-- A glide the aura told of is over: the engine was not shown it, and what it takes to be under it on its own may be only
+-- what the walking map has there. It is told the floor there is at or under the height they set off from.
+local function Land(map, x, y, now)
+	local from = former or spot
+	local ns = NaviPathData and NaviPathData.ns
+	if not (ns and ns.Floor) then return end
+	local z, sure, own
+	if from and from.z and from.map == map and not Air.Carried() then
+		if rose then z, sure, own = Navi.Terrain.Floor(map, x, y, from.z + LAUNCH, 0) end
+		if not z or z < from.z - SAME then z, sure, own = Under(map, x, y, from.z) end
+	end
+	if not sure then
+		ns.Floor.Forget()
+		Navi.Engine.Follow()
+		return
+	end
+	landing, landed, floored = z, now, own
+	if abs(z - from.z) <= SAME and (x - from.x) ^ 2 + (y - from.y) ^ 2 < NEAR ^ 2 then
+		Navi.Engine.Follow() -- the storey they set off from, which it still has
+	else
+		Navi.Engine.StandOn({ map = map, x = x, y = y, z = z })
+	end
+end
+
+-- the floor a glide has just come down on, for as long as the way may still lead from where it began, and whether it is
+-- more than the terrain
+function Air.Landed(now)
+	if landing and now >= landed and now - landed < AFTER then return landing, floored end
 end
 
 -- Whether the character glides, so that nobody can tell how high they are: asked each frame, before the engine is asked
@@ -111,14 +164,17 @@ end
 function Air.Gliding(map, x, y, now)
 	local was = aloft and now >= aloftAt and now - aloftAt < AFTER
 	if not was then told = nil end
-	Fallen(now)
+	if Fallen(now) then landing = nil end
 	if Air.Falling() then
 		felt = true
 		-- Slow Fall and Levitate slow only a fall faster than a jump's, which goes as any other
 		if aura and (aura == STEERED or began and deep) then told = true end
+		if rose == nil and spot and spot.z then
+			local under = aura == STEERED and not hopped and Navi.Terrain.Floor(map, x, y, spot.z, SAME)
+			rose = under and abs(under - spot.z) <= SAME or false
+		end
 		aloft = was or told or Late(map, x, y, now)
 	else
-		Stand(map, x, y, now)
 		aloft = aura == STEERED and not felt
 		told = told or aloft
 	end
@@ -126,12 +182,10 @@ function Air.Gliding(map, x, y, now)
 	if was and not aloft then
 		down = now
 		Air.Reset()
-		local ns = NaviPathData and NaviPathData.ns
-		if ns and ns.Floor then
-			if told then ns.Floor.Forget() end
-			Navi.Engine.Follow()
-		end
+		if told then Land(map, x, y, now) else Navi.Engine.Follow() end
 	end
+	if not Air.Falling() then rose = nil end
+	if not (aloft or Air.Falling()) then Stand(map, x, y, now) end
 	return aloft
 end
 
