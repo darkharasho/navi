@@ -13,6 +13,7 @@ client.camera = { yaw = 1, pitch = 0.4, zoom = 12, pivot = 1.8, collision = nil 
 client.mouse = { left = false, right = false }
 client.tracked, client.quest = false, 0
 client.race, client.mounted, client.form = "Human", false, nil
+client.falling, client.swimming = false, false
 client.combat, client.instance = false, false
 client.noise = 0 -- standard deviation of the marker's position, px
 client.markerHidden = false
@@ -289,6 +290,7 @@ client.frames = frames
 UIParent, WorldFrame, SlashCmdList = New(), New(), {}
 
 function hooksecurefunc(object, name, hook)
+	if type(object) == "string" then object, name, hook = _G, object, name end
 	assert(type(object[name]) == "function", "hooksecurefunc: no function " .. tostring(name))
 	local original = object[name]
 	local function after(args, ...)
@@ -619,8 +621,9 @@ function UnitIsDeadOrGhost() return false end
 function UnitOnTaxi() return false end
 function UnitInVehicle() return false end
 function IsFlying() return false end
-function IsFalling() return false end
-function IsSwimming() return false end
+function IsFalling() return S(client.falling, "falling") end
+function JumpOrAscendStart() end
+function IsSwimming() return client.swimming end
 function IsPlayerMoving() return false end
 function IsShiftKeyDown() return client.keys.shift end
 function IsInGroup() return false end

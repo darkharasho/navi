@@ -25,7 +25,7 @@ Navi.Line = Line
 
 function Line.hidden() return false end
 
-local Camera, Terrain, Engine = Navi.Camera, Navi.Terrain, Navi.Engine
+local Camera, Terrain, Engine, Air = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
@@ -41,6 +41,7 @@ local DECODE = 0.5 -- seconds the line waits for the walking map to be decoded
 local ARRIVE = 0.5 -- seconds the line takes to reach the heights of a walking map that came late
 local BURIED = 0.5 -- yards under the ground the line may run
 local CATCH = 6 -- a second: how much of what is left the feet make up after a drop
+local SURE = 0.07 -- seconds before that: the client says it is falling a frame or so late
 local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
 local FILL = 80 -- samples whose terrain heights are looked up in a frame
 local BUILD = 300 -- samples a new path is cut into in a frame
@@ -465,7 +466,20 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 
 	local off = 0
 	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
-	if moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY then
+	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
+	-- Off the ground the feet follow the jump or the fall, not the floor: nothing is eased or taken for a jump of the
+	-- source. Coming down they make up what is left as they do after a drop.
+	if Air then
+		if not going then Air.Reset() end
+		local height, left = Air.Feet(target, going and feetTarget + feetOff or target, now)
+		if height or left then
+			off = left and max(-SLACK, min(SLACK, left - target)) or 0
+			feetDropped = abs(off) > 1 and now - SURE or nil
+			feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
+			return height or target + off
+		end
+	end
+	if going then
 		off = feetOff
 		-- Only what parts two sources at this spot is settled, not what the ground did under the player meanwhile.
 		local was = target
@@ -484,21 +498,22 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		if abs(change) > max(MOST, (feetSource == "walk" and STEEP or CLIFF) * moved) then
 			off, change = off - change, 0
 		end
-		-- After a drop the player ran down, the feet make it up quickly. Not between steps of the walking map.
+		-- After a drop the player ran down, the feet make it up quickly: once it is clear the client has them on the
+		-- ground, not falling. Not between steps of the walking map.
 		if source == "walk" or feetSource == "walk" or abs(off) < 0.25 then
-			feetDropped = false
+			feetDropped = nil
 		elseif abs(off) > 1 then
-			feetDropped = true
+			feetDropped = feetDropped or now
 		end
 		local dt = now - feetTime
 		-- settling never adds to a small move so as to make a step of it; a fast climb or fall hides it
 		local settle = EASE * dt
 		if off * change < 0 and abs(change) < MOST then settle = min(settle, MOST - abs(change)) end
-		if feetDropped then settle = max(settle, abs(off) * min(1, CATCH * dt)) end
+		if feetDropped and now - feetDropped >= SURE then settle = max(settle, abs(off) * min(1, CATCH * dt)) end
 		off = off > 0 and max(0, off - settle) or min(0, off + settle)
 		off = max(-SLACK, min(SLACK, off))
 	else
-		feetDropped = false
+		feetDropped = nil
 	end
 	feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
 	return target + off

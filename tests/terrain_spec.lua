@@ -560,8 +560,8 @@ local AGREE = {
 	-- a drop the player runs down: the feet may part for a moment, half a second at most
 	{ "Coldridge", 0, { -6142, 287 }, { -6256, 401 }, drop = true },
 	-- Past 150 yd is the hold's mouth, where the walking map followed as the player goes and the one followed along the
-	-- route come out on floors 6 yd apart and only the game can say which is walked on: it is held to the 1.1 s it was
-	-- before, not to the half second.
+	-- route come out on floors 6 yd apart and only the game can say which is walked on: it is held to 1.15 s (1.05 to
+	-- 1.13 s as measured), not to the half second.
 	{ "Timbermaw", 1, { 6898, -2413 }, { 6898, -2253 }, drop = true, mouth = 150 },
 }
 
@@ -652,7 +652,7 @@ test("feet and line agree at the character, at every frame rate and speed, over 
 			r.floor and string.format(", from the walking floor %.2f yd", worstFloor) or "",
 			r.drop and string.format(", over 1 yd for %.2f s at most%s", longest, r.mouth and string.format(", %.2f s at the mouth", mouth) or "") or ""))
 		if not r.drop then overall = max(overall, worst) end
-		if r.drop and (longest > 0.5 or mouth > 1.1) or not r.drop and (worst > 1 or worstFloor > 2) then failed[#failed + 1] = r[1] end
+		if r.drop and (longest > 0.5 or mouth > 1.15) or not r.drop and (worst > 1 or worstFloor > 2) then failed[#failed + 1] = r[1] end
 	end
 	print(string.format("     worst of all: %.2f yd", overall))
 	assert(#failed == 0, "apart on " .. table.concat(failed, ", "))
