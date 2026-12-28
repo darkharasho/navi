@@ -76,9 +76,17 @@ end
 
 local Refresh
 
-local function Publish(state, path, text, sub)
+local function SameInfo(a, b)
+	if not (a and b) then return a == b end
+	local p, q = a.place, b.place
+	if a.kind ~= b.kind then return false end
+	if not (p and q) then return p == q end
+	return p.map == q.map and p.x == q.x and p.y == q.y
+end
+
+local function Publish(state, path, text, sub, info)
 	if held and state == shown.state and goal == shown.goal then
-		text, sub = shown.text, shown.sub
+		text, sub, info = shown.text, shown.sub, shown.info
 	end
 	local revision = shown.revision
 	if Same(path) then
@@ -92,7 +100,7 @@ local function Publish(state, path, text, sub)
 		end
 	end
 	if state == shown.state and revision == shown.revision and text == shown.text and sub == shown.sub
-		and goal == shown.goal then
+		and goal == shown.goal and SameInfo(info, shown.info) then
 		return
 	end
 	if text ~= shown.text or sub ~= shown.sub then
@@ -105,7 +113,7 @@ local function Publish(state, path, text, sub)
 			end
 		end)
 	end
-	shown = { state = state, path = path, revision = revision, goal = goal, text = text, sub = sub }
+	shown = { state = state, path = path, revision = revision, goal = goal, text = text, sub = sub, info = info }
 	Tell(shown)
 end
 
@@ -175,24 +183,37 @@ end
 
 Trip.Wait = Wait
 
--- what to do to get onto a leg that is not walked
-local function Instruction(leg)
+-- the walk that leads to a leg of the plan
+local function WalkTo(plan, leg)
+	for i, other in ipairs(plan and plan.legs or {}) do
+		if other == leg then
+			local before = plan.legs[i - 1]
+			return before and before.mode == "walk" and before or nil
+		end
+	end
+end
+
+-- what to do to get onto a leg that is not walked, its second line, and what the card shows with them: the kind of
+-- thing, and the place it is done at
+local function Instruction(leg, plan)
 	local mode = leg.mode
+	if mode == "teleport" then
+		local text = leg.teleport.item == HEARTHSTONE and "Use your Hearthstone" or Engine.TeleportAction(leg)
+		return text, nil, { kind = mode }
+	end
+	local info = { kind = mode, place = Engine.WaitingSpot(leg, WalkTo(plan, leg)) }
 	if mode == "flight" then
-		return "Right-click the flight master", "flying to " .. Engine.PlaceName(leg)
-	elseif mode == "teleport" then
-		if leg.teleport.item == HEARTHSTONE then return "Use your Hearthstone" end
-		return Engine.TeleportAction(leg)
+		return "Right-click the flight master", "flying to " .. Engine.PlaceName(leg), info
 	elseif mode == "portal" then
-		return "Use the portal to " .. Engine.PlaceName(leg)
+		return "Use the portal to " .. Engine.PlaceName(leg), nil, info
 	elseif mode == "passage" then
-		if leg.to.map == TRAM then return "Go into the Deeprun Tram" end
-		return "Go through to " .. Engine.PlaceName(leg)
+		if leg.to.map == TRAM then return "Go into the Deeprun Tram", nil, info end
+		return "Go through to " .. Engine.PlaceName(leg), nil, info
 	end
 	local text = mode == "lift" and "Take the lift" or ("Take the %s to %s"):format(mode, Engine.PlaceName(leg))
 	-- away from the stop you may be aboard already, and the next departure is not yours
 	local departs = Near(leg.from) and Engine.Departs(leg)
-	return text, departs and Wait(departs) or nil
+	return text, departs and Wait(departs) or nil, info
 end
 
 local function Drawable(leg)
@@ -234,7 +255,7 @@ local function Look()
 	if ride then
 		lost, fighting, docked = nil, nil, nil
 		local text = ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
-		return "riding", nil, text or UNDER_WAY[ride.mode]
+		return "riding", nil, text or UNDER_WAY[ride.mode], nil, { kind = ride.mode, place = ride.to }
 	end
 	if landing then return "planning" end
 	if fighting then
@@ -252,7 +273,7 @@ local function Look()
 	end
 	if docked then
 		lost = nil
-		return "waiting", nil, Instruction(docked)
+		return "waiting", nil, Instruction(docked, plan)
 	end
 	if not leg then
 		if problem then return "failed" end
@@ -263,7 +284,7 @@ local function Look()
 	if leg.mode ~= "walk" then
 		lost = nil
 		if leg.mode == "lift" and (leg.aboard or Engine.Riding() == leg.route) then return "riding" end
-		return "waiting", nil, Instruction(leg)
+		return "waiting", nil, Instruction(leg, plan)
 	end
 	local path
 	if Drawable(leg) then
@@ -274,15 +295,16 @@ local function Look()
 	local ride = plan.legs[index + 1]
 	-- with no stop reached, as when the trip starts aboard, only the walk itself tells
 	if path and ride and SHIPS[ride.mode] and Within(ride.from, AWAY) and Overboard(path, ride.from) then
-		return "waiting", nil, Instruction(ride)
+		return "waiting", nil, Instruction(ride, plan)
 	end
 	if ride and ride.mode ~= "walk" and Near(ride.from) then
-		return "waiting", path, Instruction(ride)
+		return "waiting", path, Instruction(ride, plan)
 	end
 	-- the tram has no map to walk or draw by, and none for you to follow: only words lead through it
 	if ride and ride.mode ~= "walk" and not path and ride.from.map == TRAM and Engine.Position() == TRAM then
 		lost = nil
-		return "waiting", nil, (Instruction(ride)), IN_TRAM[ride.mode]
+		local text, _, info = Instruction(ride, plan)
+		return "waiting", nil, text, IN_TRAM[ride.mode], info
 	end
 	if busy then
 		-- once said, it stays through the searches that follow, until a walk can be drawn
@@ -303,7 +325,7 @@ end
 
 local function Update()
 	if not active or starting then return end
-	local state, path, text, sub = Look()
+	local state, path, text, sub, info = Look()
 	if state == "failed" then
 		active = false -- so that the engine's own report of this is not taken for another's
 		Engine.Clear()
@@ -323,7 +345,7 @@ local function Update()
 	elseif searching.long then
 		text = "Finding the way..."
 	end
-	Publish(state, path, text, sub)
+	Publish(state, path, text, sub, info)
 end
 
 function Refresh()

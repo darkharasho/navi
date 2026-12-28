@@ -63,6 +63,7 @@ local function Colour()
 	local colour, blue = Settings.Get("lineColor"), Line.BLUE
 	blue[1], blue[2], blue[3] = colour[1], colour[2], colour[3]
 	Map.Recolor()
+	Navi.Prompt.Recolor()
 end
 
 local APPLY = {
