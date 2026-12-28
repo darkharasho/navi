@@ -11,7 +11,7 @@ local ABOVE = 4 -- levels over the player's that a quest may be and still be pic
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
 local RESUME = 3 -- seconds after the player's own trip before the line comes back
-local ACCEPTING = 2 -- seconds after a quest is accepted in which tracking it is the game's doing, not a choice
+local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking it of itself: the same moment
 local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
 local SAID_FOR = 5
 local SLICE = 0.6 -- ms of searching in a frame
@@ -20,7 +20,7 @@ local NOTHING = "No quest objectives nearby that I know the way to"
 local OFF = "Navi: no longer following your quests. Right-click its minimap button to start again."
 local EVENTS = { "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "QUEST_WATCH_LIST_CHANGED",
 	"QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "SUPER_TRACKING_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP",
-	"ZONE_CHANGED_NEW_AREA" }
+	"ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED" }
 
 local Quests = {}
 Navi.Quests = Quests
@@ -31,7 +31,9 @@ local mine -- the destination of the trip made for it
 local saved -- what a reload left, until its trip is taken back
 local suspended -- while the player's own trip runs
 local failed = {} -- by objective, the spawns no way was found to, until its words change
-local visited = {} -- places beside the objectives that the player has been to
+local visited = {} -- places beside the objectives that the player has been to and left
+local beside -- the one they are at now: key, places
+local gone = {} -- quests handed in, abandoned or otherwise out of the log
 local accepted = {} -- by quest, when
 local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
 local said -- that there was nothing to do
@@ -60,7 +62,8 @@ local function Foreign()
 	return Trip.Active() and Trip.Goal() ~= mine
 end
 
--- the quest the player has focused, in Questie or in the game: whichever was chosen last
+-- the quest the player has focused, in Questie or in the game: whichever was chosen last, and when that one ends, the
+-- other if it still says one
 local function Focus()
 	local questie = Sources.QuestieFocus()
 	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
@@ -68,12 +71,23 @@ local function Focus()
 		Camera.DropFocus(lastQuestie)
 	end
 	local function Heard(now, before)
+		if now and gone[now] then now = nil end
 		if now ~= before and (now or chosen == before) then chosen = now end
 		return now
 	end
 	lastGame = Heard(Camera.Focus(), lastGame)
 	lastQuestie = Heard(questie, lastQuestie)
+	chosen = chosen or lastQuestie or lastGame
 	return chosen
+end
+
+-- a quest out of the log is focused no more
+local function Gone(quest)
+	gone[quest] = true
+	Camera.DropFocus(quest)
+	for key in pairs(visited) do
+		if key:match("^%d+") == tostring(quest) then visited[key] = nil end
+	end
 end
 
 -- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
@@ -123,8 +137,24 @@ local function Announce()
 	Prompt.Note(current.title, current.words, current.key == "turnin" and "turnin" or "quest", SAID_FOR)
 end
 
+-- A place beside the objectives is done with once the player has been there and gone away again. Dying is not leaving.
+local function Left()
+	local map, x, y = Engine.Position()
+	if not (beside and map) or Unable() then return end
+	local _, d = Sources.Nearest(beside.places, map, x, y)
+	if d and d <= AWAY then return end
+	visited[beside.key] = true
+	if current and current.quest .. ":" .. current.key == beside.key then
+		current = nil
+		Abandon()
+		Request()
+	end
+	beside = nil
+end
+
 -- makes the trip match the objective and where the player stands
 local function Drive()
+	Left()
 	if not on or suspended or Foreign() or GetTime() < resumeAt then return end
 	if not current then
 		Abandon()
@@ -135,21 +165,18 @@ local function Drive()
 	local map, x, y = Engine.Position()
 	if not map or Unable() or Trip.Snapshot().state == "riding" then return end
 	local near, d = Sources.Nearest(current.places, map, x, y)
-	if current.once and d and d <= NEAR then
-		visited[current.quest .. ":" .. current.key] = true
-		current = nil
-		Abandon()
-		Request()
-		return Save()
-	end
 	if d and d <= (current.there and AWAY or NEAR) then
 		if current.fresh then Announce() end
 		current.there = true
+		if current.once then beside = { key = current.quest .. ":" .. current.key, places = current.places } end
 		Abandon()
 		return Save()
 	end
 	if current.fresh then Announce() end
 	current.there = nil
+	local record = Failures(current.quest, current)
+	if record then near, d = Sources.Nearest(current.places, map, x, y, record.spots) end
+	local to = near or record and Untried(current.places, record) or current.places[1]
 	-- a trip on its way to this objective is left alone, unless its end is no longer one of the places or another is
 	-- much nearer
 	if mine and Trip.Active() and current.aimed then
@@ -157,9 +184,7 @@ local function Drive()
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
 		if off and off <= REAIM and not (d and walking - d > REAIM) then return Save() end
 	end
-	local record = Failures(current.quest, current)
-	if record then near = Sources.Nearest(current.places, map, x, y, record.spots) or Untried(current.places, record) end
-	local to = near or current.places[1]
+	if mine and Trip.Active() and current.aimed and Sources.Key(mine) == Sources.Key(to) then return Save() end
 	-- planning waits out combat, so nothing new is begun in it
 	if not InCombatLockdown() then Go(to) end
 	Save()
@@ -259,10 +284,13 @@ local function Search(pause)
 	local focus = Focus()
 	lastFocus = focus
 	local log, byID = Sources.Log(), {}
-	for _, quest in ipairs(log) do byID[quest.id] = quest end
-	if focus and log[1] and not byID[focus] then
-		Camera.DropFocus(focus)
-		focus = nil
+	for _, quest in ipairs(log) do
+		byID[quest.id], gone[quest.id] = quest, nil
+	end
+	while focus and log[1] and not byID[focus] do
+		Gone(focus)
+		focus = Focus()
+		lastFocus = focus
 	end
 	local map, x, y = Engine.Position()
 	local scan = {}
@@ -350,6 +378,7 @@ end
 
 local function Tick()
 	if owed then Request(0) end
+	Left()
 	if suspended then return end
 	if Focus() ~= lastFocus then Request() end
 	if current and not job then Drive() end
@@ -380,7 +409,7 @@ function Quests.SetOn(wanted)
 	wanted = wanted and true or false
 	if wanted == on then return end
 	on = wanted
-	current, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, 0, {}
+	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
 	if not on then
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
 		if ticker then ticker:Cancel() end
@@ -462,7 +491,7 @@ events:SetScript("OnEvent", function(_, event, quest)
 		return Request(SETTLE)
 	end
 	if event == "QUEST_ACCEPTED" and Usable(quest) then
-		accepted[quest] = GetTime()
+		accepted[quest], gone[quest] = GetTime(), nil
 		Guarded(Undo)
 	elseif event == "SUPER_TRACKING_CHANGED" then
 		Guarded(Undo)
@@ -470,13 +499,8 @@ events:SetScript("OnEvent", function(_, event, quest)
 		-- yet said was accepted.
 		return C_Timer.After(0, function() Guarded(Deferred) end)
 	elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and Usable(quest) then
-		for key in pairs(visited) do
-			if key:match("^%d+") == tostring(quest) then visited[key] = nil end
-		end
-		if event == "QUEST_TURNED_IN" then
-			Camera.DropFocus(quest)
-			if chosen == quest then chosen = nil end
-		end
+		Gone(quest)
+		if beside and beside.key:match("^%d+") == tostring(quest) then beside = nil end
 	end
 	Request()
 end)

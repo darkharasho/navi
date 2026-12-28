@@ -512,22 +512,74 @@ local function stone(real)
 	return o
 end
 
-case("a place beside the objectives is done once visited: the line never goes back", function()
+case("at a place beside the objectives the line goes; on leaving it is done, and never gone back to", function()
 	h.start(stone())
 	follow()
 	is(headed(), "0 150")
-	h.place(at(0, 140))
-	run(3)
-	is(headed(), "600 0", "on to the candles:")
-	h.place(at(400, 0))
+	h.place(at(0, 125)) -- 25 yards short of the stone
 	run(12)
-	is(headed(), "600 0")
-	h.place(at(590, 0))
-	run(12)
-	is(h.Trip.Active(), false, "among the candles:")
-	h.event()
+	is(h.Trip.Active(), false, "there, as at any objective:")
+	is(#h.notes, 1)
+	h.place(at(0, 220)) -- still around it
 	run(12)
 	is(h.Trip.Active(), false)
+	h.place(at(400, 0))
+	run(3)
+	is(headed(), "600 0", "left: on to the candles:")
+	h.place(at(590, 0))
+	run(3)
+	h.place(at(0, 300))
+	run(12)
+	is(headed(), "600 0")
+end)
+
+case("progress made at the place moves on at once", function()
+	h.start(stone())
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	h.quest(1).objectives[1] = { text = "Candle: 1/8", have = 1, need = 8 }
+	h.event()
+	run(3)
+	is(headed(), "600 0")
+end)
+
+case("a place left while another quest is followed is done too", function()
+	local o = stone()
+	o.quests[2] = world().quests[2]
+	o.places[2] = world().places[2]
+	h.start(o)
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	C_SuperTrack.SetSuperTrackedQuestID(2)
+	run(3)
+	h.place(at(-400, 0))
+	run(3)
+	C_SuperTrack.SetSuperTrackedQuestID(1)
+	run(3)
+	is(headed(), "600 0")
+end)
+
+case("a place for a required item is not done with by a visit or by progress while the item is missing", function()
+	local o = stone()
+	o.places[1].special[1] = { words = "Flint", type = "item", item = 777, spots = { { at(0, 150) } } }
+	o.quests[1].objectives[1] = { text = "Candle: 3/8", have = 3, need = 8 }
+	h.start(o)
+	local held = 0
+	C_Item.GetItemCount = function(id) return id == 777 and held or 0 end
+	follow()
+	is(headed(), "0 150")
+	h.place(at(0, 125))
+	run(12)
+	is(h.Trip.Active(), false)
+	h.place(at(400, 0))
+	run(12)
+	is(headed(), "0 150", "back for it:")
+	held = 1
+	h.event("BAG_UPDATE_DELAYED")
+	run(3)
+	is(headed(), "600 0")
 end)
 
 case("progress on an objective shows the place beside it is past", function()
@@ -614,6 +666,158 @@ case("no way to a spawn across the sea: the next one there is tried", function()
 	is(table.concat(tried, " "), "6300 6600")
 	is(#h.errors(), 1, "only the engine's own:")
 end)
+
+case("a failed spawn far nearer than the one walked to does not restart the trip", function()
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.places[1].objectives[1] = { { at(200, 0) }, { at(500, 0) } }
+	local tried = failing(o, function(north) return north == 200 end)
+	quietly(function()
+		follow()
+		run(32)
+	end)
+	is(table.concat(tried, " "), "200 500")
+end)
+
+---------------------------------------------------------------- the newer focus ends
+local function three()
+	local o = world()
+	o.quests[3] = { id = 3, title = "Near", level = 18, objectives = { { text = "n" } } }
+	o.places[3] = { objectives = { { { at(50, 50) } } } }
+	o.quests[2].ready = false
+	return o
+end
+
+local function twoFocuses()
+	h.start(three())
+	h.questie.global.db.char.TrackerFocus = 1
+	follow()
+	C_SuperTrack.SetSuperTrackedQuestID(2)
+	run(3)
+	is(headed(), "-500 0")
+end
+
+case("the newer focus handed in: back to the one still shown", function()
+	twoFocuses()
+	h.remove(2)
+	h.event("QUEST_TURNED_IN", 2)
+	run(3)
+	is(headed(), "200 0")
+end)
+
+case("the newer focus abandoned: back to the one still shown, and not held on to", function()
+	twoFocuses()
+	h.remove(2)
+	run(3)
+	is(headed(), "200 0")
+	follow(false)
+	is(h.client.quest, 0)
+end)
+
+case("the newer focus gone without a word: back to the other", function()
+	twoFocuses()
+	local _, i = h.quest(2)
+	table.remove(h.client.quests, i)
+	h.event()
+	run(3)
+	is(headed(), "200 0")
+end)
+
+case("an abandoned last quest's focus is cleared", function()
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.before = function() h.client.quest = 1 end
+	h.start(o)
+	follow()
+	h.remove(1)
+	run(3)
+	follow(false)
+	is(h.client.quest, 0)
+end)
+
+---------------------------------------------------------------- clicks after accepting
+for _, wait in ipairs({ 0.5, 1.5 }) do
+	case("a click " .. wait .. " s after accepting is the player's", function()
+		atTheKobolds()
+		accept(raid())
+		run(wait)
+		C_SuperTrack.SetSuperTrackedQuestID(3)
+		run(3)
+		is(headed(), "0 900")
+	end)
+
+	case("and " .. wait .. " s after accepting with a line drawn", function()
+		with()
+		follow()
+		accept(raid())
+		run(wait)
+		C_SuperTrack.SetSuperTrackedQuestID(3)
+		run(3)
+		is(headed(), "0 900")
+	end)
+end
+
+---------------------------------------------------------------- no churn
+-- Over a minute of standing or walking with no change of progress or focus: at most 2 trips are started that have a
+-- way, and no spot is ever tried twice. (Spots with no way are each tried once, up to 4 of an objective.)
+local function quiet(name, options, from, to, fails)
+	case("no churn: " .. name, function()
+		h.start(options)
+		local starts, tried, again = 0, {}, nil
+		local start, go = h.Trip.Start, h.Navi.Engine.Go
+		h.Trip.Start = function(point)
+			local key = math.floor(point.x) .. " " .. math.floor(point.y)
+			starts = starts + 1
+			if fails and tried[key] then again = key end
+			tried[key] = true
+			return start(point)
+		end
+		h.Navi.Engine.Go = function(point)
+			if fails and fails(math.floor(point.x - h.HOME[1] + 0.5)) then
+				starts = starts - 1
+				error("no way")
+			end
+			return go(point)
+		end
+		local x, y = at(from[1], from[2])
+		h.place(x, y)
+		quietly(function()
+			h.Settings.Set("followQuests", true)
+			for second = 1, 60 do
+				h.place(at(from[1] + (to[1] - from[1]) * second / 60, from[2] + (to[2] - from[2]) * second / 60))
+				run(1)
+			end
+		end)
+		assert(starts <= 2, starts .. " trips started")
+		is(again, nil, "tried twice:")
+	end)
+end
+
+local function one(spots)
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.places[1].objectives[1] = spots
+	return o
+end
+local function flint()
+	local o = stone()
+	o.places[1].special[1] = { words = "Flint", type = "item", item = 777, spots = { { at(0, 150) } } }
+	return o
+end
+
+quiet("standing", world(), { 0, 0 }, { 0, 0 })
+quiet("walking to the objective", world(), { 0, 0 }, { 195, 0 })
+quiet("walking away", world(), { 0, 0 }, { 0, 300 })
+quiet("standing, spawns at 200 (no way) and 500", one({ { at(200, 0) }, { at(500, 0) } }), { 0, 0 }, { 0, 0 },
+	function(north) return north == 200 end)
+quiet("walking, spawns at 200 (no way) and 500", one({ { at(200, 0) }, { at(500, 0) } }), { 0, 0 }, { 190, 0 },
+	function(north) return north == 200 end)
+quiet("standing, no way to any", one({ { at(140, 0) }, { at(180, 0) }, { at(220, 0) }, { at(260, 0) }, { at(300, 0) } }),
+	{ 0, 0 }, { 0, 0 }, function(north) return north > 0 end)
+quiet("standing at the stone", stone(), { 0, 140 }, { 0, 140 })
+quiet("walking past the stone", stone(), { 0, 0 }, { 0, 300 })
+quiet("standing at the flint", flint(), { 0, 140 }, { 0, 140 })
+quiet("walking past the flint", flint(), { 0, 0 }, { 0, 300 })
 
 ---------------------------------------------------------------- Questie
 case("places beside the game's objectives are offered too", function()
@@ -755,6 +959,96 @@ case("12000 spawns: no frame of the search, and no look once a second, takes 1 m
 	print(("     %d frames of search, the longest %.2f ms; the longest look %.2f ms"):format(frames, worst, look))
 	assert(worst < 1, "a frame took " .. worst)
 	assert(look < 1, "a look took " .. look)
+end)
+
+---------------------------------------------------------------- one long session, the brief's points in turn
+case("a session: accept, a special place, an item, a kill, a focus, a trip, a fight, a reload, a hand-in", function()
+	local o = {
+		quests = { { id = 2, title = "Wolves", level = 18, objectives = { { text = "Wolf slain: 0/10" } } } },
+		places = {
+			[1] = { objectives = { { { at(600, 0) } } }, finisher = { "William", at(0, 400) },
+				special = { { words = "Use the stone", spots = { { at(0, 150) } } },
+					{ words = "Flint", type = "item", item = 777, spots = { { at(300, 0) } } } } },
+			[2] = { objectives = { { { at(-500, 0) } } }, finisher = { "Eagan", at(0, -400) } },
+		},
+	}
+	h.start(o)
+	local held = 0
+	C_Item.GetItemCount = function(id) return id == 777 and held or 0 end
+	local function step(what, line, note)
+		run(3)
+		is(headed(), line, what .. ":")
+		if note then is(h.lastNote(), note, what .. ":") end
+	end
+
+	follow()
+	step("the only quest", "-500 0", "Wolves / Wolf slain: 0/10 [quest 5]")
+	h.place(at(-480, 0))
+	step("among the wolves", nil)
+	h.place(at(0, 0))
+	step("away from them again", "-500 0")
+	h.finishObjective(2, 1)
+	h.quest(2).ready = true
+	h.event()
+	step("killed them all", "0 -400", "Wolves / Turn in to Eagan [turnin 5]")
+	h.remove(2)
+	h.event("QUEST_TURNED_IN", 2)
+	step("handed in, nothing left", nil, "No quest objectives nearby that I know the way to [quest 5]")
+
+	accept({ id = 1, title = "Kobold Candles", level = 18, objectives = { { text = "Candle: 0/8" } } })
+	step("accepted: the stone is nearest", "0 150", "Kobold Candles / Use the stone [quest 5]")
+	is(h.client.quest, 0)
+	h.place(at(0, 130))
+	step("at the stone", nil)
+	h.place(at(0, 20))
+	step("left it: the flint", "300 0", "Kobold Candles / Flint [quest 5]")
+	h.place(at(290, 0))
+	step("at the flint", nil)
+	held = 1
+	h.event("BAG_UPDATE_DELAYED")
+	step("flint got: the candles", "600 0", "Kobold Candles / Candle: 0/8 [quest 5]")
+
+	accept({ id = 3, title = "Near", level = 18, objectives = { { text = "n" } } })
+	h.questie.entries[3] = { Objectives = { { spawnList = { { Name = "n", Spawns = { [12] = { h.spawn(at(350, 80)) } } } } } },
+		SpecialObjectives = {}, Finisher = {} }
+	h.event()
+	step("a nearer one does not take over", "600 0")
+	C_SuperTrack.SetSuperTrackedQuestID(3)
+	step("focused", "350 80", "Near / n [quest 5]")
+	C_SuperTrack.SetSuperTrackedQuestID(1)
+	step("focused back", "600 0")
+
+	h.Trip.Start({ map = 0, x = h.HOME[1], y = h.HOME[2] + 200 })
+	step("the player's own trip", "0 200")
+	h.place(at(0, 200))
+	run(8)
+	step("arrived: the quest again", "600 0")
+
+	h.client.combat = true
+	h.place(at(590, 0))
+	step("fighting among the candles", nil)
+	h.place(at(300, 0))
+	h.client.combat = false
+	h.event("PLAYER_REGEN_ENABLED")
+	step("out of it, away", "600 0")
+
+	local saved = h.disk()
+	o.saved, o.quests = saved, h.client.quests
+	o.places[3] = { objectives = { { { at(350, 80) } } } }
+	o.before = function() C_Item.GetItemCount = function(id) return id == 777 and 1 or 0 end end
+	h.place(at(0, 0))
+	h.start(o)
+	run(6)
+	is(NaviCharDB.followQuests, true)
+	is(headed(), "600 0", "after the reload:")
+
+	h.quest(1).objectives[1].finished = true
+	h.quest(1).ready = true
+	h.event()
+	step("all candles", "0 400", "Kobold Candles / Turn in to William [turnin 5]")
+	h.remove(1)
+	h.event("QUEST_TURNED_IN", 1)
+	step("on to the last one", "350 80", "Near / n [quest 5]")
 end)
 
 h.finish()

@@ -215,11 +215,12 @@ local function Read(quest)
 			if real and quest.objectives[real] then
 				local wanted = Open(real)
 				if wanted then Spawned(Goal(real, wanted.text), special.spawnList) end
-			-- beside the objectives: wanted before any progress, or when they are all done and the quest still is not.
-			-- While one is open, a visit is enough (`once`).
-			elseif not (open and started) then
+			-- beside the objectives: a required item is wanted for as long as it is missing; any other such place before
+			-- any progress, or when they are all done and the quest still is not. While one is open, a visit is enough
+			-- (`once`).
+			elseif special.Type == "item" or not (open and started) then
 				local goal = Goal("special" .. tostring(key), Text(special.Description))
-				goal.once = open
+				goal.once = open and special.Type ~= "item"
 				Spawned(goal, special.spawnList)
 			end
 		end
