@@ -28,10 +28,19 @@ local CHOICES = {
 	mountbound = false,
 }
 
+-- A yard off the road costs as much as three on it, the most the engine offers.
+local ROAD_DETOUR = 200
+
+local function FollowRoads(on)
+	ns.db.followRoads = on
+	if on then ns.db.roadDetour = ROAD_DETOUR end
+end
+
 ns.Init(function()
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value
 	end
+	FollowRoads(not (NaviDB and NaviDB.preferRoads == false))
 end)
 
 ---------------------------------------------------------------- what the dropped files defined
@@ -106,6 +115,14 @@ end)
 
 function Engine.OnChange(fn)
 	listeners[#listeners + 1] = fn
+end
+
+-- kept between sessions; a trip under way is planned again
+function Engine.PreferRoads(on)
+	NaviDB = NaviDB or {}
+	NaviDB.preferRoads = on and true or false
+	FollowRoads(NaviDB.preferRoads)
+	ns.TravelPolicyChanged()
 end
 
 function Engine.Go(point)

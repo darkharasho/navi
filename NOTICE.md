@@ -14,6 +14,9 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
 - `ShortestPathForever` becomes `NaviEngine`, except the walking map table, which becomes `NaviPathData`.
 - `ForeverCore` becomes `NaviHost`.
 - Each file takes the engine's table from `NaviPathData.ns` instead of from the game's addon arguments.
+- The road data is changed (2026-12-27), so that thin dirt roads are preferred too. In `Data/RoadCells.lua` a walking
+  cell at least 0.12 painted counts as road in full, and a fainter one as not road at all. `Navi_Maps/RoadEdges.lua`
+  is not upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
 
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.

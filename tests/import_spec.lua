@@ -1,5 +1,9 @@
 -- The generated engine: what tools/import_engine.py writes, and that nothing it needs is missing.
 local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
+-- The road data as tools/import_engine.py writes it from PIN. Baking the edges takes a minute, so that is not done
+-- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
+local ROAD_CELLS = "a42a84bcb2c08abf327584994956f101092bc4e077aee4463c00c8d8a3eb328d"
+local ROAD_EDGES = "0f813ff110db921bad6d5feff1b2ced1fc3269801c024d6e81b3912d99f3f34f"
 local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
 
 local function check(ok, message)
@@ -35,13 +39,30 @@ check(io.open(source .. "/ShortestPathForever.toc"), "no checkout of the engine 
 local first, second = output("mktemp -d"):gsub("\n", ""), output("mktemp -d"):gsub("\n", "")
 for _, out in ipairs({ first, second }) do
 	output("mkdir " .. quote(out .. "/Navi") .. " && cp Navi/Navi.toc " .. quote(out .. "/Navi/"))
-	output("nice -n 19 python3 -I tools/import_engine.py --source " .. quote(source) .. " --out " .. quote(out))
+	output("nice -n 19 python3 -I tools/import_engine.py --no-bake --source " .. quote(source) .. " --out " .. quote(out))
 end
 output("diff -r " .. quote(first) .. " " .. quote(second))
-for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav", "Navi_Maps/RoadEdges.lua" }) do
+for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav" }) do
 	output("diff -r " .. quote(first .. "/" .. path) .. " " .. quote(path))
 end
 output("rm -rf " .. quote(first) .. " " .. quote(second))
+
+---------------------------------------------------------------- the road data is the recorded one
+local function sha(path) return output("sha256sum < " .. quote(path)):match("^%x+") end
+local cells, edges = sha("Navi/Engine/spf/Data/RoadCells.lua"), sha("Navi_Maps/RoadEdges.lua")
+check(cells == ROAD_CELLS, "RoadCells.lua is " .. cells .. ": rebake RoadEdges.lua and record both")
+check(edges == ROAD_EDGES, "RoadEdges.lua is " .. edges .. ", not the recorded bake")
+
+-- every painted cell is road in full or not at all
+local painted = 0
+for runs in read("Navi/Engine/spf/Data/RoadCells.lua"):gmatch('%] = "([^"]*)"') do
+	for i = 3, #runs, 3 do
+		local v = runs:sub(i, i)
+		check(v == "A" or v == "/", "a road cell is only partly road: " .. v)
+		if v == "/" then painted = painted + 1 end
+	end
+end
+check(painted > 0, "no road cells")
 
 ---------------------------------------------------------------- the upstream names are gone
 local engine = lines(output("find Navi/Engine -name '*.lua' | sort"))
