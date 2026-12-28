@@ -111,6 +111,7 @@ local function tan(degrees) return math.tan(math.rad(degrees)) end
 local STAND, RISE, STEEP = tan(50), tan(48.5), tan(34)
 local STAIR, LIP, FALL = 1.6, 0.3, 14.57 -- as in tools/climbs.lua
 local STRAY = 2.2 -- yards a line may be over what its walker stands on
+local WITHIN = 8 -- yards from the walking map's height the terrain has to be to be what is walked on
 local MOST = 3 -- yards of steep ground a line may cross before another way over it is looked for
 
 local function Slope(map, x, y, h)
@@ -186,8 +187,9 @@ local function Follow(st, a, b, state, seen, bad)
 		else
 			local z = az and bz and az + (bz - az) * t
 			if not state.f then
-				-- off easy ground there is only the terrain to stand on
+				-- off easy ground there is only the terrain to stand on, unless that is the top of a mountain one is in
 				local near = state.plain and Terrain.Height(map, a.x + dx * (i - 1) / n, a.y + dy * (i - 1) / n) or z
+				if near and z and abs(near - z) > WITHIN then near = z end
 				local h = near and Terrain.Floor(map, x, y, near, STAIR)
 				if h and abs(h - near) <= 4 then state.f = h end
 				state.over, state.lost = 0, 0
@@ -228,7 +230,7 @@ local function Follow(st, a, b, state, seen, bad)
 		if i % 8 == 0 then tick() end
 	end
 	-- They have to be where it is at its next point, whose height is one of the walking map's: up to 3 over a slope.
-	if state.f and bz and not b.depth and abs(bz - state.f) > (left and state.over >= 4 and 3 or 4) then
+	if state.f and bz and abs(bz - state.f) > (left and state.over >= 4 and 3 or 4) then
 		if bad(left or 1, NO) then return true end
 		local g = Terrain.Floor(map, b.x, b.y, bz, 2)
 		state.f, state.over = g and abs(g - bz) <= 4 and g or nil, 0
@@ -308,7 +310,8 @@ function Climb.Check(st, line)
 	if state.f and Look(st, line[1].x, line[1].y) == 2 then
 		state.f = Terrain.Floor(st.map, line[1].x, line[1].y, state.f, 2) or state.f
 	else
-		state.f = Terrain.Height(st.map, line[1].x, line[1].y) or state.f
+		local h = Terrain.Height(st.map, line[1].x, line[1].y)
+		if h and not (state.f and abs(h - state.f) > WITHIN) then state.f = h end
 	end
 	feet[1] = { 0, state.f }
 	for i = 2, #line do
@@ -491,9 +494,10 @@ function Climb.Mend(st, line, stand, known)
 			if along[middle] < d then low = middle + 1 else high = middle end
 		end
 		local a, b = line[low - 1], line[low]
+		local az, bz = a.z or a.ground, b.z or b.ground
 		local long = along[low] - along[low - 1]
 		local t = long > 0 and max(0, min(1, (d - along[low - 1]) / long)) or 0
-		return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, low, a.z and b.z and a.z + (b.z - a.z) * t
+		return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, low, az and bz and az + (bz - az) * t
 	end
 	-- What they stand on at d or the nearest place on from there, where that is what the line goes over and not something
 	-- under it; far from any, as on easy ground, the line's own height.
@@ -503,13 +507,14 @@ function Climb.Mend(st, line, stand, known)
 			local middle = floor((low + high) / 2)
 			if feet[middle][1] < d then low = middle + 1 else high = middle end
 		end
+		if d <= 0 and Look(st, line[1].x, line[1].y) ~= 2 and feet[1][2] then return feet[1] end
 		local step = forward and 1 or -1
 		if not forward and feet[low][1] > d then low = low - 1 end
 		local one = feet[low]
 		while one and abs(one[1] - d) <= REST do
 			if one[2] and (forward and one[1] >= d or not forward and one[1] <= d) then
 				local _, _, _, z = spot(one[1])
-				if not z or abs(z - one[2]) <= 4 then return one end
+				if not z or abs(z - one[2]) <= 2.5 then return one end
 			end
 			low = low + step
 			one = feet[low]
@@ -587,7 +592,7 @@ function Climb.Mend(st, line, stand, known)
 		for i, point in ipairs(line) do
 			while at < #feet and feet[at + 1][1] <= along[i] + 0.01 do at = at + 1 end
 			local h = feet[at][2]
-			if h and point.z and not point.depth and abs(feet[at][1] - along[i]) < 0.1 and abs(h - point.z) <= 5
+			if h and point.z and abs(feet[at][1] - along[i]) < 0.1 and abs(h - point.z) <= 5
 				and Look(st, point.x, point.y) == 2 then
 				point.z = h
 			end
