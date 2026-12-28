@@ -35,6 +35,7 @@ client.corpseKnown = true -- whether the game says where
 -- what the game's marker is on while a ghost: "waypoint" when one that is tracked goes before the corpse, "corpse" when
 -- nothing does, "quest" when only a tracked quest does, "nothing" when it is not shown at all
 client.ghostMarker = "corpse"
+client.behind = nil -- the edge a marker behind the camera is held at, "top" or "bottom"; nil for where it falls
 client.ground = nil -- function(map, x, y): the height of the ground, for a marker higher or lower than the player
 client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WARRIOR", 1
 
@@ -646,6 +647,7 @@ local function PlaceMarker()
 	local x, y, d = Project(drawn, pointed.x, pointed.y, rise)
 	marker.clamped = d < 0.3 or x < 0 or x > W or y < 0 or y > H
 	x, y = math.max(0, math.min(W, x)), math.max(0, math.min(H, y))
+	if d < 0.3 and client.behind then x, y = W / 2, client.behind == "bottom" and 0 or H end
 	if client.noise > 0 then x, y = x + client.noise * Gauss(), y + client.noise * Gauss() end
 	marker.x, marker.y = x, y
 end
