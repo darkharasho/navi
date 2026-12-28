@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: Navi
 ## Notes: Alt-click the map and follow the line on the ground.
+## IconTexture: Interface\AddOns\Navi\Media\Fairy
 ## Author: darkharasho
 ## Version: 0.1.0
 ## SavedVariables: NaviDB, NaviEngineDB
@@ -64,6 +65,12 @@ Engine\Ready.lua
 
 Ride.lua
 Trip.lua
+Icons.lua
+Prompt\Parts.lua
+Prompt\Fairy.lua
+Prompt\Plaque.lua
+Prompt\Gps.lua
+Prompt\Floating.lua
 Prompt.lua
 Flights.lua
 

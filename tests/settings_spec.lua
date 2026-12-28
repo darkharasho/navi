@@ -65,6 +65,7 @@ local function widgets()
 		local f = create(kind, name, parent)
 		f.kind, f.name, f.template = kind, name, template
 		if template == "UICheckButtonTemplate" then f.Text = f:CreateFontString() end
+		if template == "UIRadioButtonTemplate" then f.text = f:CreateFontString() end
 		if template == "BasicFrameTemplateWithInset" then
 			f.TitleText = f:CreateFontString()
 			f.CloseButton = create("Button", nil, f)
@@ -148,6 +149,13 @@ local function tick(words)
 	click(box)
 end
 
+local function style(words)
+	for _, child in ipairs(panel().children) do
+		if child.template == "UIRadioButtonTemplate" and child.text:GetText() == words then return child end
+	end
+	error("no style " .. words)
+end
+
 ---------------------------------------------------------------- the line
 -- the shown quads of the ground line, those of the glow and of the core
 local function quads()
@@ -191,7 +199,7 @@ local function dims()
 end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
-	hideInCombat = false, minimap = true, friendOfFishes = false }
+	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating" }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -205,6 +213,42 @@ local function defaults()
 end
 
 ----------------------------------------------------------------
+case("Top message: four names, one chosen, saved, and Reset puts it back", function()
+	session()
+	local names = { "Fairy", "Plaque", "GPS", "Floating words" }
+	local function chosen()
+		local list = {}
+		for _, name in ipairs(names) do
+			if style(name):GetChecked() then list[#list + 1] = name end
+		end
+		return table.concat(list, ", ")
+	end
+	local label
+	for _, s in ipairs(panel().strings) do
+		if s:GetText() == "Top message" then label = s end
+	end
+	assert(label, "no heading")
+	is(chosen(), "Floating words")
+	-- the game's own button unchecks on a second click, before its handler runs
+	local function pick(name)
+		local button = style(name)
+		button:SetChecked(not button:GetChecked())
+		click(button)
+	end
+	pick("Floating words")
+	is(chosen(), "Floating words")
+	pick("Plaque")
+	is(chosen(), "Plaque")
+	is(Settings.Get("topMessage"), "plaque")
+	is(Navi.Prompt.look, Navi.Prompt.looks.plaque)
+	is(Navi.Prompt.frame:IsShown(), true, "no sample:")
+	session(NaviDB)
+	is(chosen(), "Plaque")
+	click(control("Button", "Reset"))
+	is(chosen(), "Floating words")
+	is(Settings.Get("topMessage"), "floating")
+end)
+
 case("a first session has the defaults, and builds no panel until asked", function()
 	session()
 	defaults()
@@ -235,7 +279,8 @@ case("the panel: words, order, tooltips, defaults", function()
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
 		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"),
-		control("CheckButton", "Friend of Fishes"), control("Button", "Reset") }
+		control("CheckButton", "Friend of Fishes"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
+		control("Button", "Reset") }
 	for i, c in ipairs(order) do
 		is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)
 		is(c.point[2], p, "anchored to the panel " .. i)

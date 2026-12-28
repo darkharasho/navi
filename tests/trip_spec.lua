@@ -684,28 +684,27 @@ case("no timer runs without a trip", function()
 end)
 
 ---------------------------------------------------------------- the line of text
+-- the frame that fades and moves, and the words of the style in use
 local function promptFrame()
-	for _, frame in ipairs(client.frames) do
-		local strings = frame.strings
-		if strings and strings[1].font == "GameFontNormalLarge" then return frame, strings[1], strings[2] end
-	end
+	return Prompt.frame, Prompt.look and Prompt.look.title, Prompt.look and Prompt.look.detail
 end
 
 case("the text line", function()
-	local frame, title, sub = promptFrame()
+	local frame = promptFrame()
 	assert(frame, "no prompt frame")
-	is(sub.font, "GameFontHighlight")
 	is(frame.point[1], "TOP")
-	is(frame.point[#frame.point], -140)
+	assert(frame.point[#frame.point] >= -30, "low: " .. frame.point[#frame.point])
 	assert(not frame.mouse, "it takes clicks")
 	is(frame:IsShown(), false)
 	Prompt.Show("Take the lift")
+	local _, title, sub = promptFrame()
+	is(sub.font, "GameFontHighlight")
 	is(frame:IsShown(), true)
 	is(title.text, "Take the lift")
 	assert(not sub:IsShown(), "an empty second line")
-	run(0.1)
+	run(0.17)
 	assert(frame.alpha > 0.3 and frame.alpha < 0.7, "not fading in: " .. frame.alpha)
-	run(0.2)
+	run(0.25)
 	is(frame.alpha, 1)
 	is(frame.scripts.OnUpdate, nil)
 	Prompt.Show("Take the boat to Theramore", "leaves in about 2 min")
@@ -721,8 +720,8 @@ case("the text line", function()
 end)
 
 case("a flash shows for its seconds, then the standing line returns", function()
-	local frame, title = promptFrame()
 	Prompt.Show("Take the lift")
+	local frame, title = promptFrame()
 	Prompt.Flash("I can't draw the line here, follow the map", 3)
 	is(title.text, "I can't draw the line here, follow the map")
 	Prompt.Show("Take the lift")

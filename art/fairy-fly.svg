@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64">
+<defs>
+<radialGradient id="glow"><stop offset="0" stop-color="#9fe8ff"/><stop offset=".45" stop-color="#46b4ff" stop-opacity=".75"/><stop offset="1" stop-color="#2a8cff" stop-opacity="0"/></radialGradient>
+<radialGradient id="orb" cx=".42" cy=".38"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#d5f6ff"/><stop offset="1" stop-color="#58c4ff"/></radialGradient>
+<linearGradient id="w" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#3f9be8"/><stop offset="1" stop-color="#a9dcff"/></linearGradient>
+<g id="side" fill="url(#w)" stroke="#d9f3ff" stroke-width="1.2" stroke-linejoin="round">
+<path d="M28 36C14 36 5 27 7 11c13 0 23 8 25 20z"/>
+<path d="M27 40C20 40 15 45 16 54c8 0 13-4 15-10z"/>
+</g>
+</defs>
+<circle cx="32" cy="35" r="27" fill="url(#glow)"/>
+<use href="#side"/><use href="#side" transform="translate(64 0) scale(-1 1)"/>
+<circle cx="32" cy="37" r="13" fill="url(#orb)"/>
+</svg>

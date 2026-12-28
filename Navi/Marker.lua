@@ -4,6 +4,7 @@ local _, Navi = ...
 local abs, max, min, sqrt, floor = math.abs, math.max, math.min, math.sqrt, math.floor
 
 local Camera, Line, Engine, Trip, Terrain, Air = Navi.Camera, Navi.Line, Navi.Engine, Navi.Trip, Navi.Terrain, Navi.Air
+local Icons = Navi.Icons
 
 local RANGE, FADE_OVER = 150, 15 -- yards from the spot the sign shows, and over which it fades in
 local ABOVE, HIGHEST = 3, 5 -- yards over the spot: as a rule, and at most, to clear a rider's head
@@ -25,9 +26,6 @@ local Usable = Engine.Usable
 
 local RIDE = { boat = "Boat to ", zeppelin = "Zeppelin to ", tram = "Tram to ", flight = "Fly to ",
 	portal = "Portal to ", passage = "Go through to " }
-local ATLAS = { boat = "flightmasterferry", tram = "poi-door-arrow-down", portal = "TaxiNode_Continent_Neutral",
-	passage = "questlog-questtypeicon-dungeon", finish = "Waypoint-MapPin-Tracked" }
-local ZEPPELIN = "Interface\\AddOns\\Navi\\Media\\Zeppelin" -- the client has no zeppelin icon
 
 local frame = CreateFrame("Frame", nil, Line.frame) -- so that it fades out with the line
 frame:SetSize(1, 1)
@@ -52,33 +50,9 @@ Marker.title, Marker.detail, Marker.icon = title, detail, icon
 local kind, leg, spot -- the sign chosen: "ride" or "finish", the ride's leg, and the point it stands over
 local seen, chosen, worded, looked, last -- the snapshot chosen from, and when each thing was last done
 local height -- of the spot's ground
-local yards, art, shade, behind
+local yards, shade, behind
 local feet, feetMap -- the player's height, and on which continent
 local atX, atY, under -- where the floor was last looked for without a line, and what was found
-
-local function Art(mode)
-	local name = ATLAS[mode]
-	if mode == "flight" then
-		local side = UnitFactionGroup("player")
-		side = Usable(side) and side
-		name = "taxinode_" .. ((side == "Alliance" or side == "Horde") and side:lower() or "neutral")
-	end
-	if art == (name or mode) then return end
-	art = name or mode
-	local width, tall = ICON, ICON
-	if name then
-		icon:SetAtlas(name)
-		local info = C_Texture.GetAtlasInfo(name)
-		if info then
-			local k = ICON / max(info.width, info.height)
-			width, tall = info.width * k, info.height * k
-		end
-	else
-		icon:SetTexture(ZEPPELIN)
-		icon:SetTexCoord(0, 1, 0, 1) -- an atlas leaves its crop behind
-	end
-	icon:SetSize(width, tall)
-end
 
 local function Say(text, value)
 	if text:GetText() ~= value then text:SetText(value) end
@@ -100,11 +74,11 @@ local function Words()
 			under = under and under .. ", " .. wait or wait
 		end
 		Say(detail, under)
-		Art(mode)
+		Icons.Set(icon, mode, ICON)
 	else
 		name = spot.label
 		yards = nil -- so that the distance is written afresh
-		Art("finish")
+		Icons.Set(icon, "finish", ICON)
 	end
 	Say(title, name)
 	icon:ClearAllPoints()
