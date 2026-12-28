@@ -1056,8 +1056,8 @@ local function arc(st, P, a, b, c, bend)
 end
 
 -- Rounds the drawn line's corners. A corner where that cannot be checked stays, marked sharp; one at a jump or under
--- cover is left alone.
-local function rounded(st, P, points)
+-- cover is left alone. With checked, no arc goes over ground that is worse to walk than the corner.
+local function rounded(st, P, points, checked)
 	local out = { points[1] }
 	local function add(point)
 		local last = out[#out]
@@ -1073,6 +1073,16 @@ local function rounded(st, P, points)
 		if math.abs(bend) > ROUND_JOINT then
 			if not (a.jump or b.jump or a.depth or b.depth or c.depth or a.depthCut or b.depthCut) then
 				line = arc(st, P, a, b, c, bend)
+				if line and checked then
+					local round = { out[#out] }
+					for j, point in ipairs(line) do
+						round[j + 1] = point
+					end
+					round[#round + 1] = c
+					if not ns.Climb.AsGood(st, { out[#out], b, c }, round) then
+						line = nil
+					end
+				end
 			end
 			b.sharp = not line or nil
 		end
@@ -2113,12 +2123,17 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	end
 
 	if ns.Climb then
+		if job then
+			job.kept = job.kept or {}
+		end
 		local before = P.t[#P.t]
 		local clusters, nodes = ns.Climb.Around(st, P, function(k, node)
 			return ((st.val[k] or grid(st, k))[node + 1] == 2 and swim or 1)
 				* (roadsOn and 1 + (offroad - 1) * (1 - Grid.roadNode(st, k, node)) or 1)
 				* (P.factor and P.factor(k, node) or 1)
-		end)
+		end, roadsOn and function(k, node)
+			return Grid.roadNode(st, k, node) > 0
+		end, job and job.kept or {})
 		if clusters then
 			seen = {}
 			for _, list in pairs(P) do
@@ -2337,11 +2352,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	end
 	local stuck, known = {}, {}
 	local function dress(walk)
-		local plain, before
-		if ns.Climb then
-			walk, before = ns.Climb.Mend(st, walk, false, known)
-			plain = walk
-		end
+		local plain = walk
 		local middle = Path.centring ~= false and middleOf(walk, {})
 		if Path.rounding ~= false then
 			walk = rounded(st, P, walk)
@@ -2350,9 +2361,21 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			walk = choose(st, walk, middle, again)
 		end
 		if ns.Climb then
+			if Path.centring ~= false then
+				walk = ns.Climb.Middle(st, walk)
+			end
 			walk, stuck = ns.Climb.Mend(st, walk, true, known)
-			if #stuck > #before then -- made worse by rounding it or moving it to the middle
-				walk, stuck = ns.Climb.Mend(st, plain, true, known)
+			if Path.centring ~= false then
+				walk = ns.Climb.Middle(st, walk)
+			end
+			if Path.rounding ~= false then
+				walk = rounded(st, P, walk, true)
+			end
+			if #stuck > 0 then -- it may be the rounding, or the middle of a floor that is not one
+				local other, left = ns.Climb.Mend(st, plain, true, known)
+				if #left < #stuck then
+					walk, stuck = other, left
+				end
 			end
 		end
 		walk.wet = wetYards
@@ -2368,20 +2391,21 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	if job and #stuck > 0 then
 		job.same = (job.same or 0) + 1
 		if not job.best or #stuck < job.best.stuck then
-			job.best, job.same = { stuck = #stuck, points = points, cost = cost }, 0
+			job.best, job.same, job.vain = { stuck = #stuck, points = points, cost = cost }, 0, {}
 		end
 		local news = false
 		for _, place in ipairs(stuck) do
-			news = ns.Climb.Avoid(st, P, place) or news
+			news = ns.Climb.Avoid(st, P, place, job.vain) or news
 		end
 		job.tries = (job.tries or 0) + 1
 		if news and job.tries < 8 and job.same < 3 then
 			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 		end
+		ns.Climb.Forget(job.vain)
 		points, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 	end
 	if job then
-		job.best, job.tries, job.same = nil, nil, nil
+		job.best, job.tries, job.same, job.vain = nil, nil, nil, nil
 	end
 	-- Smoothing only changes drawing: planning and FindMany use the same hazard-selected graph route and real cost.
 	return points, cost

@@ -296,12 +296,17 @@ local RETRIES = 8 -- other cells"""),
 \t\t\telse -- neighbouring entrances across a cluster border
 """),
         ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif ns.Climb then
+\t\tif job then
+\t\t\tjob.kept = job.kept or {}
+\t\tend
 \t\tlocal before = P.t[#P.t]
 \t\tlocal clusters, nodes = ns.Climb.Around(st, P, function(k, node)
 \t\t\treturn ((st.val[k] or grid(st, k))[node + 1] == 2 and swim or 1)
 \t\t\t\t* (roadsOn and 1 + (offroad - 1) * (1 - Grid.roadNode(st, k, node)) or 1)
 \t\t\t\t* (P.factor and P.factor(k, node) or 1)
-\t\tend)
+\t\tend, roadsOn and function(k, node)
+\t\t\treturn Grid.roadNode(st, k, node) > 0
+\t\tend, job and job.kept or {})
 \t\tif clusters then
 \t\t\tseen = {}
 \t\t\tfor _, list in pairs(P) do
@@ -494,8 +499,8 @@ local function arc(st, P, a, b, c, bend)
 end
 
 -- Rounds the drawn line's corners. A corner where that cannot be checked stays, marked sharp; one at a jump or under
--- cover is left alone.
-local function rounded(st, P, points)
+-- cover is left alone. With checked, no arc goes over ground that is worse to walk than the corner.
+local function rounded(st, P, points, checked)
 \tlocal out = { points[1] }
 \tlocal function add(point)
 \t\tlocal last = out[#out]
@@ -511,6 +516,16 @@ local function rounded(st, P, points)
 \t\tif math.abs(bend) > ROUND_JOINT then
 \t\t\tif not (a.jump or b.jump or a.depth or b.depth or c.depth or a.depthCut or b.depthCut) then
 \t\t\t\tline = arc(st, P, a, b, c, bend)
+\t\t\t\tif line and checked then
+\t\t\t\t\tlocal round = { out[#out] }
+\t\t\t\t\tfor j, point in ipairs(line) do
+\t\t\t\t\t\tround[j + 1] = point
+\t\t\t\t\tend
+\t\t\t\t\tround[#round + 1] = c
+\t\t\t\t\tif not ns.Climb.AsGood(st, { out[#out], b, c }, round) then
+\t\t\t\t\t\tline = nil
+\t\t\t\t\tend
+\t\t\t\tend
 \t\t\tend
 \t\t\tb.sharp = not line or nil
 \t\tend
@@ -1352,11 +1367,7 @@ local function start(job)
 \tend
 \tlocal stuck, known = {}, {}
 \tlocal function dress(walk)
-\t\tlocal plain, before
-\t\tif ns.Climb then
-\t\t\twalk, before = ns.Climb.Mend(st, walk, false, known)
-\t\t\tplain = walk
-\t\tend
+\t\tlocal plain = walk
 \t\tlocal middle = Path.centring ~= false and middleOf(walk, {})
 \t\tif Path.rounding ~= false then
 \t\t\twalk = rounded(st, P, walk)
@@ -1365,9 +1376,21 @@ local function start(job)
 \t\t\twalk = choose(st, walk, middle, again)
 \t\tend
 \t\tif ns.Climb then
+\t\t\tif Path.centring ~= false then
+\t\t\t\twalk = ns.Climb.Middle(st, walk)
+\t\t\tend
 \t\t\twalk, stuck = ns.Climb.Mend(st, walk, true, known)
-\t\t\tif #stuck > #before then -- made worse by rounding it or moving it to the middle
-\t\t\t\twalk, stuck = ns.Climb.Mend(st, plain, true, known)
+\t\t\tif Path.centring ~= false then
+\t\t\t\twalk = ns.Climb.Middle(st, walk)
+\t\t\tend
+\t\t\tif Path.rounding ~= false then
+\t\t\t\twalk = rounded(st, P, walk, true)
+\t\t\tend
+\t\t\tif #stuck > 0 then -- it may be the rounding, or the middle of a floor that is not one
+\t\t\t\tlocal other, left = ns.Climb.Mend(st, plain, true, known)
+\t\t\t\tif #left < #stuck then
+\t\t\t\t\twalk, stuck = other, left
+\t\t\t\tend
 \t\t\tend
 \t\tend
 \t\twalk.wet = wetYards
@@ -1383,20 +1406,21 @@ local function start(job)
 \tif job and #stuck > 0 then
 \t\tjob.same = (job.same or 0) + 1
 \t\tif not job.best or #stuck < job.best.stuck then
-\t\t\tjob.best, job.same = { stuck = #stuck, points = points, cost = cost }, 0
+\t\t\tjob.best, job.same, job.vain = { stuck = #stuck, points = points, cost = cost }, 0, {}
 \t\tend
 \t\tlocal news = false
 \t\tfor _, place in ipairs(stuck) do
-\t\t\tnews = ns.Climb.Avoid(st, P, place) or news
+\t\t\tnews = ns.Climb.Avoid(st, P, place, job.vain) or news
 \t\tend
 \t\tjob.tries = (job.tries or 0) + 1
 \t\tif news and job.tries < 8 and job.same < 3 then
 \t\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 \t\tend
+\t\tns.Climb.Forget(job.vain)
 \t\tpoints, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 \tend
 \tif job then
-\t\tjob.best, job.tries, job.same = nil, nil, nil
+\t\tjob.best, job.tries, job.same, job.vain = nil, nil, nil, nil
 \tend
 """),
         ("""-- One baked walk's cost for choosing a route and its real yards, blended between walking on water and swimming.
