@@ -1,0 +1,255 @@
+-- The player's choices, saved in NaviDB, and the one small panel that changes them.
+local _, Navi = ...
+
+local Engine, Line, Camera, Map = Navi.Engine, Navi.Line, Navi.Camera, Navi.Map
+
+local DEFAULTS = {
+	preferRoads = true, -- saved as NaviDB.preferRoads, which the engine reads; the rest in NaviDB.settings
+	lineColor = { Line.BLUE[1], Line.BLUE[2], Line.BLUE[3] },
+	opacity = 100, -- percent
+	thickness = 100, -- percent
+	hideInCombat = false,
+	friendOfFishes = false,
+}
+local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
+local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "friendOfFishes" }
+
+local Settings = {}
+Navi.Settings = Settings
+
+local listeners = {}
+local fighting = false
+local panel
+local controls = {} -- [key] = function that shows the value on its control
+
+local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
+
+---------------------------------------------------------------- the values
+local function Valid(key, value)
+	local range = RANGES[key]
+	if range then return type(value) == "number" and value >= range[1] and value <= range[2] end
+	if key ~= "lineColor" then return type(value) == "boolean" end
+	if type(value) ~= "table" then return false end
+	for i = 1, 3 do
+		local part = value[i]
+		if not (type(part) == "number" and part >= 0 and part <= 1) then return false end
+	end
+	return true
+end
+
+function Settings.Get(key)
+	local db = type(NaviDB) == "table" and NaviDB or nil
+	local value
+	if key == "preferRoads" then
+		return not (db and db.preferRoads == false)
+	elseif db and type(db.settings) == "table" then
+		value = db.settings[key]
+	end
+	if not Valid(key, value) then value = DEFAULTS[key] end
+	if key == "lineColor" then return { value[1], value[2], value[3] } end
+	return value
+end
+
+-- the line is hidden by the overlay's alpha, so that showing and hiding the overlay stays the camera's business
+local function Combat()
+	Camera.overlay:SetAlpha(fighting and Settings.Get("hideInCombat") and 0 or 1)
+end
+
+local function Colour()
+	local colour, blue = Settings.Get("lineColor"), Line.BLUE
+	blue[1], blue[2], blue[3] = colour[1], colour[2], colour[3]
+	Map.Recolor()
+end
+
+local APPLY = {
+	lineColor = Colour,
+	opacity = function() Line.opacity = Settings.Get("opacity") / 100 end,
+	thickness = function() Line.thickness = Settings.Get("thickness") / 100 end,
+	hideInCombat = Combat,
+	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
+}
+
+function Settings.Set(key, value)
+	if DEFAULTS[key] == nil or not Valid(key, value) then return end
+	NaviDB = type(NaviDB) == "table" and NaviDB or {}
+	if key == "preferRoads" then
+		if value ~= Settings.Get(key) then Engine.PreferRoads(value) end
+	else
+		if type(NaviDB.settings) ~= "table" then NaviDB.settings = {} end
+		if key == "lineColor" then value = { value[1], value[2], value[3] } end
+		NaviDB.settings[key] = value
+		APPLY[key]()
+	end
+	if controls[key] then controls[key]() end
+	for _, fn in ipairs(listeners) do
+		local ok, problem = pcall(fn, key, Settings.Get(key))
+		if not ok then Navi.Record("settings: " .. tostring(problem)) end
+	end
+end
+
+function Settings.OnChange(fn)
+	listeners[#listeners + 1] = fn
+end
+
+---------------------------------------------------------------- the panel
+local function Tooltip(frame, text)
+	frame:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(self.Text:GetText())
+		GameTooltip:AddLine(text, 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function Label(frame, words, point, x, y)
+	local label = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	label:SetPoint(point, frame, point, x, y)
+	label:SetText(words)
+	return label
+end
+
+local function Checkbox(key, words, tip, y)
+	local box = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	box:SetSize(26, 26)
+	box:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, y)
+	box.Text:SetText(words)
+	Tooltip(box, tip)
+	box:SetScript("OnClick", function(self) Settings.Set(key, self:GetChecked() and true or false) end)
+	controls[key] = function() box:SetChecked(Settings.Get(key)) end
+end
+
+local function PickColour()
+	local before = Settings.Get("lineColor")
+	ColorPickerFrame:SetupColorPickerAndShow({
+		r = before[1], g = before[2], b = before[3], hasOpacity = false,
+		swatchFunc = function()
+			local r, g, b = ColorPickerFrame:GetColorRGB()
+			if Usable(r) and Usable(g) and Usable(b) then Settings.Set("lineColor", { r, g, b }) end
+		end,
+		cancelFunc = function() Settings.Set("lineColor", before) end,
+	})
+end
+
+local function Swatch(y)
+	local button = CreateFrame("Button", nil, panel)
+	button:SetSize(200, 22)
+	button:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y)
+	local rim = button:CreateTexture(nil, "BACKGROUND")
+	rim:SetColorTexture(1, 1, 1, 1)
+	rim:SetSize(18, 18)
+	rim:SetPoint("LEFT", button, "LEFT", 0, 0)
+	local swatch = button:CreateTexture(nil, "ARTWORK")
+	swatch:SetSize(16, 16)
+	swatch:SetPoint("CENTER", rim, "CENTER", 0, 0)
+	Label(button, "Line color", "LEFT", 26, 0)
+	button:SetScript("OnClick", PickColour)
+	controls.lineColor = function()
+		local colour = Settings.Get("lineColor")
+		swatch:SetColorTexture(colour[1], colour[2], colour[3], 1)
+	end
+end
+
+local function Slider(key, words, y)
+	local low, high, step = unpack(RANGES[key])
+	local slider = CreateFrame("Slider", nil, panel, "UISliderTemplate")
+	slider:SetSize(200, 17)
+	slider:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y)
+	slider:SetMinMaxValues(low, high)
+	slider:SetValueStep(step)
+	slider:SetObeyStepOnDrag(true)
+	Label(slider, words, "TOPLEFT", 0, 16)
+	local amount = Label(slider, "", "TOPRIGHT", 0, 16)
+	local showing
+	slider:SetScript("OnValueChanged", function(_, value)
+		if not showing then Settings.Set(key, math.floor(value / step + 0.5) * step) end
+	end)
+	controls[key] = function()
+		local value = Settings.Get(key)
+		showing = true
+		slider:SetValue(value)
+		showing = false
+		amount:SetText(value .. "%")
+	end
+end
+
+local function SavePlace(self)
+	self:StopMovingOrSizing()
+	local point, _, relative, x, y = self:GetPoint(1)
+	if not (Usable(point) and Usable(relative) and Usable(x) and Usable(y)) then return end
+	NaviDB = NaviDB or {}
+	NaviDB.panel = { point, relative, x, y }
+end
+
+local function Restore()
+	local saved = type(NaviDB) == "table" and NaviDB.panel
+	if type(saved) == "table" and type(saved[3]) == "number" and type(saved[4]) == "number" then
+		local ok = pcall(panel.SetPoint, panel, saved[1], UIParent, saved[2], saved[3], saved[4])
+		if ok then return end
+	end
+	panel:ClearAllPoints()
+	panel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+end
+
+local function Build()
+	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
+	panel:Hide()
+	panel:SetSize(240, 296)
+	panel:SetFrameStrata("HIGH")
+	panel:SetClampedToScreen(true)
+	panel:SetMovable(true)
+	panel:EnableMouse(true)
+	panel:RegisterForDrag("LeftButton")
+	panel:SetScript("OnDragStart", panel.StartMoving)
+	panel:SetScript("OnDragStop", SavePlace)
+	panel.TitleText:SetText("Navi")
+	Restore()
+
+	Checkbox("preferRoads", "Prefer roads", "Follow roads where they go your way, even if it's a bit longer.", -32)
+	Swatch(-64)
+	Slider("opacity", "Opacity", -112)
+	Slider("thickness", "Thickness", -156)
+	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -214)
+
+	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	reset:SetSize(100, 22)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -256)
+	reset:SetText("Reset")
+	reset:SetScript("OnClick", function()
+		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end
+	end)
+
+	UISpecialFrames[#UISpecialFrames + 1] = "NaviSettingsFrame" -- Escape closes it
+end
+
+function Settings.Open()
+	if not panel then Build() end
+	for _, key in ipairs(ORDER) do controls[key]() end
+	panel:Show()
+end
+
+function Settings.Toggle()
+	if panel and panel:IsShown() then return panel:Hide() end
+	Settings.Open()
+end
+
+---------------------------------------------------------------- the game
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:SetScript("OnEvent", function(_, event)
+	if event ~= "PLAYER_LOGIN" then
+		-- lockdown does not yet say so when the event does
+		fighting = event == "PLAYER_REGEN_DISABLED"
+		return Combat()
+	end
+	fighting = InCombatLockdown() and true or false
+	for _, key in ipairs(ORDER) do
+		if APPLY[key] then
+			local ok, problem = pcall(APPLY[key])
+			if not ok then Navi.Record("settings: " .. tostring(problem)) end
+		end
+	end
+end)

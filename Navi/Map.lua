@@ -417,6 +417,13 @@ local function Draw()
 	drawnFor = State()
 end
 
+-- Line.BLUE has changed: what is drawn and what is kept to be drawn take it
+function Map.Recolor()
+	local r, g, b = Line.BLUE[1], Line.BLUE[2], Line.BLUE[3]
+	for _, line in ipairs(pool) do line:SetColorTexture(r, g, b, 1) end
+	if marker then marker.dot:SetVertexColor(r, g, b, 1) end
+end
+
 ---------------------------------------------------------------- keeping up
 -- runs only while a trip is on and the map is open
 local OnUpdate = Guarded(function(_, elapsed)

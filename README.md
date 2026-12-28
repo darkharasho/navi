@@ -11,6 +11,13 @@ A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and f
 
 The line is drawn over the picture, so it does not hide behind buildings, trees or characters.
 
+## Settings
+
+Click the Navi button on the minimap, or type `/navi settings`. Drag the button to move it round the minimap.
+
+You can have it prefer roads, pick the line's color, opacity and thickness, hide the line while you're fighting, and,
+as a Friend of Fishes, be sent on long swims when they're quicker. **Reset** puts all of these back.
+
 ## Installing
 
 Copy the `Navi` and `Navi_Maps` folders into your game's `_forever_/Interface/AddOns` folder and restart the game.
