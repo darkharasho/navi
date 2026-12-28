@@ -15,6 +15,7 @@ local ELSEWHERE = 30 -- yards from where no way was found before looking again
 local FLOOR = 4 -- yards the walking floor may be from the terrain and still be the ground
 local CLOSE = 60 -- yards from the body within which a wrong height for it puts the line far off the ground
 local PER_YARD = 7 -- and how many more for each yard it may be wrong by, which looks as wrong
+local OVER = 4 -- yards a floor may be over the walking map's height for it
 local APART = 3 -- yards between the floors where it lies from which it cannot be told which it lies on
 
 local Corpse = {}
@@ -68,7 +69,7 @@ local function Height(goal)
 	for _, z in ipairs(floors) do
 		-- the floors of buildings, where Navi has them, are finer than the walking map
 		local fine, known
-		if Terrain.Floor then fine, known = Terrain.Floor(goal.map, goal.x, goal.y, z) end
+		if Terrain.Floor then fine, known = Terrain.Floor(goal.map, goal.x, goal.y, z, OVER) end
 		if known then z, built = fine, fine end
 		low, high = math.min(low, z), math.max(high, z)
 	end

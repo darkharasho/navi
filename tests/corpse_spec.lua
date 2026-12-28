@@ -1032,6 +1032,23 @@ case("the height given for the body: the ground's, or the floor's where one is k
 	clean()
 end)
 
+case("a body in Goldshire's inn, upstairs or down: the floor over the walking map's height is one of the two", function()
+	start()
+	local x, y = -9454, 17
+	local down, up = 58, 68.2 -- the inn's floors there; the walking map says 64.3
+	die(x, y)
+	led()
+	for _, z in ipairs({ down, up }) do
+		local fine = Navi.Terrain.Floor(0, x, y, z, 1)
+		assert(math.abs(fine - z) < 0.2, fine)
+	end
+	local goal = snap().goal
+	goal.Rise(0, x + 100, y)
+	assert(goal.unsure > 5, "sure of the floor at " .. goal.height)
+	is(goal.Rise(0, x + 5, y), nil, "a line on the ground 5 yards off:")
+	clean()
+end)
+
 case("a body in the water: a line to it from afar, and near it only on the maps, for it may lie on the bed", function()
 	start()
 	local body = { -9425, -2425 } -- the middle of Lake Everstill
