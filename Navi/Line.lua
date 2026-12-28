@@ -59,6 +59,7 @@ local STAIR = 0.8 -- yards one can step up at once
 local GAP = 8 -- yards without a floor, between boards or two decks, over which the one stood on is remembered
 local SEEK = 8 -- yards the walking floor may be under the true one where a floor is first looked for
 local LOSE = 12 -- yards from the walking floor at which the floor the feet follow is given up: a lift, not a stair
+local DOUBT = 1.5 -- seconds it may say a nearer one before that
 local LEAD = 30 -- yards past the end of the line that heights are kept ready
 local KEEP = 5 -- samples behind the player that heights start from
 local SIDE = 0.55 -- yards either side of the middle where the ground's slope across the line is taken
@@ -268,7 +269,18 @@ local function Meet(leg, map, followed)
 		local height, pending = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
 		if pending then leg.late, path.late = true, true end
 		from = height or from
-		if height and z[i] and (not floors[i] or abs(height - z[i]) < abs(floors[i] - z[i])) then floors[i] = height end
+		if height and z[i] and (not floors[i] or abs(height - z[i]) < abs(floors[i] - z[i])) then
+			floors[i] = height
+			-- what there is to stand on was chosen by the floor given up
+			local exact = path.exact[i]
+			if not exact or abs(exact - height) > FLOOR then
+				local real, _, own = Terrain.Floor(map, path.x[i], path.y[i], height)
+				if own and abs(real - height) <= APART then
+					path.exact[i] = real
+					if i == path.filled then path.stood, path.stoodAt, path.floored = real, i, true end
+				end
+			end
+		end
 	end
 end
 
@@ -546,7 +558,7 @@ end
 
 -- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
-local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor, feetOwn, feetGap
+local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor, feetOwn, feetGap, feetDoubt
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -596,6 +608,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 			says = walk or line
 		end
 	end
+	-- a floor begun on by mistake is given up when the walking map keeps saying another
+	feetDoubt = followed and feetOwn and walk and says == walk and abs(walk - followed) > FLOOR and (feetDoubt or now) or nil
+	if feetDoubt and now - feetDoubt >= DOUBT then far = FLOOR end
 	local stands, known, own = True(map, x, y, followed, feetOwn, says, far)
 	if not known and line and distance <= HALF and not falling then
 		-- nothing where the walking map has the feet: then they are on the floor the line is on, if that is real
