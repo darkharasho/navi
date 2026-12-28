@@ -33,6 +33,10 @@ you jump.
 **⛵ Signs that teach you the way.** One floats over the next boat, zeppelin, tram or flight master and says where it
 goes, so after a few trips you'll know the docks by heart. Another marks the end of your walk.
 
+**📜 Follow my quests.** Right-click the fairy on your minimap and the line leads to your next quest objective or
+turn-in, then on to the next. It goes by the quest you've focused, or the nearest one you're watching, and uses
+[Questie](https://github.com/Questie/Questie) if you have it. Your own Alt-click always comes first.
+
 **🧭 The same route everywhere.** On the ground, on the world map and on the minimap.
 
 **🤫 Nothing in your way.** While you're walking there is only the line. A message appears when there's something else to
@@ -59,6 +63,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 | **Hide in combat** | Clears the line off the ground while you fight |
 | **Show on minimap** | Draws your route there too |
 | **Friend of Fishes** | Allows long swims when they're quicker. Off unless you like it wet |
+| **Follow my quests** | Leads you from one quest objective to the next. Off until you turn it on |
 | **Top message** | Fairy, Plaque, GPS or Floating words |
 | **Reset** | Puts it all back |
 

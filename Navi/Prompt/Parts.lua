@@ -146,8 +146,12 @@ function Parts.Words(look, text)
 	distance:SetShown(text ~= nil)
 end
 
+local MARKS = { quest = "QuestNormal", turnin = "QuestTurnin" } -- the game's own quest marks
+
 function Parts.Glyph(texture, kind)
+	if MARKS[kind] then return texture:SetAtlas(MARKS[kind]) end
 	texture:SetTexture(MEDIA .. (GLYPHS[kind] or GLYPHS.message))
+	texture:SetTexCoord(0, 1, 0, 1) -- an atlas leaves its crop behind
 end
 
 -- the strength of a single glow t seconds in, nil once it is over

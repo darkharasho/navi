@@ -44,7 +44,7 @@ local yards -- as shown, nil when not
 local view = {} -- what the look is filled with
 
 local function Colour()
-	return flash and AMBER or Navi.Line.BLUE
+	return flash and flash.warn and AMBER or Navi.Line.BLUE
 end
 
 -- yards to the stop as they are to be shown, or nothing
@@ -160,8 +160,8 @@ local function Fill(text, sub, info)
 	fixed = info and info.yards
 	place = info and info.place
 	leaves, period = info and info.leaves, info and info.period
-	view.title, view.detail, view.warn = text, sub, flash ~= nil
-	view.kind = flash and "warn" or info and info.kind or "message"
+	view.title, view.detail, view.warn = text, sub, flash ~= nil and flash.warn == true
+	view.kind = view.warn and "warn" or info and info.kind or "message"
 	view.colour, view.next = Colour(), info and info.next
 	view.place = (place or fixed) ~= nil
 	view.bar = Left() ~= nil
@@ -177,7 +177,7 @@ local function Update()
 	local new
 	if standing then sample = nil else announced = nil end
 	if flash then
-		text, sub, info = flash.text, nil, nil
+		text, sub, info = flash.text, flash.sub, flash.info
 		new, flashed = flash ~= flashed, flash
 	elseif standing then
 		new, announced = standing ~= announced, standing
@@ -213,8 +213,7 @@ function Prompt.Hide()
 	Prompt.Show(nil)
 end
 
-function Prompt.Flash(text, seconds)
-	local this = { text = text }
+local function Over(this, seconds)
 	flash = this
 	Update()
 	C_Timer.After(seconds, function()
@@ -223,6 +222,16 @@ function Prompt.Flash(text, seconds)
 			Update()
 		end
 	end)
+end
+
+-- a warning, over whatever else is up
+function Prompt.Flash(text, seconds)
+	Over({ text = text, warn = true }, seconds)
+end
+
+-- news, over whatever else is up: a title, a second line and the kind for its icon
+function Prompt.Note(text, sub, kind, seconds)
+	Over({ text = text, sub = sub, info = { kind = kind } }, seconds)
 end
 
 -- the line's colour has changed
