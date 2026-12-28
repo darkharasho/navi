@@ -148,8 +148,17 @@ local Texture = setmetatable({}, { __index = Region })
 Texture.__index = Texture
 function Texture:SetTexture(file) self.file = file end
 function Texture:SetDrawLayer(layer, sub) self.layer, self.sublevel = layer, sub end
-function Texture:SetVertexColor(r, g, b, a) self.color = { r, g, b, a } end
-function Texture:SetVertexOffset(i, x, y) self.offsets[i] = { x, y } end
+-- reused, so that a spec can measure what the addon itself allocates
+function Texture:SetVertexColor(r, g, b, a)
+	local c = self.color or {}
+	c[1], c[2], c[3], c[4] = r, g, b, a
+	self.color = c
+end
+function Texture:SetVertexOffset(i, x, y)
+	local o = self.offsets[i] or {}
+	o[1], o[2] = x, y
+	self.offsets[i] = o
+end
 
 function Region:CreateTexture()
 	local t = setmetatable(New(self), Texture)

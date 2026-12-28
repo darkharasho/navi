@@ -1,0 +1,419 @@
+local abs, max, min, sqrt, huge = math.abs, math.max, math.min, math.sqrt, math.huge
+
+local failures = 0
+local function test(name, fn)
+	local ok, err = pcall(fn)
+	if ok then
+		print("ok   " .. name)
+	else
+		failures = failures + 1
+		print("FAIL " .. name .. "\n     " .. tostring(err))
+	end
+end
+
+local function near(got, want, slack, what)
+	assert(got and abs(got - want) <= slack, (what or "value") .. ": got " .. tostring(got) .. ", want " .. want)
+end
+
+local X, Y = -9000, 100 -- where the player stands
+local SCALE = 2 -- px a yard in the top-down view
+
+-- a fresh game with Camera and Line loaded
+local function world()
+	local client = dofile("tests/client.lua")
+	local ns = client.load("Navi/Camera.lua")
+	client.load("Navi/Line.lua")
+	return { client = client, Camera = ns.Camera, Line = ns.Line }
+end
+
+-- looking straight down at the player's start, north up: quad corners read back as yards
+local function topdown()
+	local w = world()
+	w.Camera.View = function(x, y) return Y - y, x - X, 1 end
+	w.Camera.Screen = function(right, up)
+		return w.client.width / 2 + SCALE * right, w.client.height / 2 + SCALE * up
+	end
+	return w
+end
+
+-- the real camera, solved while the player stands still facing north
+local function solved()
+	local w = world()
+	local client, Camera = w.client, w.Camera
+	client.player.facing, client.camera.yaw = 0, 0
+	local driver = CreateFrame("Frame")
+	driver:SetScript("OnUpdate", function(_, dt) w.usable = Camera.Update(dt) end)
+	Camera.Start()
+	client.step(60)
+	assert(w.usable, "camera not solved: " .. Camera.status)
+	return w
+end
+
+-- points given as { north, west, z } from the player's start
+local function route(list, map)
+	local points = {}
+	for i, p in ipairs(list) do points[i] = { map = p.map or map or 0, x = X + p[1], y = Y + p[2], z = p[3] } end
+	return points
+end
+
+local BASE = { { 0, 1 }, { 0, 0 }, { 1, 1 }, { 1, 0 } } -- upper left, lower left, upper right, lower right
+
+local function textures(w)
+	local all = {}
+	for _, frame in ipairs(w.client.frames) do
+		for _, t in ipairs(frame.textures or {}) do all[#all + 1] = t end
+	end
+	return all
+end
+
+-- the shown quads in drawing order, corners as { near left, near right, far left, far right } in overlay units
+local function quads(w)
+	local core, glow = {}, {}
+	for _, t in ipairs(textures(w)) do
+		if t.shown then
+			local c = {}
+			for i = 1, 4 do c[i] = { t.offsets[i][1] + BASE[i][1], t.offsets[i][2] + BASE[i][2] } end
+			local q = { c[2], c[4], c[1], c[3], color = t.color }
+			local list = abs(t.color[2] - 0.65) < 1e-9 and abs(t.color[1] - 0.10) < 1e-9 and glow or core
+			list[#list + 1] = q
+		end
+	end
+	return core, glow
+end
+
+-- top-down screen back to yards north and west of the start
+local function ground(w, c) return (c[2] - w.client.height / 2) / SCALE, (w.client.width / 2 - c[1]) / SCALE end
+local function middle(w, a, b)
+	local ax, ay = ground(w, a)
+	local bx, by = ground(w, b)
+	return (ax + bx) / 2, (ay + by) / 2
+end
+local function width(w, a, b)
+	local ax, ay = ground(w, a)
+	local bx, by = ground(w, b)
+	return sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
+end
+
+local function from_segment(x, y, ax, ay, bx, by)
+	local dx, dy = bx - ax, by - ay
+	local t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+	return sqrt((x - ax - t * dx) ^ 2 + (y - ay - t * dy) ^ 2)
+end
+
+test("resampling: a 100 yd route with a corner becomes 1 yd steps that stay on it", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 60.5, 0 }, { 60.5, 39.5 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	local core = quads(w)
+	assert(#core >= 97, "quads " .. #core)
+	local far
+	for i, q in ipairs(core) do
+		local ax, ay = middle(w, q[1], q[2])
+		local bx, by = middle(w, q[3], q[4])
+		if far then near(sqrt((ax - far[1]) ^ 2 + (ay - far[2]) ^ 2), 0, 1e-6, "gap before quad " .. i) end
+		far = { bx, by }
+		assert(sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) <= 1 + 1e-6, "quad " .. i .. " longer than 1 yd")
+		for t = 0, 1, 0.25 do
+			local x, y = ax + (bx - ax) * t, ay + (by - ay) * t
+			local off = min(from_segment(x, y, 0, 0, 60.5, 0), from_segment(x, y, 60.5, 0, 60.5, 39.5))
+			assert(off <= 0.75, "quad " .. i .. " is " .. off .. " yd off the route")
+		end
+	end
+	near(far[1], 60.5, 1e-6, "end north")
+	near(far[2], 39.5, 1e-6, "end west")
+end)
+
+-- every corner of the first quads against the game's own projection; height(d) is relative to the feet
+local function on_the_ground(w, height)
+	local core, glow = quads(w)
+	assert(#core > 20 and #glow > 20, "only " .. #core .. " quads")
+	for _, set in ipairs({ { core, 0.22 }, { glow, 0.55 } }) do
+		for k = 1, 20 do
+			local q = set[1][k]
+			local from, to = k == 1 and 1.5 or k, k + 1
+			for i, corner in ipairs({ { from, 1 }, { from, -1 }, { to, 1 }, { to, -1 } }) do
+				local d, side = corner[1], corner[2]
+				local tx, ty = w.client.project(X + d, Y + side * set[2], height(d))
+				local miss = sqrt((q[i][1] - tx) ^ 2 + (q[i][2] - ty) ^ 2)
+				assert(miss < 1, "quad " .. k .. " corner " .. i .. " is " .. miss .. " px off")
+			end
+		end
+	end
+end
+
+test("slope: corners land within 1 px of the true ground", function()
+	local w = solved()
+	w.Line.SetPath(route({ { 0, 0, 10 }, { 100, 0, 40 } }), 1)
+	w.Line.Draw(X, Y, 10, 0)
+	on_the_ground(w, function(d) return 0.3 * d end)
+end)
+
+test("no feet: the route's height at the player stands in", function()
+	local w = solved()
+	w.Line.SetPath(route({ { -20, 0, 4 }, { 100, 0, 40 } }), 1)
+	w.Line.Draw(X, Y, nil, 0)
+	on_the_ground(w, function(d) return 0.3 * d end)
+end)
+
+test("missing z: interpolated between known neighbours", function()
+	local w = solved()
+	w.Line.SetPath(route({ { 0, 0, 10 }, { 8, 0 }, { 17, 0 }, { 40, 0, 14 }, { 80, 0 } }), 1)
+	w.Line.Draw(X, Y, 10, 0)
+	on_the_ground(w, function(d) return 0.1 * d end)
+end)
+
+test("no z at all: flat at the player's feet", function()
+	local w = solved()
+	w.Line.SetPath(route({ { 0, 0 }, { 30, 0 }, { 80, 0 } }), 1)
+	w.Line.Draw(X, Y, 57, 0)
+	on_the_ground(w, function() return 0 end)
+end)
+
+test("extent: from 1.5 yd ahead to 150 yd, fading out over the last 12", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { -10, 0 }, { 300, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	local core, glow = quads(w)
+	for _, set in ipairs({ { core, 0.85 }, { glow, 0.30 } }) do
+		local list, full = set[1], set[2]
+		near((middle(w, list[1][1], list[1][2])), 1.5, 1e-6, "start")
+		near((middle(w, list[#list][3], list[#list][4])), 150, 1e-6, "end")
+		local last = 0
+		for i, q in ipairs(list) do
+			local a, b = middle(w, q[1], q[2]), middle(w, q[3], q[4])
+			local d, alpha = (a + b) / 2, q.color[4]
+			assert(d < 150, "drawn at " .. d)
+			if d > 138 then
+				near(alpha, full * (150 - d) / 12, 1e-6, "alpha at " .. d)
+				assert(alpha < last, "alpha not falling at " .. d)
+			elseif d > 6 then
+				near(alpha, full, 1e-9, "alpha at " .. d)
+			end
+			last = alpha
+		end
+		assert(last < full / 12, "end alpha " .. last)
+	end
+end)
+
+test("extent: starts 1.5 yd ahead of a player part way along", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 300, 0 } }), 1)
+	w.Line.Draw(X + 33.4, Y, 0, 0)
+	local core = quads(w)
+	near((middle(w, core[1][1], core[1][2])), 34.9, 1e-6, "start")
+end)
+
+test("behind the camera: no corner beyond 4x the screen", function()
+	local w = solved()
+	local client = w.client
+	w.Line.SetPath(route({ { 0, 0 }, { -12, 1 }, { -11, -30 }, { -13, 30 }, { -40, 3 }, { 0, 6 }, { 60, -2 } }), 1)
+	local seen = 0
+	for turn = 0, 62 do
+		client.mouse.right = true
+		client.player.facing, client.camera.yaw = turn / 10, turn / 10
+		client.camera.pitch = 0.1 + (turn % 7) / 10
+		client.step(1)
+		for _, at in ipairs({ 0, 3, 6 }) do
+			w.Line.SetPath(route({ { 0, 0 }, { -12, 1 }, { -11, -30 }, { -13, 30 }, { -40, 3 }, { 0, 6 }, { 60, -2 } }), turn * 10 + at)
+			client.player.y = Y + at
+			w.Line.Draw(client.player.x, client.player.y, 0, 0)
+			for _, set in ipairs({ quads(w) }) do
+				for _, q in ipairs(set) do
+					seen = seen + 1
+					for i = 1, 4 do
+						assert(abs(q[i][1]) <= 4 * client.width and abs(q[i][2]) <= 4 * client.height,
+							"corner at " .. q[i][1] .. ", " .. q[i][2])
+					end
+				end
+			end
+		end
+		client.player.y = Y
+	end
+	assert(seen > 1000, "quads " .. seen)
+end)
+
+test("doubling back: progress stays on the way out, then follows onto the way back", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 60, 0 }, { 60, 2 }, { 0, 2 } }), 1)
+	local function first()
+		local core = quads(w)
+		return (middle(w, core[1][1], core[1][2]))
+	end
+	local now = 0
+	local function walk(north, west)
+		now = now + 1 / 60
+		return w.Line.Draw(X + north, Y + west, 0, now)
+	end
+	walk(0, 0.3)
+	for i = 1, 550 do
+		local north = i / 10
+		local west = min(1.3, 0.3 + i / 100) -- drifting nearer the return half than the way out
+		near(walk(north, west), west, 1e-6, "distance at " .. north)
+		near(first(), north + 1.5, 1e-6, "line start at " .. north)
+	end
+	for i = 551, 600 do walk(i / 10, 0) end
+	for i = 0, 20 do walk(60, i / 10) end
+	for i = 599, 200, -1 do walk(i / 10, 2) end
+	near(first(), 20 - 1.5, 1e-6, "line start on the way back")
+end)
+
+test("widths, colours and the pulse", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	for _, now in ipairs({ 0, 1, 7.3 }) do
+		w.Line.Draw(X, Y, 0, now)
+		local core, glow = quads(w)
+		assert(#core == #glow and #core > 90, "quads " .. #core)
+		for i, q in ipairs(core) do
+			near(width(w, q[1], q[2]), 0.44, 1e-6, "core width")
+			near(width(w, q[3], q[4]), 0.44, 1e-6, "core width")
+			near(width(w, glow[i][1], glow[i][2]), 1.10, 1e-6, "glow width")
+			local d = (middle(w, q[1], q[2]) + middle(w, q[3], q[4])) / 2
+			local pulse = max(0, 1 - abs((d - now * 14) % 24 - 3) / 3)
+			near(q.color[1], 0.35 + 0.65 * pulse, 1e-6, "red at " .. d)
+			near(q.color[2], 0.85 + 0.15 * pulse, 1e-6, "green at " .. d)
+			near(q.color[3], 1, 1e-9, "blue")
+			local c = glow[i].color
+			near(c[1], 0.10, 1e-9)
+			near(c[2], 0.65, 1e-9)
+			near(c[3], 1, 1e-9)
+		end
+		near(glow[20].color[4], 0.30, 1e-9, "glow alpha")
+	end
+end)
+
+test("textures: at most 320 for a 150 yd path, hidden and reused", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 150, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	local made = #textures(w)
+	assert(made > 250 and made <= 320, "textures " .. made)
+	w.Line.Hide()
+	assert(#quads(w) == 0, "still shown")
+	for i = 1, 100 do w.Line.Draw(X + i / 10, Y, 0, i / 60) end
+	assert(#textures(w) <= 320, "textures " .. #textures(w))
+	made = #textures(w)
+	w.Line.SetPath(route({ { 0, 0 }, { 20, 0 } }), 2)
+	w.Line.Draw(X, Y, 0, 0)
+	local core, glow = quads(w)
+	assert(#core + #glow < 50 and #textures(w) == made, "not hidden or recreated")
+end)
+
+test("a frame allocates nothing", function()
+	local w = solved()
+	w.Line.SetPath(route({ { 0, 0, 1 }, { 80, 10, 4 }, { 150, 0, 2 } }), 1)
+	jit.off()
+	jit.flush()
+	for _ = 1, 3 do w.Line.Draw(X, Y, 0, 5) end
+	collectgarbage()
+	collectgarbage("stop")
+	local before = collectgarbage("count")
+	for _ = 1, 1000 do w.Line.Draw(X, Y, 0, 5) end
+	local grown = collectgarbage("count") - before
+	collectgarbage("restart")
+	jit.on()
+	assert(grown < 2, grown .. " KB over 1000 frames") -- a one-off under 1 KB, nothing per frame
+end)
+
+test("distance is returned with nothing on screen", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 500 }, { 100, 500 } }), 1)
+	near(w.Line.Draw(X + 50, Y, 0, 0), 500, 1e-6, "distance")
+	assert(#quads(w) == 0, "drawn off screen")
+	w.Line.SetPath(route({ { 0, 500 }, { 100, 500 } }), 2)
+	near(w.Line.Draw(X - 30, Y + 540, 0, 0), 50, 1e-6, "distance past the end")
+end)
+
+test("a path on another continent is not drawn", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }, 1), 1)
+	assert(w.Line.Draw(X, Y, 0, 0) == nil and #quads(w) == 0, "drawn")
+	w.Line.SetPath(route({ { 0, 0 }, { 40, 0 }, { 60, 0, map = 1 }, { 90, 0, map = 1 } }), 2)
+	near(w.Line.Draw(X, Y, 0, 0), 0, 1e-6, "distance")
+	local core = quads(w)
+	near((middle(w, core[#core][3], core[#core][4])), 40, 1e-6, "ends where the continent does")
+end)
+
+test("the same revision is a no-op and nil clears", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.SetPath(route({ { 0, 30 }, { 100, 30 } }), 1)
+	near(w.Line.Draw(X, Y, 0, 0), 0, 1e-6, "same revision")
+	w.Line.SetPath(route({ { 0, 30 }, { 100, 30 } }), 2)
+	near(w.Line.Draw(X, Y, 0, 0), 30, 1e-6, "new revision")
+	w.Line.SetPath(nil)
+	assert(w.Line.Draw(X, Y, 0, 0) == nil and #quads(w) == 0, "not cleared")
+end)
+
+test("secret values hide the line without an error", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	w.client.secret(true)
+	local hidden = GetPlayerFacing()
+	w.client.secret(false)
+	assert(w.Line.Draw(hidden, Y, 0, 0) == nil and #quads(w) == 0, "secret position")
+	near(w.Line.Draw(X, Y, hidden, 0), 0, 1e-6, "secret height")
+	assert(#quads(w) == 0, "drawn with a secret height")
+	w.client.secret("position")
+	assert(w.Line.Draw(X, Y, 0, 10) == nil and #quads(w) == 0, "secret continent")
+end)
+
+test("the hidden hook drops stretches, given world coordinates", function()
+	local w = topdown()
+	w.Line.hidden = function(x, _, z)
+		assert(abs(z - 7) < 1e-6, "height " .. z)
+		return x > X + 20
+	end
+	w.Line.SetPath(route({ { 0, 0, 7 }, { 100, 0, 7 } }), 1)
+	w.Line.Draw(X, Y, 7, 0)
+	local core = quads(w)
+	near((middle(w, core[#core][3], core[#core][4])), 20, 1e-6, "last shown")
+end)
+
+test("fade out: 0.6 s, then cleared and done once", function()
+	local w = topdown()
+	local client = w.client
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	local frame = textures(w)[1].parent
+	local done = 0
+	w.Line.FadeOut(function() done = done + 1 end)
+	client.step(18)
+	w.Line.Draw(X, Y, 0, 0.3)
+	near(frame:GetAlpha(), 0.5, 0.05, "alpha half way")
+	client.step(17)
+	assert(done == 0, "done early")
+	client.step(2)
+	assert(done == 1 and #quads(w) == 0 and w.Line.Draw(X, Y, 0, 1) == nil, "not finished")
+	client.step(60)
+	assert(done == 1, "done twice")
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 2)
+	assert(frame:GetAlpha() == 1 and #quads(w) > 0, "next line not at full strength")
+end)
+
+test("a new path during a fade keeps the line and drops the old done", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.Draw(X, Y, 0, 0)
+	local done = false
+	w.Line.FadeOut(function() done = true end)
+	w.client.step(10)
+	w.Line.SetPath(route({ { 0, 0 }, { 50, 0 } }), 2)
+	w.client.step(60)
+	w.Line.Draw(X, Y, 0, 1)
+	assert(not done and #quads(w) > 0 and textures(w)[1].parent:GetAlpha() == 1, "old fade still running")
+end)
+
+test("clearing during a fade finishes it", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	local done = 0
+	w.Line.FadeOut(function() done = done + 1 end)
+	w.Line.SetPath(nil)
+	w.client.step(60)
+	assert(done == 1, "done " .. done)
+end)
+
+os.exit(failures == 0 and 0 or 1)

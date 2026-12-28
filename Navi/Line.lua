@@ -1,0 +1,331 @@
+-- The route drawn on the ground: a glowing ribbon with a pulse running along it, one quad per yard.
+local _, Navi = ...
+
+local abs, max, min, sqrt, floor = math.abs, math.max, math.min, math.sqrt, math.floor
+
+local CORE, GLOW = 0.22, 0.55 -- half widths, yards
+local START, REACH = 1.5, 150 -- yards of route ahead of the player the line starts and stops
+local FADE_IN, FADE_OUT = 3, 12
+local PULSE_EVERY, PULSE_SPEED, PULSE_HALF = 24, 14, 3
+local BACK, AHEAD = 15, 25 -- samples around the last one that progress is looked for in
+local SKIP = 0.1 -- yards a yard that jumping forward must gain, so a route beside itself is not taken early
+local NEAR = 0.6 -- yards in front of the camera where quads are cut off
+local FADE = 0.6
+local RECHECK = 0.5 -- seconds between asking which continent we are on
+
+local Line = {}
+Navi.Line = Line
+
+function Line.hidden() return false end
+
+local Camera = Navi.Camera
+local frame = CreateFrame("Frame", nil, Camera.overlay)
+frame:SetAllPoints(Camera.overlay)
+
+local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
+
+---------------------------------------------------------------- the path, a sample a yard
+local path -- arrays: map, x, y, z (false if unknown), arc (yards along), nx, ny (left), stop (last of its stretch)
+local revision
+local progress -- index of the sample the player is at
+local absent -- the continent the path was found to have nothing on
+local continent, checked
+
+-- heights for points without one, from the neighbours that have one; false where none do
+local function Heights(points, along, first, last)
+	local z, known = {}, nil
+	for i = first, last do
+		z[i] = points[i].z or false
+		if z[i] then
+			for j = (known or first - 1) + 1, i - 1 do
+				z[j] = known and z[known] + (z[i] - z[known]) * (along[j] - along[known]) / max(along[i] - along[known], 1e-9)
+					or z[i]
+			end
+			known = i
+		end
+	end
+	for j = (known or last) + 1, last do z[j] = z[known] end
+	return z
+end
+
+local function Add(map, x, y, z, arc)
+	local n = #path.x + 1
+	path.map[n], path.x[n], path.y[n], path.z[n], path.arc[n] = map, x, y, z, arc
+end
+
+-- one stretch of route on one continent, points first to last
+local function Stretch(points, first, last, offset)
+	local along = { [first] = 0 }
+	for i = first + 1, last do
+		local p, q = points[i - 1], points[i]
+		along[i] = along[i - 1] + sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
+	end
+	local z, length, map = Heights(points, along, first, last), along[last], points[first].map
+	local head, leg = #path.x + 1, first
+	local count = floor(length)
+	if length - count > 1e-6 then count = count + 1 end
+	for i = 0, count do
+		local d = min(i, length)
+		while leg < last - 1 and along[leg + 1] < d do leg = leg + 1 end
+		local p, q = points[leg], points[min(leg + 1, last)]
+		local span = (along[min(leg + 1, last)] - along[leg])
+		local t = span > 0 and (d - along[leg]) / span or 0
+		local height = z[leg] and z[leg] + (z[min(leg + 1, last)] - z[leg]) * t
+		Add(map, p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, height, offset + d)
+	end
+	local tail = #path.x
+	for i = head, tail do
+		local a, b = max(head, i - 1), min(tail, i + 1)
+		local dx, dy = path.x[b] - path.x[a], path.y[b] - path.y[a]
+		if dx * dx + dy * dy < 1e-6 then dx, dy = path.x[b] - path.x[i], path.y[b] - path.y[i] end
+		local n = sqrt(dx * dx + dy * dy)
+		if n > 0 then
+			path.nx[i], path.ny[i] = -dy / n, dx / n
+		else
+			path.nx[i], path.ny[i] = 0, 0
+		end
+		path.stop[i] = tail
+	end
+	return offset + length
+end
+
+local function Resample(points)
+	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, stop = {} }
+	local first, offset = 1, 0
+	for i = 1, #points do
+		if i == #points or points[i + 1].map ~= points[i].map then
+			offset = Stretch(points, first, i, offset)
+			first = i + 1
+		end
+	end
+end
+
+---------------------------------------------------------------- quads
+local pool, used, shown = {}, 0, 0
+
+local function Quad(layer, r, g, b, a, x1, y1, x2, y2, x3, y3, x4, y4) -- near left, near right, far left, far right
+	used = used + 1
+	local t = pool[used]
+	if not t then
+		t = frame:CreateTexture(nil, "ARTWORK")
+		t:SetTexture("Interface\\Buttons\\WHITE8X8")
+		t:SetSize(1, 1)
+		t:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+		pool[used] = t
+	end
+	t:SetDrawLayer("ARTWORK", layer)
+	t:SetVertexColor(r, g, b, a)
+	t:SetVertexOffset(1, x3, y3 - 1) -- upper left
+	t:SetVertexOffset(2, x1, y1) -- lower left
+	t:SetVertexOffset(3, x4 - 1, y4 - 1) -- upper right
+	t:SetVertexOffset(4, x2 - 1, y2) -- lower right
+	t:Show()
+end
+
+local function HideFrom(first)
+	for i = first, shown do pool[i]:Hide() end
+	shown = first - 1
+end
+
+-- a cross-section of the ribbon in camera terms: its middle, and one yard to the left of it
+local nearer, farther = {}, {}
+local width, height = 0, 0 -- of the screen
+
+-- the section at t of the way from sample i to the next
+local function Section(s, i, t, feet)
+	local j = t > 0 and i + 1 or i
+	local x, y = path.x[i] + (path.x[j] - path.x[i]) * t, path.y[i] + (path.y[j] - path.y[i]) * t
+	local nx, ny = path.nx[i] + (path.nx[j] - path.nx[i]) * t, path.ny[i] + (path.ny[j] - path.ny[i]) * t
+	local z = path.z[i] and path.z[i] + (path.z[j] - path.z[i]) * t - feet or 0
+	local r, u, d = Camera.View(x, y, z)
+	local lr, lu, ld = Camera.View(x + nx, y + ny, z)
+	s[1], s[2], s[3], s[4], s[5], s[6] = r, u, d, lr - r, lu - u, ld - d
+end
+
+-- one edge of the ribbon between the two sections, on screen, cut off just in front of the camera
+local function Edge(offset)
+	local ar, au, ad = nearer[1] + offset * nearer[4], nearer[2] + offset * nearer[5], nearer[3] + offset * nearer[6]
+	local br, bu, bd = farther[1] + offset * farther[4], farther[2] + offset * farther[5], farther[3] + offset * farther[6]
+	if ad < NEAR and bd < NEAR then return end
+	if ad < NEAR then
+		local t = (NEAR - ad) / (bd - ad)
+		ar, au, ad = ar + t * (br - ar), au + t * (bu - au), NEAR
+	elseif bd < NEAR then
+		local t = (NEAR - bd) / (ad - bd)
+		br, bu, bd = br + t * (ar - br), bu + t * (au - bu), NEAR
+	end
+	local x1, y1 = Camera.Screen(ar, au, ad)
+	local x2, y2 = Camera.Screen(br, bu, bd)
+	return x1, y1, x2, y2
+end
+
+local function Strip(layer, half, r, g, b, a)
+	local x1, y1, x3, y3 = Edge(half)
+	local x2, y2, x4, y4 = Edge(-half)
+	if not (x1 and x2) then return end
+	local left, right, bottom, top = min(x1, x2, x3, x4), max(x1, x2, x3, x4), min(y1, y2, y3, y4), max(y1, y2, y3, y4)
+	if right < 0 or left > width or top < 0 or bottom > height then return end
+	-- grazing the camera throws corners so far out that the quad smears across the screen
+	if left < -4 * width or right > 4 * width or bottom < -4 * height or top > 4 * height then return end
+	Quad(layer, r, g, b, a, x1, y1, x2, y2, x3, y3, x4, y4)
+end
+
+---------------------------------------------------------------- drawing
+local function Continent(now)
+	if not checked or now - checked >= RECHECK or now < checked then
+		continent, checked = Camera.Player(), now
+	end
+	return continent
+end
+
+-- the sample nearest the player, searching the whole path only when there is no last one to start from
+local function Track(map, x, y)
+	if progress and path.map[progress] ~= map then progress = nil end
+	if not progress and absent == map then return end
+	local first, last = 1, #path.x
+	if progress then first, last = max(first, progress - BACK), min(last, progress + AHEAD) end
+	local best, least
+	for i = first, last do
+		if path.map[i] == map then
+			local score = sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2)
+			if progress and i > progress + 1 then score = score + SKIP * (i - progress - 1) end
+			if not least or score < least then best, least = i, score end
+		end
+	end
+	progress = best
+	if not best then absent = map end
+	return best
+end
+
+-- how far along segment i the player is, and how far from it
+local function Along(i, x, y)
+	local ax, ay = path.x[i], path.y[i]
+	local dx, dy = path.x[i + 1] - ax, path.y[i + 1] - ay
+	local span = dx * dx + dy * dy
+	local t = span > 0 and max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / span)) or 0
+	return t, sqrt((x - ax - t * dx) ^ 2 + (y - ay - t * dy) ^ 2)
+end
+
+-- the segment (by its first sample) and fraction of it nearest the player, and the yards to it
+local function Nearest(i, x, y)
+	local segment, fraction, distance = i, 0, sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2)
+	for j = i - 1, i do
+		if j >= 1 and j < path.stop[j] and path.stop[j] == path.stop[i] then
+			local t, d = Along(j, x, y)
+			if d <= distance then segment, fraction, distance = j, t, d end
+		end
+	end
+	return segment, fraction, distance
+end
+
+local function Ribbon(segment, fraction, feet, now)
+	local arc, last = path.arc, path.stop[segment]
+	local at = arc[segment]
+	if fraction > 0 then at = at + fraction * (arc[segment + 1] - at) end
+	local from, to = at + START, min(arc[last], at + REACH)
+	if not feet then
+		local z = path.z[segment]
+		if z and fraction > 0 then z = z + (path.z[segment + 1] - z) * fraction end
+		feet = z or 0
+	end
+
+	local i = segment
+	while i < last and arc[i + 1] <= from do i = i + 1 end
+	local joined = false -- the far section of the last segment is this one's near section
+	while i < last and arc[i] < to do
+		local length = arc[i + 1] - arc[i]
+		local a, b = max(arc[i], from), min(arc[i + 1], to)
+		if b - a > 1e-6 then
+			local ta, tb = (a - arc[i]) / length, (b - arc[i]) / length
+			if joined then
+				nearer, farther = farther, nearer
+			else
+				Section(nearer, i, ta, feet)
+			end
+			Section(farther, i, tb, feet)
+			joined = true
+
+			local mid, t = (a + b) / 2, (ta + tb) / 2
+			local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
+			local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
+			local z = path.z[i] and path.z[i] + (path.z[i + 1] - path.z[i]) * t or feet
+			if not Line.hidden(x, y, z) then
+				local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
+				local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
+				Strip(1, GLOW, 0.10, 0.65, 1, 0.30 * fade)
+				Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
+			end
+		else
+			joined = false
+		end
+		i = i + 1
+	end
+end
+
+function Line.Draw(x, y, feet, now)
+	used = 0
+	local distance
+	local map = path and Usable(x) and Usable(y) and Usable(now) and Continent(now)
+	local i = map and Track(map, x, y)
+	if i then
+		local segment, fraction
+		segment, fraction, distance = Nearest(i, x, y)
+		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
+		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
+			Ribbon(segment, fraction, feet, now)
+		end
+	end
+	HideFrom(used + 1)
+	return distance
+end
+
+function Line.Hide() HideFrom(1) end
+
+---------------------------------------------------------------- setting and clearing
+-- its own frame, so that the fade finishes even if the line is no longer drawn
+local fader = CreateFrame("Frame", nil, UIParent)
+local faded, whenFaded = 0, nil
+
+local function EndFade()
+	local done = whenFaded
+	whenFaded = nil
+	fader:SetScript("OnUpdate", nil)
+	frame:SetAlpha(1)
+	return done
+end
+
+local function Clear()
+	path, revision, progress, absent, checked = nil, nil, nil, nil, nil
+	Line.Hide()
+end
+
+-- a new path drops a fade under way; clearing finishes it
+function Line.SetPath(points, newRevision)
+	if points and #points > 0 then
+		if newRevision ~= nil and newRevision == revision then return end
+		EndFade()
+		Clear()
+		Resample(points)
+		revision = newRevision
+	else
+		local done = EndFade()
+		Clear()
+		if done then done() end
+	end
+end
+
+local function Fade(_, dt)
+	faded = faded + dt
+	if faded < FADE - 1e-6 then
+		frame:SetAlpha(1 - faded / FADE)
+		return
+	end
+	local done = EndFade()
+	Clear()
+	done()
+end
+
+function Line.FadeOut(done)
+	faded, whenFaded = 0, done
+	fader:SetScript("OnUpdate", Fade)
+end
