@@ -4,7 +4,10 @@ local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
 -- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
 local ROAD_CELLS = "f7978bdf86ef827313a7f9557dfec908a614f1a2a4b96d6a937f70cca9510389"
 local ROAD_EDGES = "99229a5b5bd1ec096fb20bf8aaa9d9d0054c13381887833310ac4664b499da96"
-local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
+local upstreams = os.getenv("HOME") .. "/dev/navi-upstream"
+local source = os.getenv("NAVI_SPF_SOURCE") or upstreams .. "/shortest-path-forever"
+-- only where nobody has ever put a checkout; one that is wrong, or is named and not there, fails
+local checkout = os.getenv("NAVI_SPF_SOURCE") ~= nil or io.open(upstreams) ~= nil
 
 local function check(ok, message)
 	if not ok then error(message, 2) end
@@ -33,6 +36,10 @@ local function read(path)
 	return text
 end
 
+if not checkout then
+	print("skipped: the comparison with the original engine, for there is no checkout of it at " .. source
+		.. " (set NAVI_SPF_SOURCE)")
+else
 check(io.open(source .. "/ShortestPathForever.toc"), "no checkout of the engine at " .. source .. " (set NAVI_SPF_SOURCE)")
 
 ---------------------------------------------------------------- the same bytes every time, and as committed
@@ -61,6 +68,7 @@ output("! nice -n 19 python3 -I -B -c " .. quote(script) .. " " .. quote(source)
 check(output("find " .. quote(broken .. "/Navi/Engine/spf") .. " -type f"):match("^[^\n]*old%.lua\n$"),
 	"a failed import left a half-written engine")
 output("rm -rf " .. quote(broken))
+end
 
 ---------------------------------------------------------------- the road data is the recorded one
 local function sha(path) return output("sha256sum < " .. quote(path)):match("^%x+") end
@@ -80,16 +88,18 @@ end
 
 ---------------------------------------------------------------- the TOC lists every file, in upstream order
 local upstream = {}
-for i, line in ipairs(lines(output("git -C " .. quote(source) .. " show " .. PIN .. ":ShortestPathForever.toc"))) do
+if checkout then for i, line in ipairs(lines(output("git -C " .. quote(source) .. " show " .. PIN .. ":ShortestPathForever.toc"))) do
 	if line:sub(1, 1) ~= "#" then upstream[line:gsub("\\", "/")] = i end
-end
+end end
 local block = lines(assert(read("Navi/Navi.toc"):match("\n# engine\n(.-)# /engine\n"), "no engine block"))
 check(block[1] == "Engine\\Host.lua" and block[#block] == "Engine\\Ready.lua", "Host.lua and Ready.lua go round the engine")
 local listed, previous = {}, 0
 for i = 2, #block - 1 do
 	local file = assert(block[i]:match("^Engine\\spf\\(.+)$"), block[i]):gsub("\\", "/")
-	check(upstream[file] and upstream[file] > previous, file .. " is out of upstream order")
-	previous = upstream[file]
+	if checkout then
+		check(upstream[file] and upstream[file] > previous, file .. " is out of upstream order")
+		previous = upstream[file]
+	end
 	listed["Navi/Engine/spf/" .. file] = true
 end
 local count = 0
