@@ -332,6 +332,18 @@ function Camera.Owns()
 	return uiMap ~= nil and PlacedByUs(uiMap, x, y)
 end
 
+-- the quest the player has super tracked: the one kept for them while the marker is ours
+function Camera.Focus()
+	local quest = Quest()
+	if started and held and quest == 0 then quest = held.quest end
+	return quest ~= 0 and quest or nil
+end
+
+-- the player has let go of this quest, or it is gone: it is not to be given back
+function Camera.DropFocus(quest)
+	if held and held.quest == quest then held.quest = 0 end
+end
+
 -- note anything the player or another addon has tracked since; says whose the waypoint is now
 local function Note()
 	local quest = Quest()

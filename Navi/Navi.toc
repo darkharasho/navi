@@ -83,5 +83,7 @@ Marker.lua
 Map.lua
 Minimap.lua
 Core.lua
+QuestSources.lua
+Quests.lua
 Settings.lua
 Button.lua

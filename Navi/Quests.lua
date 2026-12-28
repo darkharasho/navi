@@ -1,0 +1,613 @@
+-- "Follow my quests": while it is on and the player has no trip of their own, a trip to the next thing their quests
+-- ask for. It picks the objective, stays with it until it is done, and lets the line go while they are there.
+local _, Navi = ...
+
+local Engine, Trip, Camera, Prompt, Sources = Navi.Engine, Navi.Trip, Navi.Camera, Navi.Prompt, Navi.QuestSources
+local Usable = Engine.Usable
+
+local NEAR, AWAY = 30, 80 -- yards from a spawn where the line goes, and beyond which it comes back
+local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
+local ABOVE = 4 -- levels over the player's that a quest may be and still be picked
+local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
+local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
+local RESUME = 3 -- seconds after the player's own trip before the line comes back
+local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking it of itself: the same moment
+local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
+local SPOT, AWAY_FROM_IT = 30, 100 -- yards: the same ground; and far enough that what failed there is forgotten
+local FORGOTTEN, SUSPECT = 120, 300 -- seconds a failure is remembered; longer when the ground was to blame
+local HELD = 60 -- seconds a place that failed again is left alone, wherever the player goes
+local SAID_FOR = 5
+local SLICE = 0.6 -- ms of searching in a frame
+local TRAM = 369
+local NOTHING = "No quest objectives nearby that I know the way to"
+local OFF = "Navi: no longer following your quests. Right-click its minimap button to start again."
+local EVENTS = { "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "QUEST_WATCH_LIST_CHANGED",
+	"QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "SUPER_TRACKING_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP",
+	"ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED" }
+
+local Quests = {}
+Navi.Quests = Quests
+
+local on = false
+local current -- the objective being followed: quest, key, title, words, places, there, fresh, aimed (a trip is made)
+local mine -- the destination of the trip made for it
+local saved -- what a reload left, until its trip is taken back
+local suspended -- while the player's own trip runs
+local failed = {} -- by objective, the spawns no way was found to, each with where the player stood and when
+local told = {} -- where and when the player has been told there is no way: once a spot, and not twice in two minutes
+local last, stuck -- the newest failure; the ground two in a row were blamed on
+local announced = {} -- by objective, when its words were last shown
+local visited = {} -- places beside the objectives that the player has been to and left
+local beside -- the one they are at now: key, places
+local gone = {} -- quests handed in, abandoned or otherwise out of the log
+local accepted = {} -- by quest, when
+local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
+local said -- that there was nothing to do
+local ticker, pending, job, dirty, owed
+local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
+local hooked -- on Questie's callbacks
+local events = CreateFrame("Frame")
+
+local Request
+
+local function Guarded(fn, ...)
+	local ok, problem = pcall(fn, ...)
+	if not ok then Navi.Record("quests: " .. tostring(problem)) end
+end
+
+---------------------------------------------------------------- the player
+local function Unable()
+	local dead, instance, taxi = UnitIsDeadOrGhost("player"), IsInInstance(), UnitOnTaxi("player")
+	if Usable(dead) and dead or Usable(taxi) and taxi then return true end
+	if not (Usable(instance) and instance) then return false end
+	local id = select(8, GetInstanceInfo())
+	return not (Usable(id) and id == TRAM)
+end
+
+local function Foreign()
+	return Trip.Active() and Trip.Goal() ~= mine
+end
+
+-- the quest the player has focused, in Questie or in the game: whichever was chosen last, and when that one ends, the
+-- other if it still says one
+local function Focus()
+	local questie = Sources.QuestieFocus()
+	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
+	if lastQuestie and not questie and Sources.Questie() and not Sources.QuestieFollows() then
+		Camera.DropFocus(lastQuestie)
+	end
+	local function Heard(now, before)
+		if now and gone[now] then now = nil end
+		if now ~= before and (now or chosen == before) then chosen = now end
+		return now
+	end
+	lastGame = Heard(Camera.Focus(), lastGame)
+	lastQuestie = Heard(questie, lastQuestie)
+	chosen = chosen or lastQuestie or lastGame
+	return chosen
+end
+
+-- a quest out of the log is focused no more
+local function Gone(quest)
+	for key in pairs(announced) do
+		if key:match("^(%d+):") == tostring(quest) then announced[key] = nil end
+	end
+	gone[quest] = true
+	Camera.DropFocus(quest)
+	for key in pairs(visited) do
+		if key:match("^%d+") == tostring(quest) then visited[key] = nil end
+	end
+end
+
+-- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
+-- handing in and completing only ever let go). That is no choice of the player's, so it is undone.
+local function Undo()
+	local quest = Camera.Focus()
+	if not (quest and accepted[quest] and GetTime() - accepted[quest] <= ACCEPTING) then return end
+	Camera.DropFocus(quest)
+	local now = C_SuperTrack.GetSuperTrackedQuestID()
+	if Usable(now) and now == quest then C_SuperTrack.SetSuperTrackedQuestID(0) end
+end
+
+local function Save()
+	if type(NaviCharDB) ~= "table" then return end
+	NaviCharDB.quest = current and { quest = current.quest, key = current.key, there = current.there or nil,
+		map = mine and mine.map, x = mine and mine.x, y = mine and mine.y } or nil
+end
+
+---------------------------------------------------------------- failures
+-- A route may fail for where the player stands as well as for where it goes.
+local function Within(a, yards, map, x, y)
+	return a.map == map and (a.x - x) ^ 2 + (a.y - y) ^ 2 <= yards ^ 2
+end
+
+local function Told(map, x, y)
+	local now = GetTime()
+	for _, spot in ipairs(told) do
+		if now - spot.at < FORGOTTEN or Within(spot, SPOT, map, x, y) then return true end
+	end
+	return false
+end
+
+-- What is known against the places of an objective as it now reads: `hard`, those found unreachable from about here,
+-- and `all`, with those that are only suspect (blamed on the ground, or tried from elsewhere). `count` is of failures
+-- not blamed on the ground, `tried` of all of them.
+local function Failures(quest, goal)
+	local record = failed[quest .. ":" .. goal.key]
+	if not (record and record.words == (goal.words or true)) then return end
+	local map, x, y = Engine.Position()
+	local known = { hard = {}, all = {}, count = 0, tried = 0 }
+	for key, failure in pairs(record.spots) do
+		known.all[key], known.tried = true, known.tried + 1
+		if not failure.blamed then
+			known.count = known.count + 1
+			if map and Within(failure, SPOT, map, x, y) then known.hard[key] = true end
+		end
+		if GetTime() < failure.held then known.hard[key] = true end
+	end
+	return known
+end
+
+-- the first of the places not in `skip`
+local function Untried(places, skip)
+	for _, place in ipairs(places) do
+		if not skip[Sources.Key(place)] then return place end
+	end
+end
+
+-- the nearest place to go to: one nothing is known against, else a suspect one
+local function Aim(places, known, map, x, y)
+	local near, d = Sources.Nearest(places, map, x, y, known and known.all)
+	if known and not near then near, d = Sources.Nearest(places, map, x, y, known.hard) end
+	return near, d
+end
+
+-- Forgets what was learnt far from here or long ago, and stops blaming the ground once it is left.
+local function Forget()
+	local map, x, y = Engine.Position()
+	if not map then return end
+	local now, changed = GetTime(), false
+	for _, record in pairs(failed) do
+		for key, failure in pairs(record.spots) do
+			if failure.held > 0 and now >= failure.held then failure.held, changed = 0, true end
+			if now >= failure.held and not Within(failure, AWAY_FROM_IT, map, x, y)
+				or now - failure.at >= (failure.blamed and SUSPECT or FORGOTTEN) then
+				record.spots[key], changed = nil, true
+			end
+		end
+	end
+	if stuck and (not Within(stuck, SPOT, map, x, y) or now - stuck.at >= FORGOTTEN) then
+		stuck, changed = nil, true
+		-- with nothing but suspect places in hand, another objective comes first
+		local known = current and Failures(current.quest, current)
+		if known and (known.tried > OTHER_SPAWNS or not Untried(current.places, known.all)) then current = nil end
+	end
+	if changed then Request() end
+end
+
+-- no way was found to this place
+local function Block(place)
+	if not (current and place) then return end
+	local map, x, y = Engine.Position()
+	if not map then return end
+	local objective, key, now = current.quest .. ":" .. current.key, Sources.Key(place), GetTime()
+	local record = failed[objective]
+	if not record or record.words ~= (current.words or true) then
+		record = { words = current.words or true, spots = {}, tried = {} }
+		failed[objective] = record
+	end
+	-- when it was tried only lately from somewhere else, the next try can wait
+	local before = record.tried[key]
+	local failure = { map = map, x = x, y = y, at = now, held = before and now - before < SUSPECT and now + HELD or 0 }
+	record.spots[key], record.tried[key] = failure, now
+	if not place.quiet then told[#told + 1] = failure end
+	-- two in a row from the same ground, to different places: it is the ground
+	if last and last.key ~= key and now - last.failure.at < FORGOTTEN and Within(last.failure, SPOT, map, x, y) then
+		last.failure.blamed, failure.blamed = true, true
+		stuck, last = failure, nil
+	else
+		last = { key = key, failure = failure }
+	end
+	-- the message is left up before anything else is tried
+	resumeAt = now + SAID_FOR
+	local known = Failures(current.quest, current)
+	if known.count > OTHER_SPAWNS or not Untried(current.places, known.hard) then current = nil end
+end
+
+---------------------------------------------------------------- the trip
+local function Abandon()
+	local was = mine
+	mine = nil
+	if was and Trip.Active() and Trip.Goal() == was then Trip.Cancel() end
+end
+
+local function Go(place)
+	mine = { map = place.map, x = place.x, y = place.y }
+	local map, x, y = Engine.Position()
+	mine.quiet = map and Told(map, x, y) or nil
+	saved, current.aimed = nil, true
+	Trip.Start(mine)
+end
+
+-- An objective picked up again soon after needs no telling, unless the player asked for it or was away on a trip.
+local function Announce()
+	local key, now = current.quest .. ":" .. current.key, GetTime()
+	local lately = current.fresh ~= "asked" and announced[key]
+	current.fresh = nil
+	if lately and now - lately < FORGOTTEN then return end
+	announced[key] = now
+	Prompt.Note(current.title, current.words, current.key == "turnin" and "turnin" or "quest", SAID_FOR)
+end
+
+-- A place beside the objectives is done with once the player has been there and gone away again. Dying is not leaving.
+local function Left()
+	local map, x, y = Engine.Position()
+	if not (beside and map) or Unable() then return end
+	local _, d = Sources.Nearest(beside.places, map, x, y)
+	if d and d <= AWAY then return end
+	visited[beside.key] = true
+	if current and current.quest .. ":" .. current.key == beside.key then
+		current = nil
+		Abandon()
+		Request()
+	end
+	beside = nil
+end
+
+-- makes the trip match the objective and where the player stands
+local function Drive()
+	Left()
+	if not on or suspended or Foreign() or GetTime() < resumeAt then return end
+	if not current then
+		Abandon()
+		return Save()
+	end
+	-- one kept through a reload has no places until it has been looked for
+	if not current.places[1] then return end
+	local map, x, y = Engine.Position()
+	if not map or Unable() or Trip.Snapshot().state == "riding" then return end
+	local near, d = Sources.Nearest(current.places, map, x, y)
+	if d and d <= (current.there and AWAY or NEAR) then
+		if current.fresh then Announce() end
+		current.there = true
+		if current.once then beside = { key = current.quest .. ":" .. current.key, places = current.places } end
+		Abandon()
+		return Save()
+	end
+	if current.fresh then Announce() end
+	current.there = nil
+	-- on ground no way leads from, nothing is tried until it is left
+	if stuck then return Save() end
+	local known = Failures(current.quest, current)
+	if known then near, d = Aim(current.places, known, map, x, y) end
+	local to = near or known and (Untried(current.places, known.all) or Untried(current.places, known.hard))
+		or current.places[1]
+	-- a trip on its way to this objective is left alone, unless its end is no longer one of the places or another is
+	-- much nearer
+	if mine and Trip.Active() and current.aimed then
+		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
+		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
+		if off and off <= REAIM and not (d and walking - d > REAIM) then return Save() end
+	end
+	if mine and Trip.Active() and current.aimed and Sources.Key(mine) == Sources.Key(to) then return Save() end
+	-- planning waits out combat, so nothing new is begun in it
+	if not InCombatLockdown() then Go(to) end
+	Save()
+end
+
+---------------------------------------------------------------- choosing
+-- whether an objective is not to be picked: no way was found to it, or it has been seen to
+local function Blocked(quest, goal)
+	local known = Failures(quest, goal)
+	if known and (known.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, known.hard)) then return true end
+	return goal.once and visited[quest .. ":" .. goal.key]
+end
+
+local function Make(quest, goal)
+	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places,
+		once = goal.once }
+end
+
+-- whether the objective being followed is still to be done
+local function Standing(followed, quest)
+	if not quest or quest.failed then return false end
+	if followed.key == "turnin" then return quest.ready end
+	if quest.ready then return false end
+	if type(followed.key) ~= "number" then return true end
+	local objective = quest.objectives[followed.key]
+	if not objective then return #quest.objectives == 0 end
+	return not objective.finished
+end
+
+-- the objective in hand, brought up to date; nil when it is over
+local function Keep(followed, quest, scan, pause)
+	if not Standing(followed, quest) then return end
+	local fresh
+	for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
+		if goal.key == followed.key then fresh = goal end
+	end
+	if fresh then
+		followed.title, followed.words, followed.places = quest.title, fresh.words, fresh.places
+		followed.once = fresh.once
+	elseif type(followed.key) == "string" and followed.key:find("^special") or not followed.title then
+		return
+	end
+	if Blocked(followed.quest, followed) then return end
+	return followed
+end
+
+-- the nearest thing to do: among the watched quests, or all when none is watched; the focused quest alone when there
+-- is one, which nothing rules out
+local function Choose(log, focus, scan, pause, map, x, y)
+	local watched = not focus and Sources.Watched(log)
+	local anyWatched = watched and next(watched) ~= nil
+	local level = UnitLevel("player")
+	level = Usable(level) and level
+	local best, least, elsewhere, suspect, suspectLeast
+	for _, quest in ipairs(log) do
+		local wanted
+		if focus then
+			wanted = quest.id == focus
+		else
+			wanted = (not anyWatched or watched[quest.id]) and not quest.group
+				and not (level and quest.level and quest.level > level + ABOVE)
+		end
+		if wanted and not quest.failed then
+			for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
+				if not Blocked(quest.id, goal) then
+					local known = Failures(quest.id, goal)
+					local _, d = Sources.Nearest(goal.places, map, x, y, known and known.all)
+					-- so many spawns tried in vain that other objectives come first, whoever was to blame
+					if known and known.tried > OTHER_SPAWNS then d = nil end
+					local doubted
+					if known and not d then
+						_, doubted = Sources.Nearest(goal.places, map, x, y, known.hard)
+					end
+					if d then
+						if not least or d < least then best, least = Make(quest, goal), d end
+					elseif doubted then
+						if not suspectLeast or doubted < suspectLeast then suspect, suspectLeast = Make(quest, goal), doubted end
+					else
+						elsewhere = elsewhere or Make(quest, goal)
+					end
+				end
+			end
+			pause()
+		end
+	end
+	return best or suspect or elsewhere
+end
+
+local function Search(pause)
+	Forget()
+	local focus = Focus()
+	-- the player's own choice is worth a try, even from ground that has failed
+	if focus ~= lastFocus then stuck, announced, failed = nil, {}, {} end
+	lastFocus = focus
+	local log, byID = Sources.Log(), {}
+	for _, quest in ipairs(log) do
+		byID[quest.id], gone[quest.id] = quest, nil
+	end
+	while focus and log[1] and not byID[focus] do
+		Gone(focus)
+		focus = Focus()
+		lastFocus = focus
+	end
+	local map, x, y = Engine.Position()
+	local scan = {}
+	scannedAt, scannedFrom = GetTime(), { map = map, x = x, y = y }
+	local choice
+	if current and (not focus or focus == current.quest) then
+		choice = Keep(current, byID[current.quest], scan, pause)
+	end
+	choice = choice or Choose(log, focus, scan, pause, map, x, y)
+	if not on or suspended then return end
+	if choice ~= current then
+		if current and choice and choice.quest == current.quest and choice.key == current.key then
+			choice.there = current.there
+		elseif choice then
+			choice.fresh = true
+		end
+		current = choice
+	end
+	if current then
+		said = nil
+	elseif not said then
+		said = true
+		local lately = announced[NOTHING]
+		if lately and GetTime() - lately < FORGOTTEN then return end
+		announced[NOTHING] = GetTime()
+		Prompt.Note(NOTHING, nil, "quest", SAID_FOR)
+	end
+end
+
+---------------------------------------------------------------- when to search
+local function Waiting()
+	if InCombatLockdown() or Unable() or not Engine.Position() then return true end
+	-- a trip from before a reload that the engine has yet to bring back
+	if not Trip.Active() and type(NaviEngineCharDB) == "table" and NaviEngineCharDB.journey then return true end
+	return GetTime() < holdUntil and not Sources.Questie()
+end
+
+local function Step()
+	if not job then return end
+	local ok, problem = coroutine.resume(job)
+	if not ok then
+		job = nil
+		return Navi.Record("quests: " .. tostring(problem))
+	end
+	if coroutine.status(job) ~= "dead" then return C_Timer.After(0, Step) end
+	job = nil
+	-- not from inside the search: the engine takes being in a coroutine for being in its own
+	Guarded(Drive)
+	if dirty then
+		dirty = nil
+		Request()
+	end
+end
+
+local function Start()
+	pending = nil
+	if not on then return end
+	if job then
+		dirty = true
+		return
+	end
+	if Foreign() then suspended, mine = true, nil end
+	if suspended then return end
+	local now = GetTime()
+	if now < settleAt or now < resumeAt then return Request(math.max(settleAt, resumeAt) - now) end
+	if Waiting() then
+		owed = true
+		return
+	end
+	owed = nil
+	job = coroutine.create(function()
+		local began = debugprofilestop()
+		Search(function()
+			if debugprofilestop() - began > SLICE then
+				coroutine.yield()
+				began = debugprofilestop()
+			end
+		end)
+	end)
+	Step()
+end
+
+function Request(delay)
+	if pending or not on then return end
+	pending = true
+	C_Timer.After(delay or DEBOUNCE, function() Guarded(Start) end)
+end
+
+local function Tick()
+	if owed then Request(0) end
+	Forget()
+	Left()
+	if suspended then return end
+	if Focus() ~= lastFocus then Request() end
+	if current and not job then Drive() end
+	local map, x, y = Engine.Position()
+	local from = scannedFrom
+	if map and from and GetTime() - scannedAt >= AGAIN
+		and (map ~= from.map or (x - from.x) ^ 2 + (y - from.y) ^ 2 > MOVED ^ 2) then
+		Request(0)
+	end
+end
+
+local function Hook()
+	local questie = Questie
+	local api = type(questie) == "table" and questie.API
+	if hooked or type(api) ~= "table" then return end
+	hooked = true
+	if not api.isReady then holdUntil = GetTime() + QUESTIE_WAIT end
+	Guarded(function()
+		api.RegisterOnReady(function()
+			Request()
+			if api.RegisterForQuestUpdates then api.RegisterForQuestUpdates(function() Request() end) end
+		end)
+	end)
+end
+
+---------------------------------------------------------------- the switch
+function Quests.SetOn(wanted)
+	wanted = wanted and true or false
+	if wanted == on then return end
+	on = wanted
+	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
+	told, last, stuck, announced = {}, nil, nil, {}
+	if not on then
+		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
+		if ticker then ticker:Cancel() end
+		ticker, saved = nil, nil
+		Abandon()
+		return Save()
+	end
+	saved = type(NaviCharDB) == "table" and type(NaviCharDB.quest) == "table" and NaviCharDB.quest or nil
+	if saved and saved.quest and saved.key then
+		current = { quest = saved.quest, key = saved.key, there = saved.there, places = {}, aimed = saved.x ~= nil }
+	end
+	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end
+	ticker = C_Timer.NewTicker(TICK, function() Guarded(Tick) end)
+	Hook()
+	Request()
+end
+
+-- /navi or an Alt-click on the marker: true when the trip was for a quest, which turns the mode off
+function Quests.Cancel()
+	if not (on and mine and Trip.Active() and Trip.Goal() == mine) then return false end
+	Navi.Settings.Set("followQuests", false)
+	print(OFF)
+	return true
+end
+
+-- the player's own trip has ended
+local function TakeUp()
+	suspended, mine = nil, nil
+	resumeAt = GetTime() + RESUME
+	if current then current.fresh, current.there = "asked", nil end
+	Request(RESUME)
+end
+
+local ENDED = { arrived = true, failed = true }
+
+local function Changed(s)
+	if not on then return end
+	local goal = s.goal
+	-- the trip the engine brought back after a reload is the one made before it
+	if goal and saved and saved.x and goal.map == saved.map and goal.x == saved.x and goal.y == saved.y then
+		mine, saved = goal, nil
+	end
+	if not goal then
+		if suspended then
+			TakeUp()
+		elseif mine and not Trip.Active() then
+			-- ended by something else, such as an error: not to be started straight again
+			Block(mine)
+			mine = nil
+			Request(SAID_FOR)
+		end
+	elseif goal == mine then
+		if s.state ~= "failed" and s.state ~= "planning" then last = nil end -- a way was found
+		if s.state == "arrived" then
+			mine = nil
+			if current then current.there = true end
+		elseif s.state == "failed" then
+			Block(mine)
+			mine = nil
+			Request(SAID_FOR)
+		end
+	elseif ENDED[s.state] then
+		TakeUp()
+	else
+		suspended, mine = true, nil
+	end
+end
+
+Trip.OnChange(function(s) Guarded(Changed, s) end)
+
+local function Deferred()
+	if Focus() ~= lastFocus then Request() end
+end
+
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:SetScript("OnEvent", function(_, event, quest)
+	if event == "PLAYER_ENTERING_WORLD" then
+		settleAt = GetTime() + SETTLE
+		if on then Hook() end
+		return Request(SETTLE)
+	end
+	if event == "QUEST_ACCEPTED" and Usable(quest) then
+		accepted[quest], gone[quest] = GetTime(), nil
+		Guarded(Undo)
+	elseif event == "SUPER_TRACKING_CHANGED" then
+		Guarded(Undo)
+		-- Navi's own marker changes this too. It is read a frame later: the game may be tracking a quest it has not
+		-- yet said was accepted.
+		return C_Timer.After(0, function() Guarded(Deferred) end)
+	elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and Usable(quest) then
+		Gone(quest)
+		if beside and beside.key:match("^%d+") == tostring(quest) then beside = nil end
+	end
+	Request()
+end)

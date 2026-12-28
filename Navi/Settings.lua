@@ -14,10 +14,11 @@ local DEFAULTS = {
 	minimap = true,
 	friendOfFishes = false,
 	topMessage = "floating",
+	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
 local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
 local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
-	"friendOfFishes", "topMessage" }
+	"friendOfFishes", "followQuests", "topMessage" }
 
 local Settings = {}
 Navi.Settings = Settings
@@ -50,6 +51,8 @@ function Settings.Get(key)
 	local value
 	if key == "preferRoads" then
 		return not (db and db.preferRoads == false)
+	elseif key == "followQuests" then
+		value = type(NaviCharDB) == "table" and NaviCharDB.followQuests
 	elseif db and type(db.settings) == "table" then
 		value = db.settings[key]
 	end
@@ -78,6 +81,7 @@ local APPLY = {
 	minimap = function() Navi.Minimap.Refresh() end,
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
 	topMessage = function() return Navi.Prompt.SetStyle(Settings.Get("topMessage")) end,
+	followQuests = function() Navi.Quests.SetOn(Settings.Get("followQuests")) end,
 }
 
 function Settings.Set(key, value)
@@ -86,9 +90,14 @@ function Settings.Set(key, value)
 	if key == "preferRoads" then
 		if value ~= Settings.Get(key) then Engine.PreferRoads(value) end
 	else
-		if type(NaviDB.settings) ~= "table" then NaviDB.settings = {} end
-		if key == "lineColor" then value = { value[1], value[2], value[3] } end
-		NaviDB.settings[key] = value
+		if key == "followQuests" then
+			NaviCharDB = type(NaviCharDB) == "table" and NaviCharDB or {}
+			NaviCharDB.followQuests = value
+		else
+			if type(NaviDB.settings) ~= "table" then NaviDB.settings = {} end
+			if key == "lineColor" then value = { value[1], value[2], value[3] } end
+			NaviDB.settings[key] = value
+		end
 		local changed = APPLY[key]()
 		if key == "topMessage" and changed then Navi.Prompt.Sample() end
 	end
@@ -223,7 +232,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 424)
+	panel:SetSize(240, 452)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -241,11 +250,12 @@ local function Build()
 	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
 	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
 	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
-	Styles(-274)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to your next quest objective.", -270)
+	Styles(-302)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -384)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -412)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

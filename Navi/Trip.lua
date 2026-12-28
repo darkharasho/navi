@@ -43,6 +43,11 @@ function Trip.Active()
 	return active == true
 end
 
+-- the destination of the trip under way, the very table it was started with
+function Trip.Goal()
+	return active and goal or nil
+end
+
 function Trip.Snapshot()
 	return shown
 end
@@ -145,6 +150,11 @@ local function Finish(state, text, seconds)
 	C_Timer.After(seconds, function()
 		if trip == trips then Idle() end
 	end)
+end
+
+-- A goal marked `quiet` ends without the words when no way is found: they have been said from there already.
+local function NoWay()
+	return Finish("failed", not (goal and goal.quiet) and "I can't find a way there" or nil, FAILED_FOR)
 end
 
 local function Paused()
@@ -406,7 +416,7 @@ local function Update()
 	if state == "failed" then
 		active = false -- so that the engine's own report of this is not taken for another's
 		Engine.Clear()
-		return Finish("failed", "I can't find a way there", FAILED_FOR)
+		return NoWay()
 	end
 	if state ~= "planning" or text then
 		searching = nil
@@ -479,7 +489,7 @@ local function Start(point, kept)
 	goal, active = point, false -- inactive, so that clearing the engine is not heard as another's doing
 	pcall(Engine.Clear)
 	Navi.Record("trip: " .. tostring(problem))
-	Finish("failed", "I can't find a way there", FAILED_FOR)
+	NoWay()
 	geterrorhandler()(problem)
 end
 
