@@ -28,6 +28,12 @@ local CHOICES = {
 	mountbound = false,
 }
 
+-- Upstream prices a swim by its time, about 1.5 of land, and so sends you down a coast to save seconds. 3 is the most its
+-- walking map takes. A walk's planned time counts its water at this price too.
+local SWIM = 3
+local swimCost = ns.PlanContext.SwimCost
+function ns.PlanContext.SwimCost() return math.max(SWIM, swimCost()) end
+
 ns.Init(function()
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value

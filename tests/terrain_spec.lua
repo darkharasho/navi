@@ -648,9 +648,14 @@ end)
 -- the walk from the deck of Lakeshire's bridge to the far bank leaves the deck over its side: until there the line
 -- is on the deck, however near the terrain the rest of the way down comes
 test("the line stays on the Lakeshire deck up to where the route drops off it", function()
-	start()
+	-- the route this is about swims the lake; at Navi's price for water it stays on the bridge longer
+	local function swimming()
+		start()
+		ns.PlanContext.SwimCost = function() return ns.Planner.FOOT_SWIM end
+	end
+	swimming()
 	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
-	start()
+	swimming()
 	local p = client.player
 	p.map, p.x, p.y = 0, path[1].x, path[1].y
 	Engine.Go({ map = 0, x = -9270, y = -2215 })
