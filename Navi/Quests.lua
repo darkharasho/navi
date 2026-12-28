@@ -33,7 +33,7 @@ local mine -- the destination of the trip made for it
 local saved -- what a reload left, until its trip is taken back
 local suspended -- while the player's own trip runs
 local failed = {} -- by objective, the spawns no way was found to, each with where the player stood and when
-local told = {} -- where the player has been told there is no way
+local told = {} -- where and when the player has been told there is no way: once a spot, and not twice in two minutes
 local last, stuck -- the newest failure; the ground two in a row were blamed on
 local visited = {} -- places beside the objectives that the player has been to and left
 local beside -- the one they are at now: key, places
@@ -117,8 +117,9 @@ local function Within(a, yards, map, x, y)
 end
 
 local function Told(map, x, y)
+	local now = GetTime()
 	for _, spot in ipairs(told) do
-		if Within(spot, SPOT, map, x, y) then return true end
+		if now - spot.at < FORGOTTEN or Within(spot, SPOT, map, x, y) then return true end
 	end
 	return false
 end
