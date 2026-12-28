@@ -30,11 +30,14 @@ local CHOICES = {
 
 -- Upstream prices a swim by its time, about 1.5 of land, and so sends you down a coast to save seconds. 3 is the most its
 -- walking map takes. A walk's planned time counts its water at this price too.
+-- Engine.LongSwims gives the engine's own price back.
 local SWIM = 3
-local swimCost = ns.PlanContext.SwimCost
-function ns.PlanContext.SwimCost() return math.max(SWIM, swimCost()) end
+local swimCost, longSwims = ns.PlanContext.SwimCost, false
+function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
 
 ns.Init(function()
+	if type(NaviDB) ~= "table" then NaviDB = nil end -- a damaged save: everything falls back to its default
+	ns.db.followRoads = not (NaviDB and NaviDB.preferRoads == false)
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value
 	end
@@ -265,6 +268,19 @@ local function Past(ride)
 	return true
 end
 
+-- whether any point of a walk is in water, on the walking map as far as it is decoded
+function Engine.Swims(points)
+	for _, p in ipairs(points) do
+		local st = ns.PathGrid and ns.PathGrid.State(p.map)
+		if st then
+			local k, cell = ns.PathGrid.locate(st, p.x, p.y)
+			local node = k and st.val[k] and ns.PathGrid.snap(st, k, cell, p.x, p.y, p.z)
+			if node and st.val[k][node + 1] == 2 then return true end
+		end
+	end
+	return false
+end
+
 -- You have ridden `route`: takes the plan past it. False when the plan cannot be, and needs making again.
 function Engine.PastRide(route)
 	local plan, index = ns.JourneyPlan()
@@ -385,6 +401,22 @@ function Engine.TakeFlight()
 		end
 	end
 	return false
+end
+
+-- a trip under way is planned again
+function Engine.LongSwims(on)
+	on = on and true or false
+	if on == longSwims then return end
+	longSwims = on
+	ns.TravelPolicyChanged()
+end
+
+-- Stands in for the roads branch's function of this name, which replaces it: NaviDB.preferRoads is the one record.
+function Engine.PreferRoads(on)
+	NaviDB = NaviDB or {}
+	NaviDB.preferRoads = on and true or false
+	ns.db.followRoads = NaviDB.preferRoads
+	ns.TravelPolicyChanged()
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end

@@ -893,6 +893,159 @@ case("the Deeprun Tram: into it, riding, and out, with no pause in the tunnel", 
 	neverSaid("paused")
 end)
 
+---------------------------------------------------------------- at the stop
+-- Stormwind Harbor: where the boat to Auberdine is taken, and spots on its deck as offsets from one of them
+local HARBOR, DECK = { -8656.7, 1333.3 }, { -8646.8, 1344.1 }
+local SPOTS = { { 0, 0 }, { -5, 8 }, { 5, 8 }, { -10, 15 }, { 8, -4 }, { -20, 5 }, { 0, 15 } }
+local AUBERDINE_FLIGHT = { 1, 6289.5, 463.9 }
+
+local function noLine(words, when)
+	is(snap().state, "waiting", when .. ": state:")
+	is(snap().path, nil, when .. ": a line:")
+	is(snap().text, words, when .. ": words:")
+end
+
+local function replanned()
+	Engine.Restart()
+	run(1)
+	until_(60, function() return not Engine.Status() end, "the new plan")
+	run(3)
+end
+
+-- walks to the stop, then stands about it, replanned at every spot; then off, and back
+local function atStop(words, map, spots, away)
+	is(snap().text, words, "on reaching the stop:")
+	local replans, replan = 0, Engine.Replan
+	Engine.Replan = function()
+		replans = replans + 1
+		return replan()
+	end
+	for _, at in ipairs(spots) do
+		place(map, at[1], at[2])
+		run(2)
+		noLine(words, ("at %.0f,%.0f"):format(at[1], at[2]))
+		replanned()
+		noLine(words, ("replanned at %.0f,%.0f"):format(at[1], at[2]))
+	end
+	is(replans, 0, "replans for straying:")
+	Engine.Replan = replan
+	place(map, away[1], away[2])
+	replanned()
+	until_(60, function() return snap().path ~= nil end, "the line again, off the stop")
+end
+
+local function deckSpots()
+	local spots = {}
+	for i, o in ipairs(SPOTS) do spots[i] = { DECK[1] + o[1], DECK[2] + o[2] } end
+	return spots
+end
+
+local function toHarbor()
+	start()
+	begin({ 0, -8585, 1206 }, AUBERDINE_FLIGHT)
+	routed()
+	walkPath()
+end
+
+case("on the boat still docked, wherever on deck and replanned: the words, and no line off it", function()
+	toHarbor()
+	atStop("Take the boat to Auberdine", 0, deckSpots(), { -8600, 1250 })
+	walkPath()
+	noLine("Take the boat to Auberdine", "back at the stop")
+	place(0, DECK[1], DECK[2] + 8)
+	replanned()
+	local leg
+	for _, l in ipairs(Engine.Plan().legs) do if l.mode == "boat" then leg = l end end
+	local route = ns.Routes[leg.route]
+	local anchor = sight(leg, 10)
+	local departs = anchor.epoch + leg.boarding.depart
+	until_(300, function()
+		local gone = ns.NowMs() - departs
+		if gone >= 0 then place(along(route, (leg.boarding.depart + gone) % route.period)) end
+		return gone >= 30000
+	end, "out at sea")
+	is(snap().state, "riding")
+	is(snap().text, "Sailing to Auberdine")
+end)
+
+case("a trip started aboard at the dock: no line that swims or drops off the deck, the pier's still drawn", function()
+	for i, at in ipairs(deckSpots()) do
+		start()
+		begin({ 0, at[1], at[2] }, AUBERDINE_FLIGHT)
+		until_(60, function() return snap().path or snap().state == "waiting" end, "an answer")
+		until_(60, function() return not Engine.Status() end, "the plan")
+		run(3)
+		is(snap().text, "Take the boat to Auberdine", "spot " .. i .. ":")
+		local path = snap().path
+		for _, p in ipairs(path or {}) do
+			assert(p.z > 3, ("spot %d: the line goes off the deck at %.0f,%.0f,%.0f"):format(i, p.x, p.y, p.z))
+		end
+	end
+	start()
+	begin({ 0, -8635, 1310 }, AUBERDINE_FLIGHT)
+	routed()
+	run(3)
+	local path = assert(snap().path, "no line along the pier")
+	local last = path[#path]
+	assert((last.x - HARBOR[1]) ^ 2 + (last.y - HARBOR[2]) ^ 2 < 15 ^ 2, "not to the stop")
+end)
+
+case("walking about the docked boat in bursts, with real speeds, is not sailing", function()
+	toHarbor()
+	-- runs 6 yd and stands, in time with the looks, so that every look finds you standing somewhere else
+	for phase = 0, 5 do
+		place(0, DECK[1], DECK[2])
+		run(2 + phase / 6)
+		for burst = 1, 12 do
+			client.player.speed = RUN
+			local way = (burst - 1) % 4 < 2 and 1 or -1
+			for _ = 1, 48 do
+				client.player.y = client.player.y + way * RUN / 60
+				run(1 / 60)
+			end
+			client.player.speed = 0
+			run(12 / 60)
+		end
+	end
+	neverSaid("riding")
+end)
+
+case("a zeppelin tower: replanned about the stop, the words and no line", function()
+	start()
+	client.faction, client.race, client.raceID = "Horde", "Orc", 2
+	begin({ 1, 1677, -4315 }, { 0, 1568, 268 })
+	routed()
+	walkPath()
+	local leg = legNow()
+	local at = leg.from
+	atStop("Take the zeppelin to Undercity", at.map,
+		{ { at.x, at.y }, { at.x + 20, at.y }, { at.x, at.y + 20 }, { at.x - 30, at.y - 25 } }, { 1677, -4315 })
+end)
+
+case("the tram platform: replanned about the stop, the words and no line", function()
+	start()
+	begin({ 0, -8440, 440 }, { 0, -4880, -1290 })
+	routed()
+	walkPath()
+	local passage = legNow()
+	client.instance, client.instanceID = true, 369
+	place(369, passage.to.x, passage.to.y)
+	local platform
+	until_(60, function()
+		for _, l in ipairs(Engine.Plan() and Engine.Plan().legs or {}) do
+			if l.mode == "tram" then platform = l.from end
+		end
+		return platform
+	end, "the platform")
+	place(369, platform.x, platform.y)
+	until_(60, function() return snap().text == "Take the tram to Ironforge" end, "the tram")
+	for _, o in ipairs({ { 0, 0 }, { 10, 0 }, { 0, 25 }, { -30, -20 } }) do
+		place(369, platform.x + o[1], platform.y + o[2])
+		replanned()
+		noLine("Take the tram to Ironforge", ("platform %+d %+d"):format(o[1], o[2]))
+	end
+end)
+
 ---------------------------------------------------------------- the Hearthstone
 case("the Hearthstone counts only once its place is learned, and casting it moves the trip on", function()
 	start()

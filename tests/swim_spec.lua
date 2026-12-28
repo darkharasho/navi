@@ -93,6 +93,32 @@ case("a place only swimming reaches still gets a route", function()
 	assert(wet > 100, "not swum")
 end)
 
+case("Friend of Fishes swims to Westfall, and either way plans the trip under way again", function()
+	local from = { -8598.2, 1236.4 }
+	Navi.Settings.Set("friendOfFishes", true)
+	local _, wet = route(0, from, WESTFALL)
+	assert(wet > 100, "walked: " .. wet)
+	local function settled(want)
+		for _ = 1, 60 * 120 do
+			client.step(1)
+			local plan = Engine.Plan()
+			if plan and not plan.provisional and not Engine.Status() then
+				local water = 0
+				for _, leg in ipairs(plan.legs) do
+					if leg.walkPoints then water = water + select(2, measure(0, leg.walkPoints)) end
+				end
+				if want(water) then return end
+			end
+		end
+		error("never planned again")
+	end
+	Navi.Settings.Set("friendOfFishes", false)
+	settled(function(water) return water < 30 end)
+	Navi.Settings.Set("friendOfFishes", true)
+	settled(function(water) return water > 100 end)
+	Navi.Settings.Set("friendOfFishes", false)
+end)
+
 case("water walking still costs as land", function()
 	assert(ns.JourneyWaterCost() == 3, "swim: " .. ns.JourneyWaterCost())
 	C_UnitAuras.GetPlayerAuraBySpellID = function() return {} end

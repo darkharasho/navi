@@ -15,6 +15,8 @@ local IN_COMBAT = "I'll find the way after this fight"
 local HEARTHSTONE = 6948
 local TRAM = 369 -- the Deeprun Tram's own map: an instance, but part of the road
 local UNDER_WAY = { flight = "Flying", boat = "Sailing", zeppelin = "Flying", tram = "Riding" }
+local SHIPS = { boat = true, zeppelin = true, tram = true } -- transports you wait for at a stop, and walk about on
+local DECK = 3 -- yards under a stop that are still its pier or deck
 
 local Trip = {}
 Navi.Trip = Trip
@@ -27,6 +29,7 @@ local searching -- set while there is nothing to draw yet
 local lost -- set while a walk cannot be drawn
 local fighting -- set by a pick made in combat, until the fight ends
 local stop -- the dock or flight master you came near and have not yet left
+local docked -- the boat, zeppelin or tram step whose stop you have reached and not yet left
 local held -- set while the words are too new to change
 local landing -- set between getting off and planning from there
 local trips = 0 -- so that a timer left by an earlier trip does nothing
@@ -112,6 +115,7 @@ end
 
 local function Stop()
 	active, starting, searching, lost, stop, fighting, landing = false, false, nil, nil, nil, nil, nil
+	docked = nil
 	Ride.Reset()
 	trips = trips + 1
 	if ticker then ticker:Cancel() end
@@ -146,6 +150,21 @@ local function Near(point)
 		stop = nil
 	end
 	return near
+end
+
+local function Within(point, yards)
+	local map, x, y = Engine.Position()
+	return map == point.map and (x - point.x) ^ 2 + (y - point.y) ^ 2 <= yards ^ 2
+end
+
+-- a walk to the stop that swims, or sets out on its deck and drops off it: from aboard, that is no way to it
+local function Overboard(path, from)
+	if Engine.Swims(path) then return true end
+	if not (from.z and path[1].z and path[1].z >= from.z - DECK) then return false end
+	for _, p in ipairs(path) do
+		if p.z and p.z < from.z - DECK then return true end
+	end
+	return false
 end
 
 local function Wait(seconds)
@@ -212,7 +231,7 @@ local function Look()
 	if was then Land(was, how) end
 	-- no walking line is drawn from a transport, whatever the engine makes of where you are
 	if ride then
-		lost, fighting = nil, nil
+		lost, fighting, docked = nil, nil, nil
 		local text = ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
 		return "riding", nil, text or UNDER_WAY[ride.mode]
 	end
@@ -224,6 +243,16 @@ local function Look()
 	end
 	local busy, problem = Engine.Status()
 	local leg = plan and plan.legs[index]
+	-- once at the stop, you may walk about it or the deck: whatever is planned from there, no line leads off it
+	if leg and SHIPS[leg.mode] and Within(leg.from, AWAY) then
+		docked = leg
+	elseif docked and not Within(docked.from, AWAY) then
+		docked = nil
+	end
+	if docked then
+		lost = nil
+		return "waiting", nil, Instruction(docked)
+	end
 	if not leg then
 		if problem then return "failed" end
 		-- the path being replaced stays until its replacement can be drawn
@@ -242,6 +271,10 @@ local function Look()
 		path = shown.path
 	end
 	local ride = plan.legs[index + 1]
+	-- with no stop reached, as when the trip starts aboard, only the walk itself tells
+	if path and ride and SHIPS[ride.mode] and Within(ride.from, AWAY) and Overboard(path, ride.from) then
+		return "waiting", nil, Instruction(ride)
+	end
 	if ride and ride.mode ~= "walk" and Near(ride.from) then
 		return "waiting", path, Instruction(ride)
 	end
@@ -320,7 +353,7 @@ local function Begin(point, kept)
 		Ride.Restore(saved.ride)
 	end
 	Engine.LoadMaps()
-	goal, active, searching, lost, stop = point, true, nil, nil, nil
+	goal, active, searching, lost, stop, docked = point, true, nil, nil, nil, nil
 	fighting = InCombatLockdown()
 	trips = trips + 1
 	ticker = ticker or C_Timer.NewTicker(TICK, Refresh)

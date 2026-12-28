@@ -14,6 +14,7 @@ local function allowed(name)
 	return name == "NaviDB" or name == "NaviCharDB" or name == "NaviEngineDB" or name == "NaviEngineCharDB"
 		or name == "NaviPathData" or name == "NaviHost" or name:match("^NaviEngine") or name:match("^NAVI")
 		or name:match("^SLASH_NAVI")
+		or name == "LibDBIcon10_Navi" -- the settings button, named as button gatherers look for
 end
 
 -- saved: the character's saved data from the last session
