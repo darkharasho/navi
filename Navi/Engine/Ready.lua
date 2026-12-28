@@ -180,6 +180,52 @@ function Engine.Feet(map, x, y)
 	return ns.Floor.Height(map, x, y)
 end
 
+local asked = {} -- clusters of the walking map not decoded yet, and when they were last asked for
+
+-- the height of the floor in one cell of the walking map nearest near, nil where it has none or the cell is still to
+-- be decoded, which the second value then says, and asks for
+local function Surface(map, st, gx, gy, near)
+	if gx < 0 or gy < 0 or gx >= st.GX or gy >= st.GY then return nil end
+	local C = st.C
+	local k = math.floor(gx / C) * st.ny + math.floor(gy / C)
+	if st.val[k] == nil then
+		local key, now = map * 1e7 + k, GetTime()
+		if not asked[key] or now - asked[key] > 1 then
+			asked[key] = now
+			ns.Path.Decode(map, { k }, Nothing)
+		end
+		return nil, true
+	end
+	if st.val[k] then
+		local node = ns.PathGrid.surface(st, k, (gx % C) * C + gy % C, -1, near)
+		return node and st.z[k][node + 1] or nil
+	end
+end
+
+-- The walking map's floor at (x, y) on map that goes on from the height near: evened out between its cells, which
+-- are 8 yards apart. The cell the spot is in says which floor, and its neighbours count where theirs is the same,
+-- each up to twice within apart, which is as far as a slope goes from one cell to the next. Nil where there is none. Only cells already decoded are read: the second value is true when some are still to come.
+function Engine.Floor(map, x, y, near, within)
+	local st = ns.PathGrid and ns.PathGrid.State(map)
+	if not st then return nil end
+	local u, v = (x - st.x0) / st.cs - 0.5, (y - st.y0) / st.cs - 0.5
+	local left, low = math.floor(u), math.floor(v)
+	local under, pending = Surface(map, st, math.floor(u + 0.5), math.floor(v + 0.5), near)
+	local about = under and math.abs(under - near) <= 2 * within and under or near
+	local sum, weight = 0, 0
+	for gx = left, left + 1 do
+		for gy = low, low + 1 do
+			local z, coming = Surface(map, st, gx, gy, about)
+			pending = pending or coming
+			if z and math.abs(z - about) <= 2 * within then
+				local part = (gx == left and 1 - u + left or u - left) * (gy == low and 1 - v + low or v - low)
+				sum, weight = sum + z * part, weight + part
+			end
+		end
+	end
+	return weight > 0 and sum / weight or nil, pending or false
+end
+
 function Engine.Riding()
 	return ns.CurrentRide()
 end

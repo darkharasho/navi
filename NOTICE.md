@@ -32,3 +32,12 @@ As listed in Shortest Path Forever's `THIRD_PARTY.md`:
 | Local client terrain, baked with TrinityCore's tools and the player's collision limits from benilla-re | The walking maps | Derived data, GPL-3.0-or-later; Blizzard's EULA applies to the client files |
 
 The camera's method and its timing figures come from Drawcraft's published write-up (MIT).
+
+## Ground heights
+
+`Navi_Maps/Terrain/` holds terrain and water heights read from the files of an installed copy of World of Warcraft:
+Forever (build 1.60.1.71619) by `tools/import_terrain.py`. World of Warcraft and its game data are the property of
+Blizzard Entertainment, Inc.; this data is not covered by Navi's licence. It is included only so that the line can
+follow the ground of the game it was read from.
+
+No file from Drawcraft is included: its MIT licence says that it does not cover its terrain data.
