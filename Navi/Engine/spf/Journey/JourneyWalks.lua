@@ -78,6 +78,74 @@ local function CacheWalk(key, entry)
 	walkCache[key] = entry
 end
 
+-- Walks first drawn without the preference whose road walk is still to come, and the searches for those of the plan
+-- on show. A replan stops the searches; the plan that stays or is taken up starts them again (Walks.Resume).
+local drafts, upgrades = {}, {}
+-- Destinations whose road walk took too long: walks there are drawn plain until the walks are forgotten.
+local given = {}
+-- Yards between a walk's ends over which the road walk takes long enough not to be waited for.
+local DRAFT_OVER = 1000
+-- Seconds a road walk may take once its plain walk shows, and how many walks have been given up on.
+Walks.roadWait, Walks.capped = 10, 0
+
+local function Destination(to)
+	return table.concat({ to.map, to.x, to.y }, ":")
+end
+
+local function StopUpgrade(key)
+	if upgrades[key] then
+		ns.Path.Cancel(upgrades[key])
+		upgrades[key] = nil
+	end
+end
+
+local function GiveUp(to)
+	given[Destination(to)] = true
+	Walks.capped = Walks.capped + 1
+end
+
+local function Upgrade(key, draft)
+	local from, to = draft.from, draft.to
+	local job = ns.Path.Find(from.map, from, to, function(points, cost, finished)
+		if upgrades[key] ~= finished then
+			return
+		end
+		upgrades[key], drafts[key] = nil, nil
+		if finished.gaveUp then
+			GiveUp(to)
+		elseif points then
+			local notes = hazards and ns.Hazards.Notes(hazards, { from = from, to = to }, points) or nil
+			local entry = { points = points, cost = cost, notes = notes }
+			CacheWalk(key, entry)
+			ns.JourneySearch.Redraw(key, entry, WalkKey)
+		end
+	end, draft.water, hazards, to.z == nil and "blocked" or nil)
+	upgrades[key], job.onError = job, ns.JourneySearch.JobFailed
+	-- Timed from this search's own start: a replan stops it, and the search that takes its place has its own time.
+	C_Timer.After(Walks.roadWait, function()
+		if upgrades[key] == job then
+			StopUpgrade(key)
+			drafts[key] = nil
+			GiveUp(to)
+		end
+	end)
+end
+
+-- Searches the road walks a plan now on show still waits for.
+function Walks.Resume(planned)
+	for _, leg in ipairs(planned and planned.legs or {}) do
+		local key = leg.mode == "walk" and WalkKey(leg.from, leg.to)
+		local draft = key and drafts[key]
+		if draft and not upgrades[key] then
+			Upgrade(key, draft)
+		end
+	end
+end
+
+function Walks.Upgrading()
+	return next(upgrades) ~= nil
+end
+
 local function FindWalk(planned, leg, key, water, done)
 	local version, previous = pathVersion, leg.walkPoints
 	-- A straight placeholder is not a drawn walk: only points an earlier search measured are kept through this one.
@@ -109,6 +177,10 @@ local function FindWalk(planned, leg, key, water, done)
 	local waiting = { { plan = planned, apply = apply, done = done } }
 	walkPending[key] = waiting
 	pendingWalks = pendingWalks + 1
+	local roads = hazards and hazards.roads
+	local plain = roads and given[Destination(leg.to)]
+	local draft = roads and not plain and not ns.JourneyPlan()
+		and (leg.to.x - leg.from.x) ^ 2 + (leg.to.y - leg.from.y) ^ 2 > DRAFT_OVER ^ 2
 	local job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
 		pathJobs[finished] = nil
 		if version ~= pathVersion or finished.cancelled then
@@ -126,6 +198,11 @@ local function FindWalk(planned, leg, key, water, done)
 			cost = points and cost,
 			notes = points and leg.hazardNotes,
 		})
+		if finished.gaveUp then
+			GiveUp(leg.to)
+		elseif draft and points then
+			drafts[key] = { from = leg.from, to = leg.to, water = water }
+		end
 		if ns.db.debug and ns.Planner.WalkContradicts(leg, points and cost) then
 			ns.Print(string.format("walking cost mismatch: planned %.1f, found %s", leg.yards, tostring(cost)))
 		end
@@ -137,7 +214,7 @@ local function FindWalk(planned, leg, key, water, done)
 				entry.done()
 			end
 		end
-	end, water, hazards, leg.to.z == nil and "blocked" or nil)
+	end, water, (draft or plain) and ns.Path.Unroaded(hazards) or hazards, leg.to.z == nil and "blocked" or nil)
 	pathJobs[job], walkJobs[key], job.onError = true, job, ns.JourneySearch.JobFailed
 end
 
@@ -145,6 +222,11 @@ end
 ---@param planned SPFPlan
 function Walks.Drop(planned)
 	planned.walksDropped = true
+	for _, leg in ipairs(planned.legs) do
+		if leg.mode == "walk" then
+			StopUpgrade(WalkKey(leg.from, leg.to))
+		end
+	end
 	for key, waiting in pairs(walkPending) do
 		for at = #waiting, 1, -1 do
 			if waiting[at].plan == planned then
@@ -341,6 +423,9 @@ end
 
 -- Stops the leg searches in flight; their legs keep what they drew.
 function Walks.Cancel()
+	for key in pairs(upgrades) do
+		StopUpgrade(key)
+	end
 	pathVersion = pathVersion + 1
 	for job in pairs(pathJobs) do
 		ns.Path.Cancel(job)
@@ -350,6 +435,10 @@ end
 
 -- Measured at another water cost, or for a journey that is over.
 function Walks.Clear()
+	for key in pairs(upgrades) do
+		StopUpgrade(key)
+	end
+	drafts, given = {}, {}
 	walkCache, walkOrder = {}, {}
 end
 

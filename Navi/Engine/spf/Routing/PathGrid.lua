@@ -2990,6 +2990,32 @@ local function smooth(st, P, ends)
 		N = N + 1
 		X[N], Y[N] = E.gx, E.gy
 	end
+	-- Entry i stands on a road.
+	local function paved(i)
+		return PR[i] == (PR[i - 1] or 0)
+	end
+	-- A straight line between two entries that passes every road point of the walk between them closely, and can be
+	-- walked. A node off its cell's centre is traced from where it stands.
+	local function held(a, b, p, q)
+		local most = P.near
+		local dx, dy = X[b] - X[a], Y[b] - Y[a]
+		local long = dx * dx + dy * dy
+		for j = a + 1, b - 1 do
+			if paved(at[j]) then
+				local t = long > 0 and max(0, min(1, ((X[j] - X[a]) * dx + (Y[j] - Y[a]) * dy) / long)) or 0
+				if (X[j] - X[a] - t * dx) ^ 2 + (Y[j] - Y[a] - t * dy) ^ 2 > most * most + 1e-9 then
+					return false
+				end
+			end
+		end
+		local water, limit = PW[q] - PW[p] > 0, factor and peak(P, factor, p, q, 1)
+		if off(p) or off(q) then
+			local k, node = toward(st, P, PK[p], PN[p], X[a], Y[a], X[b], Y[b], water, limit, nil, false, PK[q], PN[q], false,
+				true)
+			return k == PK[q] and node == PN[q]
+		end
+		return sight(st, P, p, q, water, false, limit, PT[q] - PT[p])
+	end
 	local function clear(a, b)
 		slice() -- a long walk measures many segments; each is one sight, and a sight may already slice to decode
 		local p, q = at[a] or 1, at[b] or n
@@ -3005,6 +3031,8 @@ local function smooth(st, P, ends)
 			return start(q)
 		elseif not at[b] then
 			return goal(p)
+		elseif PR then
+			return held(a, b, p, q)
 		elseif off(p) or off(q) then
 			return false
 		end

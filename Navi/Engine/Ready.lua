@@ -28,19 +28,28 @@ local CHOICES = {
 	mountbound = false,
 }
 
+-- A yard off the road costs as much as three on it, the most the engine offers.
+local ROAD_DETOUR = 200
+
+local function FollowRoads(on)
+	ns.db.followRoads = on
+	if on then ns.db.roadDetour = ROAD_DETOUR end
+end
+
 -- Upstream prices a swim by its time, about 1.5 of land, and so sends you down a coast to save seconds. 3 is the most its
 -- walking map takes. A walk's planned time counts its water at this price too.
 -- Engine.LongSwims gives the engine's own price back.
 local SWIM = 3
 local swimCost, longSwims = ns.PlanContext.SwimCost, false
 function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
+function ns.LongSwimming() return longSwims end
 
 ns.Init(function()
 	if type(NaviDB) ~= "table" then NaviDB = nil end -- a damaged save: everything falls back to its default
-	ns.db.followRoads = not (NaviDB and NaviDB.preferRoads == false)
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value
 	end
+	FollowRoads(not (NaviDB and NaviDB.preferRoads == false))
 end)
 
 ---------------------------------------------------------------- what the dropped files defined
@@ -128,6 +137,14 @@ end)
 
 function Engine.OnChange(fn)
 	listeners[#listeners + 1] = fn
+end
+
+-- kept between sessions; a trip under way is planned again
+function Engine.PreferRoads(on)
+	NaviDB = NaviDB or {}
+	NaviDB.preferRoads = on and true or false
+	FollowRoads(NaviDB.preferRoads)
+	ns.TravelPolicyChanged()
 end
 
 function Engine.OnResume(fn)
@@ -408,14 +425,6 @@ function Engine.LongSwims(on)
 	on = on and true or false
 	if on == longSwims then return end
 	longSwims = on
-	ns.TravelPolicyChanged()
-end
-
--- Stands in for the roads branch's function of this name, which replaces it: NaviDB.preferRoads is the one record.
-function Engine.PreferRoads(on)
-	NaviDB = NaviDB or {}
-	NaviDB.preferRoads = on and true or false
-	ns.db.followRoads = NaviDB.preferRoads
 	ns.TravelPolicyChanged()
 end
 
