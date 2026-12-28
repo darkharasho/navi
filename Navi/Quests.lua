@@ -98,6 +98,9 @@ end
 
 -- a quest out of the log is focused no more
 local function Gone(quest)
+	for key in pairs(announced) do
+		if key:match("^(%d+):") == tostring(quest) then announced[key] = nil end
+	end
 	gone[quest] = true
 	Camera.DropFocus(quest)
 	for key in pairs(visited) do
@@ -175,6 +178,7 @@ local function Forget()
 	local now, changed = GetTime(), false
 	for _, record in pairs(failed) do
 		for key, failure in pairs(record.spots) do
+			if failure.held > 0 and now >= failure.held then failure.held, changed = 0, true end
 			if now >= failure.held and not Within(failure, AWAY_FROM_IT, map, x, y)
 				or now - failure.at >= (failure.blamed and SUSPECT or FORGOTTEN) then
 				record.spots[key], changed = nil, true
@@ -387,7 +391,7 @@ local function Search(pause)
 	Forget()
 	local focus = Focus()
 	-- the player's own choice is worth a try, even from ground that has failed
-	if focus ~= lastFocus then stuck, announced = nil, {} end
+	if focus ~= lastFocus then stuck, announced, failed = nil, {}, {} end
 	lastFocus = focus
 	local log, byID = Sources.Log(), {}
 	for _, quest in ipairs(log) do
