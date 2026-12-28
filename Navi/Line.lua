@@ -39,7 +39,6 @@ local HALF = 4 -- yards, half a cell of the walking map
 local APART = 2 -- yards: where the terrain leaves the walking floor, it is left until this near it again
 local DECODE = 0.5 -- seconds the line waits for the walking map to be decoded
 local ARRIVE = 0.5 -- seconds the line takes to reach the heights of a walking map that came late
-local BURIED = 0.5 -- yards under the ground the line may run
 local CATCH = 6 -- a second: how much of what is left the feet make up after a drop
 local SURE = 0.07 -- seconds before that: the client says it is falling a frame or so late
 local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
@@ -252,15 +251,6 @@ local function Raised(i)
 	return z + (height - z) * max(0, min(1, abs(height - z) - 2))
 end
 
--- The straight line between two points can cut into the ground at a ledge. Below the ground is right only on a
--- floor the walking map has there: a tunnel, a cave.
-local function Unbury(i)
-	local height, t, under = path.ground[i], path.terrain[i], path.floors[i]
-	if path.on[i] or not (height and t) or height >= t - BURIED then return end
-	if under and abs(height - under) <= APART then return end
-	path.ground[i] = under and height < under and under < t and under or t
-end
-
 local function Level(leg)
 	local ground, on, z, t, far = path.ground, path.on, path.z, path.terrain, path.far
 	local map = path.map[leg.first]
@@ -309,7 +299,6 @@ local function Level(leg)
 			ground[i] = before or false
 		end
 	end
-	for i = max(path.lo, from - FILL), leg.last do Unbury(i) end
 end
 
 ---------------------------------------------------------------- a walking map that comes late
@@ -457,7 +446,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	-- where the walking map does not know the floor, the route's height stands in for it
 	if terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
-	elseif line and distance <= BY and (deck or not walk or abs(line - walk) <= FLOOR) then
+	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR
+		-- a step down off a low floor the feet take with the line; off a deck high over the ground, not before the walk
+		or (deck and terrain and walk - terrain <= SLACK)) then
 		target, source = line, "line"
 	else
 		target, source = walk or line, "walk"

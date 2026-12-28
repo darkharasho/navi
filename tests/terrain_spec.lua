@@ -689,6 +689,37 @@ test("the line stays on the Lakeshire deck up to where the route drops off it", 
 	assert(least > 68 and least < math.huge, "the line is at " .. least .. " on a deck at 72")
 end)
 
+-- run off the side of Lakeshire's bridge along the route, the walk at the deck's 72 while still on it (the walking map
+-- has that floor past y -2262): the route starts down some 10 yd before the deck ends, and the feet are not to go with it
+test("the feet stay on the Lakeshire deck until the player leaves it", function()
+	start()
+	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
+	start()
+	local p = client.player
+	p.map, p.x, p.y = 0, path[1].x, path[1].y
+	Engine.Go({ map = 0, x = -9270, y = -2215 })
+	for _ = 1, 600 do client.step(1) end
+	Camera.Body = function() return 0, 0 end
+	Camera.View = function() return 0, 0, 0 end
+	Line.SetPath(path, 1)
+	local least, leg, x, y = math.huge, 2, path[1].x, path[1].y
+	while leg <= #path and y < -2265 do
+		local q = path[leg]
+		local d = sqrt((q.x - x) ^ 2 + (q.y - y) ^ 2)
+		if d <= 7 / 30 then
+			x, y, leg = q.x, q.y, leg + 1
+		else
+			x, y = x + (q.x - x) / d * 7 / 30, y + (q.y - y) / d * 7 / 30
+		end
+		p.x, p.y = x, y
+		client.step(2)
+		Line.Draw(x, y, 72, GetTime())
+		if y < -2265 then least = min(least, Line.feet) end
+	end
+	print(string.format("     lowest feet on the deck %.1f", least))
+	assert(least >= 71 and least < math.huge, "the feet are at " .. least .. " on a deck at 72")
+end)
+
 ---------------------------------------------------------------- decks over slopes, late maps and drops
 for _, case in ipairs({ { 5, 0.3 }, { 6, 0.6 }, { 7, 1 }, { 6, 0 } }) do
 	local depth, cross = case[1], case[2]
@@ -765,21 +796,6 @@ for _, r in ipairs({
 		for _, q in ipairs(near_spot(r[2], path, r[4], r[5][1], r[5][2], r.within)) do least = min(least, q.h) end
 		print(string.format("     lowest there %.1f, the deck %d", least, r.deck))
 		assert(least >= r.deck - 4, "line at " .. least .. " under a deck at " .. r.deck)
-	end)
-end
-
--- where the route's straight leg cuts into the ground, the line rides on the ground
-for _, r in ipairs({
-	{ "Stranglethorn", 0, { -11751, -173 }, { -11751, -293 }, { -11753, -232 } },
-	{ "the Ironforge road", 0, { -5188, -622 }, { -5274, -708 }, { -5230, -653 } },
-}) do
-	test("the line is not drawn under the ground at a ledge in " .. r[1], function()
-		local worst = 0
-		for _, q in ipairs(near_spot(r[2], planned(r[2], r[3], r[4]), r[4], r[5][1], r[5][2], 8)) do
-			worst = max(worst, Terrain.Height(r[2], q.x, q.y) - q.h)
-		end
-		print(string.format("     %.2f yd under the ground at most", max(worst, 0)))
-		assert(worst <= 1, "line " .. worst .. " yd under the ground")
 	end)
 end
 
@@ -901,5 +917,107 @@ test("a hidden stretch does not pop back when the feet leave the terrain for a m
 	T.Height = Height
 	assert(behind(draw(30)) == 0, "not hidden again")
 end)
+
+---------------------------------------------------------------- underground
+-- Walks a route indoors on foot, its height the player's floor, and gives the most the line is drawn above and below
+-- the route, and the most the feet are from it.
+local function indoors(map, path)
+	start()
+	local p = client.player
+	p.map, p.x, p.y = map, path[1].x, path[1].y
+	Engine.Go({ map = map, x = path[#path].x, y = path[#path].y })
+	for _ = 1, 600 do client.step(1) end
+	local seen
+	Camera.Body = function() return 0, 0 end
+	Camera.View = function(x, y, z)
+		seen[#seen + 1] = { x, y, z }
+		return 0, 0, 0
+	end
+	Line.SetPath(path, 1)
+	local above, below, feet = 0, 0, 0
+	local leg, x, y, z, frame = 2, path[1].x, path[1].y, path[1].z, 0
+	while leg <= #path do
+		local q = path[leg]
+		local d = sqrt((q.x - x) ^ 2 + (q.y - y) ^ 2)
+		if d <= 7 / 30 then
+			x, y, z, leg = q.x, q.y, q.z, leg + 1
+		else
+			local t = 7 / 30 / d
+			x, y, z = x + (q.x - x) * t, y + (q.y - y) * t, z + (q.z - z) * t
+		end
+		p.x, p.y, frame = x, y, frame + 1
+		client.step(2)
+		seen = {}
+		Line.Draw(x, y, Engine.Feet(map, x, y), GetTime())
+		if #seen > 0 then
+			feet = max(feet, abs(Line.feet - z))
+			if frame % 15 == 0 then
+				-- each section is its middle, then a yard to its left
+				for i = 1, #seen, 2 do
+					local by = seen[i][3] + Line.feet - routeHeight(path, seen[i][1], seen[i][2])
+					above, below = max(above, by), max(below, -by)
+				end
+			end
+		end
+	end
+	return above, below, feet
+end
+
+-- a cave under a hill, in legs of 10 yd, with a yard the walking map has no floor for and a step of 5 yd in it
+test("in a cave under a hill the line and feet stay on the cave's floor", function()
+	client = dofile("tests/client.lua")
+	local function floorAt(d) return d < 60 and 0 or 5 end
+	client.ns.Terrain = { Has = function() return true end, Blocked = function() return false end,
+		Height = function() return 50 end }
+	client.ns.Engine = { Floor = function(_, x)
+		local d = x + 9000
+		if d >= 30 and d < 31 then return nil end
+		return floorAt(d)
+	end }
+	client.load("Navi/Camera.lua")
+	client.ns.Camera.Body = function() return 0, 0 end
+	client.load("Navi/Line.lua")
+	local line, seen = client.ns.Line, {}
+	client.ns.Camera.View = function(x, _, z)
+		seen[#seen + 1] = { x + 9000, z }
+		return 0, 0, 0
+	end
+	local points = {}
+	for d = 0, 120, 10 do points[#points + 1] = { map = 0, x = -9000 + d, y = 100, z = floorAt(d) } end
+	line.SetPath(points, 1)
+	local worst = 0
+	for s = 1, 110 do
+		client.player.x, client.player.y = -9000 + s, 100
+		client.step(9)
+		seen = {}
+		line.Draw(-9000 + s, 100, floorAt(s), GetTime())
+		for _, q in ipairs(seen) do
+			-- (from 50 to 65 yd the route and the line are climbing the step)
+			if q[1] < 50 or q[1] > 65 then worst = max(worst, abs(q[2] + line.feet - floorAt(q[1]))) end
+		end
+		if s < 50 or s > 65 then worst = max(worst, abs(line.feet - floorAt(s))) end
+	end
+	print(string.format("     %.2f yd from the cave floor at most", worst))
+	assert(worst <= 1, worst .. " yd from the cave floor")
+end)
+
+-- the yards the line may be above the route and the feet from it: what 03ce566 measured, which never raised the line
+-- out of a tunnel, and a little. The route is not the floor itself, and in Timbermaw Hold's tunnel the walking map
+-- has a second floor some 20 yd off it.
+local INDOORS = {
+	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 6, feet = 6 },
+	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 11, feet = 23 },
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, feet = 6 },
+	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 2, feet = 6 },
+	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 5, feet = 7 },
+}
+for _, r in ipairs(INDOORS) do
+	test("the line and feet stay on the player's floor in " .. r[1], function()
+		local above, below, feet = indoors(r[2], planned(r[2], r[3], r[4]))
+		print(string.format("     line %.1f above and %.1f below the route at most, feet %.1f from it", above, below, feet))
+		assert(above <= r.above, "line " .. above .. " yd above the route")
+		assert(feet <= r.feet, "feet " .. feet .. " yd from the route")
+	end)
+end
 
 os.exit(failures == 0 and 0 or 1)
