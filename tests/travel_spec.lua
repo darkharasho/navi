@@ -646,7 +646,7 @@ end)
 case("a flight you pick yourself is named as the client tells it, and otherwise only as flying", function()
 	local leg = flightTrip()
 	client.taxi = true
-	run(1)
+	run(2)
 	is(snap().text, "Flying", "nothing told:")
 	client.taxi = false
 	run(3)
@@ -654,7 +654,7 @@ case("a flight you pick yourself is named as the client tells it, and otherwise 
 	closeFlightMap()
 	TakeTaxiNode(slotOf(64))
 	client.taxi = true
-	run(1)
+	run(2)
 	is(snap().text, "Flying to " .. ns.TaxiNodes[64].name:match("^[^,]*"))
 	assert(leg.to.id ~= 64)
 end)
@@ -1075,6 +1075,85 @@ case("the tram platform: replanned about the stop, the words and no line", funct
 		replanned()
 		noLine("Take the tram to Ironforge", ("platform %+d %+d"):format(o[1], o[2]))
 	end
+end)
+
+---------------------------------------------------------------- the card
+local function card()
+	local p = Navi.Prompt
+	return p.icon.atlas or p.icon.file, p.distance:IsShown() and p.distance.text or nil
+end
+
+-- the card's icon, and its distance against the stop's
+local function cardShows(kind, icon, stop, when)
+	is(snap().info.kind, kind, when .. ": kind:")
+	local art, yards = card()
+	is(art, icon, when .. ": icon:")
+	if not stop then return is(yards, nil, when .. ": distance:") end
+	local away = math.sqrt((client.player.x - stop.x) ^ 2 + (client.player.y - stop.y) ^ 2)
+	assert(yards, when .. ": no distance at " .. away)
+	assert(math.abs(tonumber(yards:match("%d+")) - away) <= 3, when .. ": " .. yards .. " at " .. away)
+end
+
+local function stepOff(stop, yards)
+	place(stop.map, stop.x + yards, stop.y)
+	run(1.5)
+end
+
+case("the card for the boat: its icon, the yards to the dock, none on it, and sailing", function()
+	start()
+	begin(AUBERDINE, THERAMORE)
+	routed()
+	walkPath()
+	local dock = snap().info.place
+	stepOff(dock, 25)
+	cardShows("boat", "flightmasterferry", dock, "by the dock")
+	stepOff(dock, 3)
+	cardShows("boat", "flightmasterferry", nil, "on it")
+	local carry = board()
+	carry(30000)
+	is(snap().state, "riding")
+	is(snap().info.kind, "boat")
+	is(card(), "flightmasterferry")
+end)
+
+case("the card for a flight: the wing, and the yards to the flight master", function()
+	flightTrip()
+	run(2)
+	local master = snap().info.place
+	stepOff(master, 30)
+	cardShows("flight", "taxinode_alliance", master, "by the flight master")
+	client.taxi = true
+	run(1.5)
+	is(snap().info.kind, "flight", "flying:")
+	is(card(), "taxinode_alliance")
+end)
+
+case("the card through the tram: the way in with its yards, none inside", function()
+	start()
+	begin({ 0, -8440, 440 }, { 0, -4880, -1290 })
+	routed()
+	until_(60, function() return snap().path ~= nil end, "a line")
+	walkPath()
+	local passage = legNow()
+	local way = passage.from
+	stepOff(way, 20)
+	cardShows("passage", "questlog-questtypeicon-dungeon", way, "at the way in")
+	client.instance, client.instanceID = true, 369
+	place(369, passage.to.x, passage.to.y)
+	run(10)
+	is(snap().text, "Take the tram to Ironforge")
+	cardShows("tram", "poi-door-arrow-down", nil, "inside")
+end)
+
+case("the card for a portal: its icon and the yards to it", function()
+	start()
+	begin({ 1, 9940, 2600 }, { 1, 8700, 900 })
+	routed()
+	until_(120, function() return snap().info and snap().info.kind == "portal" end, "the portal's words")
+	local portal = snap().info.place
+	stepOff(portal, 20)
+	assert(snap().text:find("Use the portal to", 1, true), snap().text)
+	cardShows("portal", "TaxiNode_Continent_Neutral", portal, "by the portal")
 end)
 
 ---------------------------------------------------------------- the Hearthstone
