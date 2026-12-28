@@ -84,16 +84,16 @@ local function Height(goal)
 	return goal.height, goal.unsure
 end
 
--- The height of the body over the feet of a ghost at a spot, or nothing where it is not known well enough to draw by
--- from there. The line knows the feet best, off the ground too, while it is drawn.
+-- The height of the body over the feet of a ghost at a spot, or nothing and a guess where it is not known well enough to
+-- draw by from there. The line knows the feet best, off the ground too, while it is drawn.
 local function Rise(goal, map, x, y)
 	local body, unsure = Height(goal)
 	goal.distance = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
-	if goal.distance < unsure then return end
 	local terrain, floor = Terrain.Height(map, x, y), Engine.Feet(map, x, y)
 	if not (body and (terrain or floor)) then return end
 	local feet = floor and not (terrain and math.abs(floor - terrain) <= FLOOR) and floor or terrain
 	if Line.feet and math.abs(Line.feet - feet) <= FLOOR then feet = Line.feet end
+	if goal.distance < unsure then return nil, body - feet end
 	return body - feet
 end
 
