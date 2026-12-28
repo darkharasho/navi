@@ -601,6 +601,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local falling = Air ~= nil and Air.Falling()
 	local landed = going and feetUp and not falling
 	feetUp = falling
+	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
 	local followed = going and feetFloor or nil
 	local says, far = walk, LOSE
 	if line and not falling then
@@ -626,8 +627,8 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		feetGap = feetGap + moved
 		if feetGap >= GAP then feetFloor = nil end
 	else
-		-- down again at the height jumped from, over a gap in the floor: it is still that floor
-		feetFloor = landed and feetFrom and abs(feetFrom - feetAt) <= APART and feetFrom or nil
+		-- down again at about the height jumped from, over a gap in the floor with no line by: it is still that floor
+		feetFloor = landed and not by and feetFrom and abs(feetFrom - feetAt) <= APART and feetAt or nil
 		feetGap = 0
 	end
 	local target, source
@@ -638,9 +639,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		and not (terrain and abs(terrain - feetFloor) <= APART) then
 		-- in a gap in the floor just stood on the feet keep to the line over it, not to the ground below
 		target, source = line, "line"
-	elseif feetFloor and not falling and terrain and feetFloor - terrain > SLACK
-		and not (walk and abs(walk - feetFloor) > SLACK) then
-		-- with no line there either, to the floor itself: nothing says they have fallen
+	elseif feetFloor and not falling and terrain and feetFloor - terrain > LOSE
+		and not by and not (walk and abs(walk - feetFloor) > SLACK) then
+		-- with no line there either, to the floor itself: nothing says they have fallen a storey
 		target, source = feetFloor, "floor"
 	elseif terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
