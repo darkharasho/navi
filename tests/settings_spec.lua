@@ -551,7 +551,7 @@ case("Follow my quests: off, turned on by its box or a right-click, remembered p
 	local box = control("CheckButton", "Follow my quests")
 	is(box:GetChecked(), false)
 	box.scripts.OnEnter(box)
-	is(GameTooltip.lines_[#GameTooltip.lines_], "Draws the way to your next quest objective.")
+	is(GameTooltip.lines_[#GameTooltip.lines_], "Draws the way to the quest you focus, or your nearest watched one.")
 	tick("Follow my quests")
 	is(NaviCharDB.followQuests, true)
 	is(NaviDB and NaviDB.settings and NaviDB.settings.followQuests, nil, "saved for the account:")

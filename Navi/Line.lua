@@ -1147,6 +1147,7 @@ function Line.Draw(x, y, feet, now, hidden)
 			if hidden then
 				feetMap = nil
 				HideFrom(1)
+				Line.empty = true
 				return distance
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
@@ -1160,6 +1161,7 @@ function Line.Draw(x, y, feet, now, hidden)
 		end
 	end
 	HideFrom(used + 1)
+	Line.empty = used == 0
 	return distance
 end
 

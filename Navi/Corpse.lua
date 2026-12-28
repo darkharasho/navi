@@ -88,7 +88,8 @@ end
 -- from there. The line knows the feet best, off the ground too, while it is drawn.
 local function Rise(goal, map, x, y)
 	local body, unsure = Height(goal)
-	if (x - goal.x) ^ 2 + (y - goal.y) ^ 2 < unsure ^ 2 then return end
+	goal.distance = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
+	if goal.distance < unsure then return end
 	local terrain, floor = Terrain.Height(map, x, y), Engine.Feet(map, x, y)
 	if not (body and (terrain or floor)) then return end
 	local feet = floor and not (terrain and math.abs(floor - terrain) <= FLOOR) and floor or terrain

@@ -310,9 +310,13 @@ local function Tracked()
 	return Usable(tracked) and tracked or false
 end
 
+local kindSeen, stateSeen -- the game's last words on what its marker is on, and on how that stands
+local unread -- why the newest frame gave no camera, nil where it gave one
+
 -- what the game's marker is on, as far as it says
 local function Kind()
 	local kind = C_SuperTrack.GetHighestPrioritySuperTrackingType and C_SuperTrack.GetHighestPrioritySuperTrackingType()
+	kindSeen = kind
 	return Usable(kind) and kind or nil
 end
 
@@ -668,11 +672,13 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 			anchor.wait = anchor.wait - 1
 		else
 			local sx, sy, clamped = Marker()
+			if not sx then unread, stateSeen = "invalid", C_Navigation.GetTargetState() end
 			local rise = 0
 			if anchor.body then
 				rise = last and anchor.body.Rise(transform.continent, last.x, last.y)
 				away = clamped or false
 			end
+			if sx and clamped then unread = "away" elseif sx and not rise then unread = "height" end
 			if sx and not clamped and last and rise then
 				seen.ax, seen.ay, seen.az = anchor.x - last.x, anchor.y - last.y, rise
 				seen.sx, seen.sy, seen.dist, seen.pivot = sx, sy, last.drawn, view.pivot
@@ -716,7 +722,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 		Aim(Wrap(facing + offset), view.pitch)
 		lastPitch = nil
 	end
-	if solved then tries = 0 end
+	if solved then tries, unread = 0, nil end
 	view.x, view.y = px, py
 	view.dist = pull and min(pull, drawn) or drawn
 	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right }
@@ -741,6 +747,7 @@ end
 
 function Camera.Update(dt)
 	if not started then return false end
+	unread = "unsolved"
 	clock = clock + dt
 	local px, py, transform = Position()
 	local facing, setting = GetPlayerFacing(), GetCameraZoom()
@@ -753,6 +760,8 @@ function Camera.Update(dt)
 	view.pivot, view.wide = Height(key, guess), wide
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
+	-- where the marker is on neither, there is none to read
+	unread = (ownedSince or body and Usable(kindSeen) and kindSeen == Enum.SuperTrackingType.Corpse) and "unsolved" or "nomarker"
 	if onBody and not anchor and body.map == transform.continent then
 		anchor = { x = body.x, y = body.y, body = body, wait = SETTLE, bad = 0 }
 	end
@@ -807,6 +816,7 @@ function Camera.Start()
 	quests:RegisterEvent("QUEST_REMOVED")
 	Note()
 	retakenAt, ownedSince, blocked, unreadable = nil, nil, false, false
+	unread, kindSeen, stateSeen = nil, nil, nil
 	body, onBody, owed = nil, false, false
 	Forget()
 	Camera.status = "ok"
@@ -841,6 +851,15 @@ end
 function Camera.Marker()
 	return onBody and "corpse" or ours and "waypoint" or nil
 end
+
+local function Told(value)
+	if value == nil then return "none" end
+	return Usable(value) and value or "withheld"
+end
+
+-- Why the newest frame gave no camera: "nomarker", "invalid", "away", "height" or "unsolved", nil where it gave one;
+-- then the game's last words on what its marker is on, and on how that stood when it was last placed nowhere.
+function Camera.Unread() return unread, Told(kindSeen), stateSeen ~= nil and Told(stateSeen) or nil end
 
 -- what was saved, less anything damaged
 local function Whole(saved)

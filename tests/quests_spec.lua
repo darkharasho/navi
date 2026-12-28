@@ -165,7 +165,7 @@ case("it stays with its objective when another comes nearer, and follows a neare
 	is(headed(), "420 0")
 end)
 
-case("focusing another quest switches, and unfocusing keeps it", function()
+case("focusing another quest switches, and unfocusing takes the line away", function()
 	with()
 	follow()
 	C_SuperTrack.SetSuperTrackedQuestID(2)
@@ -177,12 +177,12 @@ case("focusing another quest switches, and unfocusing keeps it", function()
 	is(h.client.quest, 2)
 	C_SuperTrack.SetSuperTrackedQuestID(0)
 	run(2)
-	h.place(at(100, 0)) -- the kobolds are much nearer now
+	h.place(at(100, 0))
 	run(12)
-	is(headed(), "-500 0")
+	is(h.Trip.Active(), false)
 end)
 
-case("unfocusing in Questie keeps it too", function()
+case("so does unfocusing in Questie", function()
 	with()
 	local q = h.questie.global
 	follow()
@@ -192,9 +192,10 @@ case("unfocusing in Questie keeps it too", function()
 	is(headed(), "-500 0")
 	q.db.char.TrackerFocus = nil
 	run(3)
+	is(h.Trip.Active(), false)
 	h.place(at(100, 0))
 	run(12)
-	is(headed(), "-500 0")
+	is(h.Trip.Active(), false)
 end)
 
 case("done: the next by itself; a finished quest leads to whom it is handed in", function()
@@ -296,7 +297,7 @@ case("turning it off takes the line away", function()
 end)
 
 case("nothing to do: said once, then quiet until there is something", function()
-	with({ quests = {}, places = {} })
+	with({ quests = { { id = 2, title = "Nowhere", level = 18, objectives = { { text = "n" } } } }, places = {} })
 	follow()
 	is(h.lastNote(), "No quest objectives nearby that I know the way to [quest 5]")
 	h.event()
@@ -304,6 +305,7 @@ case("nothing to do: said once, then quiet until there is something", function()
 	is(#h.notes, 1)
 	h.client.quests[1] = { id = 1, title = "Late", level = 18, objectives = { { text = "x", finished = false } },
 		pin = { h.ELWYNN, at(300, 0) } }
+	h.client.watches = { 2, 1 }
 	h.event("QUEST_ACCEPTED", 1)
 	run(2)
 	is(headed(), "300 0")
@@ -468,6 +470,7 @@ end
 -- as Blizzard_QuestSuperTracking does when nothing is super tracked, ahead of any addon's handler
 local function accept(quest, order)
 	table.insert(h.client.quests, quest)
+	table.insert(h.client.watches, quest.id)
 	if order == "event first" then h.event("QUEST_ACCEPTED", quest.id) end
 	if not C_SuperTrack.GetHighestPrioritySuperTrackingType() then C_SuperTrack.SetSuperTrackedQuestID(quest.id) end
 	if order ~= "event first" then h.event("QUEST_ACCEPTED", quest.id) end
@@ -634,6 +637,103 @@ case("with every objective done and the quest not ready, the place is wanted aga
 	run(3)
 	is(headed(), "0 150")
 end)
+
+-- no objective of it has a place of its own: the special places are all there is
+local function onlySpecial(spots)
+	local o = stone()
+	o.places[1] = { objectives = {}, special = {} }
+	for i, spot in ipairs(spots or { { at(0, 150) } }) do o.places[1].special[i] = { words = "Fish " .. i, spots = { spot } } end
+	return o
+end
+
+case("the only place of a quest stays offered with progress made", function()
+	local o = onlySpecial()
+	o.quests[1].objectives[1] = { text = "Fish: 2/6", have = 2, need = 6 }
+	h.start(o)
+	follow()
+	is(headed(), "0 150")
+end)
+
+case("and a visit does not end it", function()
+	h.start(onlySpecial())
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	is(h.Trip.Active(), false)
+	h.place(at(400, 0))
+	run(3)
+	is(headed(), "0 150")
+	local starts, start = 0, h.Trip.Start
+	h.Trip.Start = function(point)
+		starts = starts + 1
+		return start(point)
+	end
+	for _ = 1, 4 do -- searched again as the player walks
+		h.place(at(400, 30))
+		run(12)
+		h.place(at(400, 0))
+		run(12)
+	end
+	is(starts, 0, "the trip is kept:")
+end)
+
+case("several such places are gone through in turn", function()
+	h.start(onlySpecial({ { at(0, 150) }, { at(0, 700) } }))
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	h.place(at(0, 300))
+	run(3)
+	is(headed(), "0 700")
+	h.place(at(0, 690))
+	run(3)
+	h.place(at(0, 500))
+	run(3)
+	assert(headed(), "no line once both are visited")
+end)
+
+case("another quest with something to do comes before going back", function()
+	local o = onlySpecial()
+	o.quests[2], o.places[2] = world().quests[2], world().places[2]
+	h.start(o)
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	h.place(at(0, 300))
+	run(3)
+	is(headed(), "-500 0")
+end)
+
+for _, focused in ipairs({ true, false }) do
+	for _, off in ipairs({ 0, 55 }) do
+		case(("kills counted %d yd from the spawn, %s: no line"):format(off, focused and "focused" or "not focused"),
+			function()
+				local o = world()
+				o.quests[1].objectives[1] = { text = "Candle: 0/8", have = 0, need = 8 }
+				o.quests[3] = { id = 3, title = "Near", level = 18, objectives = { { text = "n" } } }
+				o.places = { [1] = { objectives = { { { at(200, 0) } } } }, [2] = o.places[2],
+					[3] = { objectives = { { { at(200, 90) } } } } }
+				o.watches = { 1 }
+				h.start(o)
+				follow()
+				if focused then C_SuperTrack.SetSuperTrackedQuestID(1) end
+				h.place(at(200, 0))
+				run(3)
+				h.client.watches = { 1, 2, 3 }
+				h.event("QUEST_WATCH_LIST_CHANGED")
+				h.place(at(200 + off, 0))
+				run(3)
+				local notes = #h.notes
+				for count = 1, 7 do
+					h.quest(1).objectives[1] = { text = "Candle: " .. count .. "/8", have = count, need = 8 }
+					h.event()
+					run(20)
+					is(h.Trip.Active(), false, count .. " killed:")
+				end
+				is(#h.notes, notes, "words:")
+			end)
+	end
+end
 
 ---------------------------------------------------------------- no way there
 local function failing(o, fails)
@@ -1147,7 +1247,7 @@ case("a session: accept, a special place, an item, a kill, a focus, a trip, a fi
 	step("killed them all", "0 -400", "Wolves / Turn in to Eagan [turnin 5]")
 	h.remove(2)
 	h.event("QUEST_TURNED_IN", 2)
-	step("handed in, nothing left", nil, "No quest objectives nearby that I know the way to [quest 5]")
+	step("handed in, nothing left", nil, "Pick your next quest and I'll lead you there [quest 5]")
 
 	accept({ id = 1, title = "Kobold Candles", level = 18, objectives = { { text = "Candle: 0/8" } } })
 	step("accepted: the stone is nearest", "0 150", "Kobold Candles / Use the stone [quest 5]")
@@ -1202,7 +1302,9 @@ case("a session: accept, a special place, an item, a kill, a focus, a trip, a fi
 	step("all candles", "0 400", "Kobold Candles / Turn in to William [turnin 5]")
 	h.remove(1)
 	h.event("QUEST_TURNED_IN", 1)
-	step("on to the last one", "350 80", "Near / n [quest 5]")
+	step("handed in the focused one: the pick is the player's", nil, "Pick your next quest and I'll lead you there [quest 5]")
+	C_SuperTrack.SetSuperTrackedQuestID(3)
+	step("picked the last one", "350 80", "Near / n [quest 5]")
 end)
 
 ---------------------------------------------------------------- random play
@@ -1336,7 +1438,8 @@ local function session(seed)
 				if not noway[north .. " " .. west] then reachable[quest.id] = true end
 			end
 		end
-		local owed = next(reachable) ~= nil and not near
+		assert(not (NaviCharDB.questWait and h.Trip.Active()), where .. "led on while waiting for a pick")
+		local owed = next(reachable) ~= nil and not near and not NaviCharDB.questWait
 		for id in pairs(focused) do owed = owed and reachable[id] == true end
 		-- (with one quest focused and its objective in hand, another of its objectives may be the reachable one)
 		if owed and not h.Trip.Active() then

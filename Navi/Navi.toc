@@ -86,6 +86,7 @@ Map.lua
 Minimap.lua
 Core.lua
 Corpse.lua
+Coords.lua
 QuestSources.lua
 Quests.lua
 Settings.lua
