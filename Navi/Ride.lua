@@ -27,7 +27,7 @@ local bound, boundAt -- where the flight just bought goes
 local BOUND = 30 -- seconds it takes at most to be in the air, so that a flight nobody bought borrows no name
 
 local function Spot(point)
-	return { map = point.map, x = point.x, y = point.y }
+	return { map = point.map, x = point.x, y = point.y, z = point.z }
 end
 
 local function Near(point)
@@ -69,10 +69,12 @@ local function Land(how)
 	return nil, was, how
 end
 
-local function Fly()
+-- leg: the plan's step at take off, which says where this flight was meant to go
+local function Fly(leg)
 	if not (aboard and aboard.mode == "flight") then
 		aboard = { mode = "flight" }
 	end
+	if leg and leg.mode == "flight" then aboard.to = Spot(leg.to) end
 	if bound and GetTime() - boundAt < BOUND then aboard.place = bound end
 	bound = nil
 	planned, last = nil, nil
@@ -89,7 +91,7 @@ end
 function Ride.Update(plan, index, flying)
 	local leg = plan and plan.legs[index]
 	if leg and leg.mode == "walk" then leg = plan.legs[index + 1] end
-	if flying then return Fly() end
+	if flying then return Fly(leg) end
 	if aboard and aboard.mode == "flight" then return Land("arrived") end
 
 	if leg and leg.route and leg.mode ~= "lift" then

@@ -186,7 +186,13 @@ local function Land(was, how)
 		if trip ~= trips then return end
 		landing = nil
 		local ok, problem = pcall(function()
-			if not (how == "arrived" and was.route and Engine.PastRide(was.route)) then Engine.Restart() end
+			local flown = was.mode == "flight"
+			-- the height landed at, which the ground or water under a pier or tower is not
+			local floor
+			if flown then floor = Engine.FlightMaster() elseif how == "arrived" then floor = was.to end
+			if floor then Engine.StandOn(floor) end
+			local past = how == "arrived" and (flown and Engine.PastFlight(was.to) or was.route and Engine.PastRide(was.route))
+			if not past then Engine.Restart() end
 		end)
 		if not ok then return Navi.Fail("landing", problem) end
 		Refresh()
