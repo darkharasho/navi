@@ -499,7 +499,6 @@ case("the old path stays while a replacement is searched", function()
 	go(toBoat(200))
 	local revision, path = snap().revision, snap().path
 	script.searching, script.legs = true, nil
-	Trip.Start({ map = 1, x = 0, y = 0 })
 	report("route")
 	run(3)
 	shows("walking")
@@ -511,6 +510,26 @@ case("the old path stays while a replacement is searched", function()
 	report("route")
 	is(snap().path, path)
 	is(snap().revision, revision)
+end)
+
+case("the path to one place is not shown for a trip to another", function()
+	reset()
+	go(toBoat(200))
+	script.searching, script.legs = true, nil
+	Trip.Start({ map = 1, x = 0, y = 0 })
+	is(snap().path, nil)
+	report("route")
+	run(0.5)
+	is(snap().path, nil)
+	-- nor once the rough walk is there
+	script.legs = toBoat(250)
+	script.legs[1].measured, script.legs[1].walkPlaceholder = false, true
+	report("route")
+	is(snap().path, nil)
+	script.searching, script.legs = false, toBoat(250)
+	report("route")
+	shows("walking")
+	is(snap().path, script.legs[1].walkPoints)
 end)
 
 case("a placeholder or unmeasured walk is not given to the line", function()

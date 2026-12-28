@@ -42,8 +42,10 @@ local function Stitched()
 	end
 end
 
+-- where the route on show leads: a trip's end, or your body
 local function Goal()
-	return Trip.Active() and Trip.Snapshot().goal or nil
+	local goal = Trip.Snapshot().goal
+	return goal and (Trip.Active() or goal.corpse) and goal or nil
 end
 
 ---------------------------------------------------------------- picking
@@ -69,7 +71,7 @@ local function TryPick(uiMap, x, y)
 	if now == picked then return end
 	picked = now
 	if OnMarker() then
-		if not Navi.Quests.Cancel() then Trip.Cancel() end
+		if not (Navi.Corpse.Dismiss() or Navi.Quests.Cancel()) then Trip.Cancel() end
 		return
 	end
 	if not (Usable(uiMap) and Usable(x) and Usable(y)) then return end
@@ -367,7 +369,7 @@ end
 -- the legs to draw: the last plan stays while a new one is searched for, but not past its destination
 local function Legs(goal)
 	if goal ~= keptFor then kept, keptFor = nil, goal end
-	local plan, index = Engine.Plan()
+	local plan, index = Trip.Plan()
 	if plan then kept = { legs = plan.legs, from = index or 1 } end
 	return kept
 end
@@ -380,7 +382,7 @@ local function State()
 end
 
 local function Planned()
-	local plan, index = Engine.Plan()
+	local plan, index = Trip.Plan()
 	if not plan then return "" end
 	local parts = { tostring(index) }
 	for _, leg in ipairs(plan.legs) do
@@ -443,11 +445,11 @@ end)
 local Refresh = Guarded(function()
 	if not world:IsVisible() then return end
 	Draw()
-	if Trip.Active() then HideWaypoint() end
+	if Goal() then HideWaypoint() end
 end)
 
 local OnTrip = Guarded(function()
-	if Trip.Active() then
+	if Goal() then
 		layer:SetScript("OnUpdate", OnUpdate)
 	else
 		layer:SetScript("OnUpdate", nil)
@@ -493,7 +495,7 @@ local function Build()
 		if shield then shield:Hide() end
 	end)
 	events:SetScript("OnEvent", function()
-		if Trip.Active() then HideWaypoint() end
+		if Goal() then HideWaypoint() end
 	end)
 	if events:IsVisible() then events:RegisterEvent("USER_WAYPOINT_UPDATED") end
 

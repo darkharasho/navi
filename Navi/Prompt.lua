@@ -229,6 +229,13 @@ function Prompt.Flash(text, seconds)
 	Over({ text = text, warn = true }, seconds)
 end
 
+-- takes that warning away before its time, if it is up: what it was about is over
+function Prompt.Unflash(text)
+	if not (flash and flash.text == text) then return end
+	flash = nil
+	Update()
+end
+
 -- news, over whatever else is up: a title, a second line and the kind for its icon
 function Prompt.Note(text, sub, kind, seconds)
 	Over({ text = text, sub = sub, info = { kind = kind } }, seconds)

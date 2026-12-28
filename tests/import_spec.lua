@@ -102,7 +102,7 @@ check(count == #block - 2, "Navi.toc lists a file that is not there")
 ---------------------------------------------------------------- every name the engine uses is there
 -- names whose every use first checks that they, or what leads to them, are there
 local OPTIONAL = {}
-for name in ([[APIInput AdvanceGuide Corpse Credits Farming FocusedTrackingChanged FocusedTrackingReset
+for name in ([[APIInput AdvanceGuide Credits Farming FocusedTrackingChanged FocusedTrackingReset
 	FocusedWaypointChanged JourneyLegChanged JourneyStopObserved JourneyStopsEditor NavVersion NextJourneyStop
 	RefreshHearthPin RefreshJourneyPin ReportLines RestedXPHasActiveSteps RestedXPOwnsWaypoint ServicesChanged
 	broken]]):gmatch("%S+") do
