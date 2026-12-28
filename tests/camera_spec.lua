@@ -1,4 +1,4 @@
-local sin, cos, floor, sqrt = math.sin, math.cos, math.floor, math.sqrt
+local sin, cos, floor, sqrt, abs, max = math.sin, math.cos, math.floor, math.sqrt, math.abs, math.max
 local RUN = 7 / 60 -- yards a frame
 
 local failures = 0
@@ -1006,13 +1006,144 @@ test("the corpse's height taken 3 yards wrong matters less the farther it is", f
 	assert(before < 6, "far off: " .. before)
 end)
 
-test("tilted down past 26 degrees, a body far off on level ground is over the top of the screen", function()
+-- the camera's true tilt less Navi's, and the same for the way it looks
+local function off(w)
+	local fx, fy, fz
+	local _, _, d0 = w.Camera.View(0, 0, 0)
+	for i, at in ipairs({ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }) do
+		local _, _, d = w.Camera.View(at[1], at[2], at[3])
+		if i == 1 then fx = d - d0 elseif i == 2 then fy = d - d0 else fz = d - d0 end
+	end
+	local yaw = w.client.camera.yaw - math.atan2(fy, fx)
+	return w.client.camera.pitch + math.asin(fz), (yaw + math.pi) % (2 * math.pi) - math.pi
+end
+
+test("tilted down past 26 degrees, a body far off on level ground is over the top of the screen: carried on", function()
 	for _, tilt in ipairs({ 0.45, 0.5 }) do
 		local w = ghost("corpse", 700, 0)
 		w.start()
 		set(w.client, 1.2, tilt)
 		w.client.step(60)
-		assert(w.usable == (tilt < 0.47) and w.Camera.status == (w.usable and "ok" or "away"), w.Camera.status)
+		local reason, _, _, carried = w.Camera.Unread()
+		assert(w.usable and w.Camera.status == "ok" and carried == (tilt > 0.47), w.Camera.status)
+		assert(reason == (carried and "away" or nil), tostring(reason))
+	end
+end)
+
+test("a body off the screen that the camera carried on would show: turned just far enough, whichever side", function()
+	for _, c in ipairs({
+		-- the tilt when last seen, and now; and the yards to a body down below
+		{ "over the top", 0.3, 0.6 }, { "under the bottom", 0.7, -0.1, 45 },
+	}) do
+		local w = ghost("corpse", c[4] or 300, c[4] and -30 or 0)
+		w.start()
+		set(w.client, 1.2, c[2])
+		w.client.step(60)
+		assert(select(4, w.Camera.Unread()) == false, c[1] .. ": not seen at first")
+		w.client.camera.pitch = c[3]
+		w.client.step(90)
+		local tilt, turn = off(w)
+		local now = c[3] - tilt
+		print(string.format("     %s: from %.2f to %.2f, true %.2f", c[1], c[2], now, c[3]))
+		assert(select(4, w.Camera.Unread()), c[1] .. ": seen")
+		assert(abs(tilt) < abs(c[3] - c[2]) - 0.1, c[1] .. ": no nearer")
+		assert((now - c[2]) * (c[3] - c[2]) > 0 and abs(now - c[2]) <= abs(c[3] - c[2]) + 0.03, c[1] .. ": too far")
+		assert(abs(turn) < 0.01, c[1] .. ": turned")
+	end
+	for _, way in ipairs({ 1, -1 }) do
+		local w = ghost("corpse", 300, 0)
+		w.start()
+		set(w.client, 1.2, 0.3)
+		w.client.step(60)
+		w.client.mouse.left = true
+		w.client.camera.yaw = 1.2 + way * 1.2
+		w.client.step(90)
+		local tilt, turn = off(w)
+		print(string.format("     to the side: %.2f of 1.20", 1.2 - abs(turn)))
+		assert(abs(turn) < 0.65 and turn * way > -0.03 and abs(tilt) < 0.01, turn .. " " .. tilt)
+	end
+end)
+
+test("the marker's height is not used where the body's is not known: only the way the camera looks", function()
+	local w = ghost("corpse", 60, 0)
+	w.start()
+	set(w.client, 1.2, 0.3)
+	w.client.step(60)
+	w.body.Rise = function() return nil, 0 end
+	w.client.ground = function(_, x) return x == w.body.x and 9 or 0 end -- on the floor above
+	w.client.mouse.left = true
+	w.client.camera.yaw = 1.5
+	w.client.step(60)
+	local tilt, turn = off(w)
+	local reason, _, _, carried = w.Camera.Unread()
+	assert(w.usable and carried and reason == "height", tostring(reason))
+	assert(abs(tilt) < 0.01, "tilted by " .. tilt)
+	assert(abs(turn) < 0.03, "turned by " .. turn)
+end)
+
+test("never read: the tilt is the last known in this session, else the one the game saved, else a usual one", function()
+	local real = GetCVar
+	for _, c in ipairs({ { "20.769493", math.rad(20.769493) }, { "-10", -math.rad(10) }, { 35, math.rad(35) }, { nil, 0.35 },
+		{ "junk", 0.35 }, { "900", 0.35 }, { "nan", 0.35 }, { "", 0.35 }, { "hidden", 0.35 } }) do
+		for _, before in ipairs({ false, true }) do
+			local w = ghost("corpse", 300, 0)
+			local real = GetCVar
+			local hidden
+			w.client.secret(true)
+			hidden = GetPlayerFacing()
+			w.client.secret(false)
+			GetCVar = function(name)
+				if name ~= "cameraSavedPitch" then return real(name) end
+				if c[1] == "hidden" then return hidden end
+				return c[1]
+			end
+			if before then
+				w.Camera.Start()
+				w.client.ghost = false
+				set(w.client, 1.2, 0.8)
+				w.client.step(60)
+				assert(w.usable)
+				w.Camera.Stop()
+				w.client.ghost = true
+			end
+			C_Navigation.HasValidScreenPosition = function() return false end
+			w.start()
+			w.client.step(30)
+			local tilt = off(w)
+			local got, want = w.client.camera.pitch - tilt, before and 0.8 or c[2]
+			assert(w.usable and abs(got - want) < 0.01, tostring(c[1]) .. ": " .. got .. ", wanted " .. want)
+		end
+	end
+	GetCVar = real
+end)
+
+test("the body going out of view and coming back, its marker held short of the edge or at it: the line does not jump", function()
+	for _, margin in ipairs({ 0, 0.1 }) do
+		local w = ghost("corpse", 300, 0)
+		local place = C_Navigation.GetFrame()
+		local clamped = C_Navigation.WasClampedToScreen
+		C_Navigation.WasClampedToScreen = function()
+			local _, y = place:GetCenter()
+			return clamped() or y * place:GetEffectiveScale() / w.Camera.overlay:GetEffectiveScale() > w.client.height * (1 - margin)
+		end
+		w.start()
+		local worst, most, last, outs, was = 0, 0, nil, 0, false
+		for i = 1, 1200 do
+			set(w.client, 1.2, 0.42 - 0.18 * cos(i / 60))
+			w.client.step(1)
+			if i > 60 then
+				local tilt = off(w)
+				if last then worst = max(worst, abs(tilt - last)) end
+				last, most = tilt, max(most, abs(tilt))
+				local _, _, _, carried = w.Camera.Unread()
+				assert(w.usable)
+				if carried and not was then outs = outs + 1 end
+				was = carried
+			end
+		end
+		print(string.format("     margin %.2f: out %d times, at most %.3f off, %.4f more in a frame", margin, outs, most, worst))
+		assert(outs >= 3, "out only " .. outs)
+		assert(worst < 0.02, "a jump of " .. worst)
 	end
 end)
 
@@ -1065,7 +1196,7 @@ test("on a map that takes no waypoint the corpse's marker still does", function(
 	assert(w.Camera.Marker() == "corpse" and w.client.attempts == 0)
 end)
 
-test("looking away from the body loses the camera, and looking back finds it", function()
+test("looking away from the body the camera is carried on, and right again on looking back", function()
 	local w = ghost("corpse", 200, 0)
 	w.start()
 	set(w.client, 1.2, 0.3)
@@ -1073,13 +1204,13 @@ test("looking away from the body loses the camera, and looking back finds it", f
 	assert(w.usable)
 	set(w.client, 1.2 + math.pi)
 	w.client.step(60)
-	assert(not w.usable and w.Camera.status == "away", w.Camera.status)
+	assert(w.usable and miss(w) < 6 and select(4, w.Camera.Unread()), w.Camera.status)
 	set(w.client, 1.2)
 	w.client.step(30)
 	assert(w.usable and miss(w) < 6 and w.Camera.status == "ok")
 end)
 
-test("no marker at all, or a height that is not known: no camera and no error", function()
+test("no marker at all: no camera; a height that is not known: one carried on; and no error", function()
 	local w = ghost("nothing", 200, 0)
 	w.start()
 	w.client.step(120)
@@ -1088,7 +1219,7 @@ test("no marker at all, or a height that is not known: no camera and no error", 
 	w.body.Rise = function() end
 	w.start()
 	w.client.step(120)
-	assert(not w.usable and w.Camera.status == "lost", w.Camera.status)
+	assert(w.usable and w.Camera.status == "ok", w.Camera.status)
 end)
 
 test("nothing is learnt of the character's height as a ghost", function()

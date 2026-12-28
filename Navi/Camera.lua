@@ -5,7 +5,7 @@ local _, Navi = ...
 
 local sin, cos, tan, rad, exp, abs, max, min, sqrt, pi =
 	math.sin, math.cos, math.tan, math.rad, math.exp, math.abs, math.max, math.min, math.sqrt, math.pi
-local atan2 = math.atan2
+local asin, atan2 = math.asin, math.atan2
 
 local AHEAD, SIDE = 20, rad(20) -- where the waypoint goes if it shows there: yards out, and off straight ahead
 local NEAREST, FARTHEST = 12, 32
@@ -36,6 +36,9 @@ local AGREE, PLAUSIBLE = 0.25, 0.8
 local KEPT = 6
 local SEARCH = rad(70) -- how far round to try next when the waypoint cannot be seen
 local TILTS = { 0.35, 0.9, 1.25 } -- and how far down
+local EASE = 0.15 -- seconds in which most of the difference goes when a camera carried on is put right
+local TILTED = 85 -- degrees up or down beyond which a saved tilt is not believed
+local INWARD = 0.35 -- of the screen from its middle, short of which a marker is not at the edge
 local REMEMBERED = 64 -- pins of ours, so one put back later is not taken for the player's
 
 local Camera = { status = "ok" }
@@ -585,7 +588,12 @@ local offset, lastPitch, pull = 0, nil, nil
 local known, sinceSolve = false, 0
 local tries = 0 -- places looked at without reading the waypoint
 local settled -- the pitch last seen with nothing in the way
-local away = false -- the corpse the marker is on is out of view
+local kept -- the camera's tilt as last known, in this session
+local source -- what the newest camera came from while the marker is on the corpse: "solved", or why it was not
+local slipYaw, slipPitch = 0, 0 -- what is left of the last jump between two such cameras
+local carried = false -- the newest camera is the last one known, carried on
+-- how far from the middle the marker goes before the game holds it there, as far as seen, in parts of the screen
+local edges = {}
 
 local function StartOver()
 	offset, pull, lastPitch, settled, known = 0, nil, nil, nil, false
@@ -594,7 +602,8 @@ end
 local function Forget()
 	StartOver()
 	anchor, last, gathering = nil, nil, nil
-	sinceSolve, tries, away = 0, 0, false
+	sinceSolve, tries = 0, 0
+	source, slipYaw, slipPitch = nil, 0, 0
 	zoom = {}
 end
 
@@ -653,14 +662,57 @@ local function ReadCamera(left)
 	return yaw, pitch, nil, true, true
 end
 
-local function Track(px, py, transform, facing, drawn, dt, key, guess)
+-- the side the marker is off to, and how far from the middle it stands in parts of the screen
+local function Side(sx, sy)
+	local across, over = sx / view.w - 0.5, sy / view.h - 0.5
+	if abs(over) >= abs(across) then return over > 0 and "top" or "bottom", abs(over) end
+	return across > 0 and "right" or "left", abs(across)
+end
+
+local function Edge(side) return edges[side] or 0.5 end
+
+-- the yaw at which what is seen stands so far to the right of the middle, in parts of the focal length
+local function YawFor(across, pitch)
+	local lean = across * cos(pitch)
+	local s = across * (last.drawn - (seen.az - view.pivot) * sin(pitch))
+		/ (sqrt(seen.ax ^ 2 + seen.ay ^ 2) * sqrt(1 + lean * lean))
+	if abs(s) <= 1 then return atan2(seen.ay, seen.ax) + math.atan(lean) + asin(s) end
+end
+
+-- The marker is held at an edge. Where the camera carried on would show the body all the same, it is turned towards the
+-- nearest one that does not. Only the side is taken from the marker: where along it the game puts it is not known.
+local function KeepOut(sx, sy, high, right, part)
+	local yaw = last.facing + offset
+	local along = seen.ax * cos(yaw) + seen.ay * sin(yaw)
+	local z = seen.az - view.pivot
+	local depth = along * cos(kept) - z * sin(kept) + last.drawn
+	if depth < 0.5 then return end
+	local across = view.focal * (seen.ax * sin(yaw) - seen.ay * cos(yaw)) / depth / view.w
+	local over = view.focal * (along * sin(kept) + z * cos(kept)) / depth / view.h
+	if across > Edge("right") or across < -Edge("left") or over > Edge("top") or over < -Edge("bottom") then return end
+	local side = Side(sx, sy)
+	if side == "top" or side == "bottom" then
+		if not high then return end
+		local t = (side == "top" and 1 or -1) * Edge(side) * view.h / view.focal
+		local a, b = along + t * z, z - t * along
+		local s = t * last.drawn / sqrt(a * a + b * b)
+		if abs(s) <= 1 then kept = max(-1.5, min(1.5, kept + Wrap(asin(s) - atan2(b, a) - kept) * part)) end
+	elseif not right then
+		local to = YawFor((side == "right" and 1 or -1) * Edge(side) * view.w / view.focal, kept)
+		if to then offset = Wrap(offset + Wrap(to - yaw) * part) end
+	end
+end
+
+-- corpse: the marker is on it, so that where it cannot be solved from, the camera is carried on
+local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 	local left, right = IsMouseButtonDown("LeftButton"), IsMouseButtonDown("RightButton")
 	-- pressing the right button snaps the character to the camera, which is not the camera moving
 	local lead = last and not (right and not last.right) and Wrap(facing - last.facing) or 0
 	if left and not right then lead = 0 end
 	local solved, unclear = false, false
+	local wasYaw, wasPitch = view.yaw, view.pitch
+	local settling = 1 - exp(-dt / EASE)
 
-	away = false
 	if anchor and not anchor.body and anchor.uiMap ~= transform.uiMap then anchor = nil end
 	if anchor then
 		if anchor.wait > 0 then
@@ -668,11 +720,8 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 		else
 			local sx, sy, clamped = Marker()
 			if not sx then unread, stateSeen = "invalid", C_Navigation.GetTargetState() end
-			local rise = 0
-			if anchor.body then
-				rise = last and anchor.body.Rise(transform.continent, last.x, last.y)
-				away = clamped or false
-			end
+			local rise, near = 0, nil
+			if anchor.body and last then rise, near = anchor.body.Rise(transform.continent, last.x, last.y) end
 			if sx and clamped then unread = "away" elseif sx and not rise then unread = "height" end
 			if sx and not clamped and last and rise then
 				seen.ax, seen.ay, seen.az = anchor.x - last.x, anchor.y - last.y, rise
@@ -683,6 +732,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 					known, anchor.blind = true, false
 					unclear = not keepYaw
 					if keepPitch then settled = pitch end
+					kept = pitch
 					if keepYaw and not dist then offset = Wrap(yaw - last.facing) end
 					local nod = lastPitch and pitch - lastPitch or 0
 					lastPitch = pitch
@@ -702,6 +752,23 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 					end
 				end
 			end
+			if anchor.body and sx and last then
+				local side, out = Side(sx, sy)
+				if solved then
+					anchor.side, anchor.out = side, out
+				else
+					seen.ax, seen.ay, seen.az = anchor.x - last.x, anchor.y - last.y, rise or near or 0
+					if clamped then
+						-- just gone over it: where it last stood is where the edge is
+						if anchor.side == side and anchor.out >= INWARD then edges[side] = max(edges[side] or 0, anchor.out) end
+						KeepOut(sx, sy, rise ~= nil, right or last.right, settling)
+					elseif not rise and not (right or last.right) then
+						local yaw = YawFor((sx - view.w / 2) / view.focal, kept)
+						if yaw then offset = Wrap(yaw - last.facing) end
+					end
+					anchor.side = nil
+				end
+			end
 			-- pushed in, a marker near the middle says nothing about how far: move the waypoint aside
 			local blind = not anchor.body and (pull or unclear) and OffCentre(view.yaw) < OFF_CENTRE
 			if solved and not blind and sx > view.w * EDGE_X and sx < view.w * (1 - EDGE_X) and sy > view.h * EDGE_Y and sy < view.h * (1 - EDGE_Y) then
@@ -714,10 +781,23 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 
 	if not solved then
 		if right then offset = 0 end
-		Aim(Wrap(facing + offset), view.pitch)
+		if corpse then pull = nil end
+		Aim(Wrap(facing + offset), corpse and kept or view.pitch)
 		lastPitch = nil
 	end
 	if solved then tries, unread = 0, nil end
+	carried = corpse and not solved
+	if corpse then
+		local from = solved and "solved" or unread
+		if source and from ~= source then
+			slipYaw, slipPitch = Wrap(wasYaw + lead - view.yaw), wasPitch - view.pitch
+		end
+		source = from
+		slipYaw, slipPitch = slipYaw * (1 - settling), slipPitch * (1 - settling)
+		Aim(Wrap(view.yaw + slipYaw), view.pitch + slipPitch)
+	else
+		source, slipYaw, slipPitch = nil, 0, 0
+	end
 	view.x, view.y = px, py
 	view.dist = pull and min(pull, drawn) or drawn
 	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right }
@@ -742,7 +822,7 @@ end
 
 function Camera.Update(dt)
 	if not started then return false end
-	unread = "unsolved"
+	unread, carried = "unsolved", false
 	clock = clock + dt
 	local px, py, transform = Position()
 	local facing, setting = GetPlayerFacing(), GetCameraZoom()
@@ -756,11 +836,12 @@ function Camera.Update(dt)
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
 	-- where the marker is on neither, there is none to read
-	unread = (ownedSince or body and Usable(kindSeen) and kindSeen == Enum.SuperTrackingType.Corpse) and "unsolved" or "nomarker"
+	local corpse = body ~= nil and Usable(kindSeen) and kindSeen == Enum.SuperTrackingType.Corpse
+	unread = (ownedSince or corpse) and "unsolved" or "nomarker"
 	if onBody and not anchor and body.map == transform.continent then
 		anchor = { x = body.x, y = body.y, body = body, wait = SETTLE, bad = 0 }
 	end
-	local solved = Track(px, py, transform, facing, drawn, dt, key, guess)
+	local solved = Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 	if owned and NeedsMove(px, py) then
 		-- a waypoint given up without ever being read: look somewhere else
 		if anchor and anchor.blind and anchor.bad > 5 then
@@ -775,13 +856,15 @@ function Camera.Update(dt)
 
 	sinceSolve = solved and 0 or sinceSolve + dt
 	local fresh = sinceSolve <= GRACE + 1e-6
-	if not fresh and known then
+	if not fresh and corpse then
+		known = false -- looked for anew, while the last one is carried on
+	elseif not fresh and known then
 		-- search again, starting along the way we face
 		StartOver()
 		anchor = nil
 	end
-	local usable = known and fresh and not unreadable
-	Camera.status = (blocked or unreadable) and "blocked" or not fresh and (away and "away" or "lost") or "ok"
+	local usable = corpse or known and fresh and not unreadable
+	Camera.status = corpse and "ok" or (blocked or unreadable) and "blocked" or not fresh and "lost" or "ok"
 	return usable
 end
 
@@ -835,10 +918,17 @@ function Camera.Stop()
 	if not ok then error(problem, 0) end
 end
 
+local function SavedTilt()
+	local tilt = GetCVar("cameraSavedPitch")
+	tilt = Usable(tilt) and tonumber(tilt)
+	return tilt and abs(tilt) <= TILTED and rad(tilt) or 0.35
+end
+
 -- The player is a ghost and their body lies there, or nil when that is over. Called after Start.
 function Camera.Corpse(spot)
 	if not started or spot == body then return end
 	body = spot
+	if body and not kept then kept = SavedTilt() end
 	if onBody then onBody, anchor = false, nil end
 end
 
@@ -853,8 +943,9 @@ local function Told(value)
 end
 
 -- Why the newest frame gave no camera: "nomarker", "invalid", "away", "height" or "unsolved", nil where it gave one;
--- then the game's last words on what its marker is on, and on how that stood when it was last placed nowhere.
-function Camera.Unread() return unread, Told(kindSeen), stateSeen ~= nil and Told(stateSeen) or nil end
+-- then the game's last words on what its marker is on, and on how that stood when it was last placed nowhere; and whether
+-- the last camera is carried on instead.
+function Camera.Unread() return unread, Told(kindSeen), stateSeen ~= nil and Told(stateSeen) or nil, carried end
 
 -- what was saved, less anything damaged
 local function Whole(saved)

@@ -1,0 +1,136 @@
+-- Whole walks to a body with the game's marker on it, the camera looking down as far as the owner's has been seen to
+-- and turning on the way: the line on the ground stays, and does not jump.
+jit.off()
+local h = dofile("tests/questclient.lua")
+local case, is, at, run = h.case, h.is, h.at, h.run
+
+local FIELD, GRAVE = { at(150, -120) }, { at(124, 420) }
+local INN = { -9470, 0 } -- Goldshire's: floors one over another
+local LAKE = { -9425, -2425 } -- the middle of Lake Everstill
+local client, Navi, Camera
+
+local function leading()
+	local s = h.Trip.Snapshot()
+	return s.goal ~= nil and s.goal.corpse == true and s.path ~= nil
+end
+
+local function drawn()
+	if not Camera.overlay:IsShown() then return false end
+	for _, t in ipairs(Navi.Line.frame.textures or {}) do
+		if t.shown then return true end
+	end
+	return false
+end
+
+-- where a spot on the ground so many yards ahead is drawn by Navi, less where it is: pixels across and up
+local function wrong(yards)
+	local yaw = client.camera.yaw
+	local x, y = client.player.x + yards * math.cos(yaw), client.player.y + yards * math.sin(yaw)
+	local tx, ty = client.project(x, y, 0)
+	local sx, sy = Camera.Screen(Camera.View(x, y, 0))
+	return sx - tx, sy - ty
+end
+
+-- walks from the grave to within reach. pitch(t) is the camera's tilt, swing how far it is turned off the way.
+-- Returns the seconds walked and hidden after the first, and the most the drawing moved against the ground in a frame.
+local function walk(body, grave, pitch, swing)
+	h.start({ quests = {} })
+	client, Navi, Camera = h.client, h.Navi, h.Camera
+	client.ground = function(map, x, y) return Navi.Terrain.Height(map, x, y) or 0 end
+	client.maps[1415] = { continent = 0, north = 5000, west = 17000, size = 34000 }
+	client.ghostMarker = "corpse"
+	local flashes, flash = 0, Navi.Prompt.Flash
+	Navi.Prompt.Flash = function(...) flashes = flashes + 1 return flash(...) end
+	h.place(body[1], body[2])
+	client.die()
+	run(1.5)
+	client.release(grave[1], grave[2])
+	client.camera.pitch, client.camera.zoom = pitch(0), 15
+	client.mouse.right = true
+	for _ = 1, 200 do
+		if leading() then break end
+		run(0.1)
+	end
+	assert(leading(), "never led")
+	local path, next = h.Trip.Snapshot().path, 1
+	local x, y = client.player.x, client.player.y
+	local head = math.atan2(path[2].y - y, path[2].x - x)
+	local walked, hidden, jump, wasX, wasY = 0, 0, 0, nil, nil
+	for frame = 1, 60 * 120 do
+		local to = path[next]
+		while to and (to.x - x) ^ 2 + (to.y - y) ^ 2 < 9 do
+			next = next + 1
+			to = path[next]
+		end
+		if not (to and leading()) then break end
+		local turn = (math.atan2(to.y - y, to.x - x) - head + math.pi) % (2 * math.pi) - math.pi
+		head = head + math.max(-0.05, math.min(0.05, turn))
+		x, y = x + math.cos(head) * 0.146, y + math.sin(head) * 0.146
+		h.place(x, y)
+		local yaw = head + swing * math.sin(frame / 90)
+		client.player.facing, client.camera.yaw, client.camera.pitch = yaw, yaw, pitch(frame / 60)
+		client.step(1)
+		if frame > 60 then
+			walked = walked + 1 / 60
+			if drawn() then
+				local ex, ey = wrong(10)
+				if wasX then jump = math.max(jump, math.sqrt((ex - wasX) ^ 2 + (ey - wasY) ^ 2)) end
+				wasX, wasY = ex, ey
+			else
+				hidden, wasX = hidden + 1 / 60, nil
+			end
+		end
+	end
+	is(h.errors()[1], nil)
+	is(flashes, 0, "words that it cannot be drawn:")
+	assert(walked > 5, "walked for " .. walked .. " s")
+	return walked, hidden, jump
+end
+
+local JUMP = 3 -- pixels against the ground 10 yards ahead, in a frame
+
+local function check(name, ...)
+	local walked, hidden, jump = walk(...)
+	local why = NaviDB.corpse.why
+	local by = {}
+	for reason, seconds in pairs(why.carried or {}) do by[#by + 1] = reason .. " " .. seconds end
+	table.sort(by)
+	print(string.format("     %s: hidden %.1f of %.0f s, at most %.1f px in a frame; carried: %s", name, hidden, walked, jump,
+		table.concat(by, ", ")))
+	assert(hidden < walked * 0.02, name .. ": hidden for " .. hidden .. " of " .. walked .. " s")
+	assert(jump < JUMP, name .. ": a jump of " .. jump .. " px")
+end
+
+case("the line stays at every tilt, with the camera turning on the way", function()
+	for _, tilt in ipairs({ 0.24, 0.36, 0.5, 0.61 }) do
+		check("tilt " .. tilt, FIELD, GRAVE, function() return tilt end, 0.6)
+	end
+end)
+
+case("the body coming into view and going out again, over the top and to the sides", function()
+	check("nodding", FIELD, GRAVE, function(t) return 0.45 - 0.15 * math.cos(t) end, 0.2)
+	check("turning far", FIELD, GRAVE, function() return 0.3 end, 1.5)
+end)
+
+case("a body in an inn, and one in a lake", function()
+	check("inn", INN, { -9340, 170 }, function() return 0.3 end, 0.3)
+	check("lake", LAKE, { -9290, -2350 }, function() return 0.3 end, 0.3)
+end)
+
+case("a marker the game never places: the line is there from the tilt it saved", function()
+	local real, valid = nil, nil
+	h.start({ quests = {} })
+	real = GetCVar
+	GetCVar = function(name) if name == "cameraSavedPitch" then return "20.0" end return real(name) end
+	local start = h.start
+	h.start = function(...)
+		start(...)
+		h.client.markerHidden = true
+	end
+	check("never read", FIELD, GRAVE, function() return math.rad(20) end, 0.6)
+	h.start, GetCVar = start, real
+	is(NaviDB.corpse.why.carried.away, nil)
+	assert(NaviDB.corpse.why.carried.invalid > 10)
+end)
+
+h.finish()
