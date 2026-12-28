@@ -50,6 +50,8 @@ local SPOT = 3 -- yards of line one look for hills stands for
 local LOOKS, LOOK_EVERY = 10, 0.1 -- looks a frame, and seconds a spot's answer is kept at least
 local SHADE = 8 -- how fast a stretch goes behind a hill and comes out, of its strength a second
 local POOL = 320 -- textures made while the game loads, so that no frame of a trip stops to make them
+local SEEK = 8 -- yards the walking floor may be under the true one where a floor is first looked for
+local LOSE = 12 -- yards from the walking floor at which the floor the feet follow is given up: a lift, not a stair
 local LEAD = 30 -- yards past the end of the line that heights are kept ready
 local KEEP = 5 -- samples behind the player that heights start from
 local SIDE = 0.55 -- yards either side of the middle where the ground's slope across the line is taken
@@ -175,6 +177,22 @@ local function Grow()
 end
 
 ---------------------------------------------------------------- the ground
+-- The floor at a spot going on from the height followed, the walking map saying which where there is none to go on
+-- from, or where what was followed is more than far from it. The second value says whether the floors are known there.
+local function True(map, x, y, followed, walk, far)
+	if not (Terrain and Terrain.Floor) then return end
+	if not followed then
+		if walk then return Terrain.Floor(map, x, y, walk, SEEK) end
+		return
+	end
+	local height, known = Terrain.Floor(map, x, y, followed)
+	if walk and not (height and abs(height - walk) <= far) then
+		local other, sure = Terrain.Floor(map, x, y, walk)
+		if sure and other and abs(other - walk) <= APART then return other, sure end
+	end
+	return height, known
+end
+
 local function Near(t, z) return not z or abs(t - z) <= FLOOR end
 
 -- whether both ends of a leg are on the terrain and it can be walked all the way between: then the whole leg is on
@@ -275,12 +293,14 @@ local function Level(leg)
 	local walked = not parted and Walked(leg, map)
 	for i = from, leg.last do
 		local before = i > path.lo and i > path.stretch[i].start and ground[i - 1] or nil
-		on[i] = t[i] and not far[i] and (path.floors[i] or walked or Near(t[i], z[i])) and true or false
-		path.lean[i] = on[i] and path.across[i] or 0
+		local exact = path.exact[i]
+		on[i] = (exact or t[i] and not far[i] and (path.floors[i] or walked or Near(t[i], z[i]))) and true or false
+		-- the ribbon leans with the terrain, not with a floor over it
+		path.lean[i] = on[i] and (not exact or t[i] and abs(exact - t[i]) < 0.5) and path.across[i] or 0
 		if on[i] then
-			ground[i] = t[i]
-			-- coming back to the terrain: the samples before climb to meet it
-			local short = before and not on[i - 1] and t[i] - before or 0
+			ground[i] = exact or t[i]
+			-- coming back to the ground: the samples before climb to meet it
+			local short = before and not on[i - 1] and ground[i] - before or 0
 			local k, lift = i - 1, abs(short) - BLEND
 			while lift > 0 and k >= path.lo and k >= path.stretch[i].start and not on[k] and ground[k] do
 				local height, under = ground[k] + (short > 0 and lift or -lift), path.floors[k]
@@ -376,7 +396,7 @@ local function Prepare(segment, map, now)
 	if not path.lo or segment < path.lo or (first > path.hi + 1 and path.leg[first] > path.leg[path.hi + 1]) then
 		path.lo = path.legs[path.leg[first]].first
 		path.hi, path.filled = path.lo - 1, path.lo - 1
-		path.easing, path.redo, path.late = nil, nil, nil
+		path.easing, path.redo, path.late, path.stood = nil, nil, nil, nil
 	end
 	Ease(now)
 	Retry(map, now)
@@ -399,6 +419,9 @@ local function Prepare(segment, map, now)
 			path.floors[i], path.rise[i] = height, rise
 			path.terrain[i] = Terrain.Height(map, path.x[i], path.y[i]) or false
 			path.across[i] = path.terrain[i] and Across(i, map) or 0
+			if i == path.stretch[i].start then path.stood = nil end
+			local stands, known = True(map, path.x[i], path.y[i], path.stood, height or path.z[i], SLACK)
+			path.exact[i], path.stood = known and stands or false, known and stands or nil
 			path.filled, budget = i, budget - 1
 		end
 		if path.filled < leg.last then return end
@@ -411,7 +434,7 @@ end
 
 -- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
-local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped
+local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -445,9 +468,17 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		local b = segment < path.stretch[segment].stop and path.z[segment + 1]
 		line = a and (b and a + (b - a) * fraction or a) or nil
 	end
+	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
+	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
+	-- the true floor, where the floors are known: the walking map only says which
+	local stands, known = True(map, x, y, going and feetFloor or nil, walk or distance <= BY and line or nil, LOSE)
+	local exact = known and stands or nil
+	feetFloor = exact
 	local target, source
 	-- where the walking map does not know the floor, the route's height stands in for it
-	if terrain and (on or (not deck and Near(terrain, walk or line))) then
+	if exact then
+		target, source = exact, "floor"
+	elseif terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
 	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR
 		-- a step down off a low floor the feet take with the line; off a deck high over the ground, not before the walk
@@ -459,8 +490,6 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	if not target then return 0 end
 
 	local off = 0
-	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
-	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
 	-- Off the ground the feet follow the jump or the fall, not the floor: nothing is eased or taken for a jump of the
 	-- source. Coming down they make up what is left as they do after a drop.
 	if Air then
@@ -478,7 +507,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		-- Only what parts two sources at this spot is settled, not what the ground did under the player meanwhile.
 		local was = target
 		if source ~= feetSource then
-			if feetSource == "terrain" then
+			if feetSource == "floor" then
+				was = exact
+			elseif feetSource == "terrain" then
 				was = terrain
 			elseif feetSource == "line" then
 				was = line
@@ -876,7 +907,7 @@ local function Swap(x, y, now)
 	local ready = not path.cut and not i
 	if i then
 		if Terrain and Terrain.Has(map) then
-			if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {}
+			if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far, path.exact = {}, {}, {}, {}, {}, {}, {}
 				path.lean, path.rise, path.goal = {}, {}, {} end
 			local segment = Nearest(i, x, y)
 			Prepare(segment, map, now)
@@ -932,13 +963,13 @@ function Line.Draw(x, y, feet, now)
 		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
 		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
 			if Terrain and Terrain.Has(map) then
-				if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far = {}, {}, {}, {}, {}, {}
+				if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far, path.exact = {}, {}, {}, {}, {}, {}, {}
 				path.lean, path.rise, path.goal = {}, {}, {} end
 				Prepare(segment, map, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
 			Stand(x, y)
-			Look(segment, map, standing, now, path.ground and feetSource == "terrain")
+			Look(segment, map, standing, now, path.ground and (feetSource == "terrain" or feetSource == "floor"))
 			Ribbon(segment, fraction, standing, now)
 		end
 	end

@@ -14,7 +14,7 @@ Navi.Terrain = Terrain
 
 -- The newest generation and the one before it: when the newest is full the older one is dropped, so what is near
 -- the player stays and nothing has to be sorted.
-local function Cache(limit)
+function Terrain.Cache(limit)
 	local new, old, count = {}, {}, 0
 	local cache = {}
 	function cache.get(key)
@@ -31,7 +31,7 @@ local function Cache(limit)
 	return cache
 end
 
-local chunks, blocks = Cache(CHUNKS), Cache(BLOCKS)
+local chunks, blocks = Terrain.Cache(CHUNKS), Terrain.Cache(BLOCKS)
 
 local function Data(map)
 	local all = NaviPathData and NaviPathData.terrain
@@ -138,6 +138,18 @@ end
 
 local STRIDE = 3 -- yards between looks along a line of sight
 local OVER = 0.75 -- yards the ground must stand above it
+local CLIMB = 3.5 -- yards a floor may rise in a stride
+
+-- The ground along a line of sight: the floor that goes on from the height followed, or the terrain where no floors
+-- are known.
+local function Under(map, x, y, followed)
+	if followed and Terrain.Floor then
+		local height, known = Terrain.Floor(map, x, y, followed, CLIMB)
+		if known and height then return height, height end
+	end
+	local height = Terrain.Height(map, x, y)
+	return height, height or followed
+end
 
 -- Whether the ground hides the spot x, y, z from an eye at ex, ey, ez: two looks running find it in the way. The
 -- yards nearest each end are left out, where the eye and the spot touch ground of their own.
@@ -145,12 +157,16 @@ function Terrain.Blocked(map, ex, ey, ez, x, y, z)
 	local dx, dy, dz = x - ex, y - ey, z - ez
 	local length = (dx * dx + dy * dy + dz * dz) ^ 0.5
 	-- an eye under the ground is in a hollow of some kind, and would see nothing
-	local above = Terrain.Height(map, ex, ey)
+	local followed, known
+	if Terrain.Floor then followed, known = Terrain.Floor(map, ex, ey, ez, 0) end
+	local above = not known and Terrain.Height(map, ex, ey)
 	if above and above > ez then return false end
+	followed = followed or ez
 	local found = false
 	for d = STRIDE, length - STRIDE, STRIDE do
 		local t = d / length
-		local ground = Terrain.Height(map, ex + dx * t, ey + dy * t)
+		local ground
+		ground, followed = Under(map, ex + dx * t, ey + dy * t, followed)
 		local over = ground ~= nil and ground - (ez + dz * t) > OVER
 		if over and found then return true end
 		found = over
