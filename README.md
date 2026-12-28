@@ -22,6 +22,8 @@ of your feet.
 
 That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To go somewhere else, Alt-click there.
 
+Got coordinates from a guide? Type `/navi 45.8, 58.2` for the zone you're in, or `/navi Westfall 45.8, 58.2` for another.
+
 ## What you get
 
 **🗺️ The whole trip, not just the walk.** Navi compares walking with flight paths you know, boats, zeppelins, lifts,
@@ -34,8 +36,10 @@ you jump.
 goes, so after a few trips you'll know the docks by heart. Another marks the end of your walk.
 
 **📜 Follow my quests.** Right-click the fairy on your minimap and the line leads to your next quest objective or
-turn-in, then on to the next. It goes by the quest you've focused, or the nearest one you're watching, and uses
-[Questie](https://github.com/Questie/Questie) if you have it. Your own Alt-click always comes first.
+turn-in. It goes by the quest you've focused, or else the nearest one you're watching. Once your focused quest is
+handed in, it waits for you to pick the next. It uses [Questie](https://github.com/Questie/Questie) if you have it.
+Untrack or unfocus the quest and
+the line goes. Your own Alt-click always comes first.
 
 **👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
 don't mind. Once you're alive again, it picks up where you left off.

@@ -11,15 +11,18 @@ local ABOVE = 4 -- levels over the player's that a quest may be and still be pic
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
 local RESUME = 3 -- seconds after the player's own trip before the line comes back
+local JUST_ACCEPTED = 5 -- seconds in which a quest accepted may be watched by itself
 local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking it of itself: the same moment
 local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
 local SPOT, AWAY_FROM_IT = 30, 100 -- yards: the same ground; and far enough that what failed there is forgotten
 local FORGOTTEN, SUSPECT = 120, 300 -- seconds a failure is remembered; longer when the ground was to blame
 local HELD = 60 -- seconds a place that failed again is left alone, wherever the player goes
 local SAID_FOR = 5
+local MOMENT = 2 -- seconds between a focus being let go and its quest leaving the log, for the two to be one thing
 local SLICE = 0.6 -- ms of searching in a frame
 local TRAM = 369
 local NOTHING = "No quest objectives nearby that I know the way to"
+local PICK = "Pick your next quest and I'll lead you there"
 local OFF = "Navi: no longer following your quests. Right-click its minimap button to start again."
 local EVENTS = { "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "QUEST_WATCH_LIST_CHANGED",
 	"QUEST_WATCH_UPDATE", "QUEST_POI_UPDATE", "SUPER_TRACKING_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP",
@@ -42,7 +45,10 @@ local beside -- the one they are at now: key, places
 local gone = {} -- quests handed in, abandoned or otherwise out of the log
 local accepted = {} -- by quest, when
 local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
-local said -- that there was nothing to do
+local said -- what there was last to say about having nothing to do
+local waiting -- for the player to pick: their focused quest left the log, or they let go of the one being followed
+local unwatched -- by quest of the log, whether it was not watched at the last look
+local dropped -- the focus last let go: quest, at
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
 local hooked -- on Questie's callbacks
@@ -85,6 +91,7 @@ local function Focus()
 	if lastQuestie and not questie and Sources.Questie() and not Sources.QuestieFollows() then
 		Camera.DropFocus(lastQuestie)
 	end
+	local was = chosen
 	local function Heard(now, before)
 		if now and gone[now] then now = nil end
 		if now ~= before and (now or chosen == before) then chosen = now end
@@ -93,6 +100,7 @@ local function Focus()
 	lastGame = Heard(Camera.Focus(), lastGame)
 	lastQuestie = Heard(questie, lastQuestie)
 	chosen = chosen or lastQuestie or lastGame
+	if was and not chosen then dropped = { quest = was, at = GetTime() } end
 	return chosen
 end
 
@@ -106,6 +114,37 @@ local function Gone(quest)
 	for key in pairs(visited) do
 		if key:match("^%d+") == tostring(quest) then visited[key] = nil end
 	end
+end
+
+local function Wait(wanted)
+	waiting = wanted or nil
+	if type(NaviCharDB) == "table" then NaviCharDB.questWait = waiting end
+end
+
+-- A quest that was followed leaves the log. When it was the focus and no other stands, the next is the player's to
+-- pick. The game and Questie may let go of it a moment before it is heard to be gone.
+local function Ended(quest)
+	Focus()
+	local focused = chosen == quest or dropped and dropped.quest == quest and GetTime() - dropped.at <= MOMENT
+	Gone(quest)
+	local letGo = dropped and dropped.quest == quest -- the wait may have begun with the letting go
+	if not focused or waiting and not letGo or Focus() then return end
+	Wait(true)
+	current, said, announced[PICK] = nil, nil, nil
+end
+
+-- The quest the player has started to watch since the last look. One just accepted is watched by itself, and several at
+-- once are a list that has only now been read.
+local function Taken(log)
+	local watched, before, taken, count = Sources.Watched(log), unwatched, nil, 0
+	unwatched = {}
+	for _, quest in ipairs(log) do
+		local id = quest.id
+		unwatched[id] = not watched[id]
+		local new = accepted[id] and GetTime() - accepted[id] <= JUST_ACCEPTED
+		if before and before[id] and watched[id] and not new then taken, count = id, count + 1 end
+	end
+	return count == 1 and taken or nil
 end
 
 -- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
@@ -305,16 +344,17 @@ local function Drive()
 end
 
 ---------------------------------------------------------------- choosing
--- whether an objective is not to be picked: no way was found to it, or it has been seen to
-local function Blocked(quest, goal)
+-- whether an objective is not to be picked: no way was found to it, or it has been seen to. `again`: a place seen to
+-- that is all its quest has may be picked after all.
+local function Blocked(quest, goal, again)
 	local known = Failures(quest, goal)
 	if known and (known.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, known.hard)) then return true end
-	return goal.once and visited[quest .. ":" .. goal.key]
+	return goal.once and visited[quest .. ":" .. goal.key] and not (again and goal.only)
 end
 
 local function Make(quest, goal)
 	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places,
-		once = goal.once }
+		once = goal.once, only = goal.only }
 end
 
 -- whether the objective being followed is still to be done
@@ -337,7 +377,7 @@ local function Keep(followed, quest, scan, pause)
 	end
 	if fresh then
 		followed.title, followed.words, followed.places = quest.title, fresh.words, fresh.places
-		followed.once = fresh.once
+		followed.once, followed.only = fresh.once, fresh.only
 	elseif type(followed.key) == "string" and followed.key:find("^special") or not followed.title then
 		return
 	end
@@ -345,11 +385,15 @@ local function Keep(followed, quest, scan, pause)
 	return followed
 end
 
--- the nearest thing to do: among the watched quests, or all when none is watched; the focused quest alone when there
--- is one, which nothing rules out
-local function Choose(log, focus, scan, pause, map, x, y)
+-- The player has let go of the quest being followed: its line goes, with nothing to say about it, until they pick one.
+local function LetGo()
+	Wait(true)
+	current, said = nil, PICK
+end
+
+-- the nearest thing to do among the watched quests; the focused quest alone when there is one, which nothing rules out
+local function Choose(log, focus, scan, pause, map, x, y, again)
 	local watched = not focus and Sources.Watched(log)
-	local anyWatched = watched and next(watched) ~= nil
 	local level = UnitLevel("player")
 	level = Usable(level) and level
 	local best, least, elsewhere, suspect, suspectLeast
@@ -358,12 +402,12 @@ local function Choose(log, focus, scan, pause, map, x, y)
 		if focus then
 			wanted = quest.id == focus
 		else
-			wanted = (not anyWatched or watched[quest.id]) and not quest.group
+			wanted = watched[quest.id] and not quest.group
 				and not (level and quest.level and quest.level > level + ABOVE)
 		end
 		if wanted and not quest.failed then
 			for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
-				if not Blocked(quest.id, goal) then
+				if not Blocked(quest.id, goal, again) then
 					local known = Failures(quest.id, goal)
 					local _, d = Sources.Nearest(goal.places, map, x, y, known and known.all)
 					-- so many spawns tried in vain that other objectives come first, whoever was to blame
@@ -387,9 +431,18 @@ local function Choose(log, focus, scan, pause, map, x, y)
 	return best or suspect or elsewhere
 end
 
+-- the next thing to do; when there is nothing new, back to a place that is all its quest has
+local function Pick(log, focus, scan, pause, map, x, y)
+	local choice = Choose(log, focus, scan, pause, map, x, y)
+	if choice then return choice end
+	choice = Choose(log, focus, scan, pause, map, x, y, true)
+	if choice then visited[choice.quest .. ":" .. choice.key] = nil end
+	return choice
+end
+
 local function Search(pause)
 	Forget()
-	local focus = Focus()
+	local focus, before = Focus(), lastFocus
 	-- the player's own choice is worth a try, even from ground that has failed
 	if focus ~= lastFocus then stuck, announced, failed = nil, {}, {} end
 	lastFocus = focus
@@ -398,18 +451,40 @@ local function Search(pause)
 		byID[quest.id], gone[quest.id] = quest, nil
 	end
 	while focus and log[1] and not byID[focus] do
-		Gone(focus)
+		if current and current.quest == focus then Ended(focus) else Gone(focus) end
 		focus = Focus()
 		lastFocus = focus
 	end
+	if focus and byID[focus] then Wait(false) end
+	local watched = Sources.Watched(log)
+	-- untracking the quest being followed lets go of it, focused or not
+	local let = current and current.watched and byID[current.quest] and not watched[current.quest]
+	if let and focus == current.quest then
+		Camera.DropFocus(focus)
+		focus = Focus()
+		lastFocus = focus
+	end
+	local taken = Taken(log)
+	if waiting then
+		-- nothing to let go of
+	elseif not focus and before and byID[before] then
+		-- unfocused by the player; the game itself lets go of a quest as it is completed
+		local heading = current and current.quest == before and current.key == "turnin"
+		if heading or not byID[before].ready then LetGo() end
+	elseif not focus and let then
+		LetGo()
+	end
+	-- letting go of one and tracking another may come in one look
+	if waiting and taken then Wait(false) else taken = nil end
 	local map, x, y = Engine.Position()
 	local scan = {}
 	scannedAt, scannedFrom = GetTime(), { map = map, x = x, y = y }
 	local choice
-	if current and (not focus or focus == current.quest) then
+	if current and (focus == current.quest or not focus and watched[current.quest]) then
 		choice = Keep(current, byID[current.quest], scan, pause)
 	end
-	choice = choice or Choose(log, focus, scan, pause, map, x, y)
+	if not waiting then choice = choice or Pick(log, focus or taken, scan, pause, map, x, y) end
+	if waiting then choice = nil end -- the wait may have begun while this was being looked for
 	if not on or suspended then return end
 	if choice ~= current then
 		if current and choice and choice.quest == current.quest and choice.key == current.key then
@@ -420,14 +495,18 @@ local function Search(pause)
 		current = choice
 	end
 	if current then
-		said = nil
-	elseif not said then
-		said = true
-		local lately = announced[NOTHING]
-		if lately and GetTime() - lately < FORGOTTEN then return end
-		announced[NOTHING] = GetTime()
-		Prompt.Note(NOTHING, nil, "quest", SAID_FOR)
+		said, current.watched = nil, watched[current.quest]
+		return
 	end
+	local unpicked = not focus
+	for _, quest in ipairs(log) do unpicked = unpicked and not watched[quest.id] end
+	local words = (waiting or unpicked) and PICK or NOTHING
+	if said == words then return end
+	said = words
+	local lately = announced[words]
+	if lately and GetTime() - lately < FORGOTTEN then return end
+	announced[words] = GetTime()
+	Prompt.Note(words, nil, "quest", SAID_FOR)
 end
 
 ---------------------------------------------------------------- when to search
@@ -493,8 +572,21 @@ local function Tick()
 	if owed then Request(0) end
 	Forget()
 	Left()
-	if suspended then return end
+	local untracked = current and current.watched
+		and not Sources.Watched({ { id = current.quest } })[current.quest]
+	if suspended then
+		-- heard at once: when the player's own trip ends, the camera gives the focus back
+		Focus()
+		if untracked then
+			Camera.DropFocus(current.quest)
+			LetGo()
+		end
+		return
+	end
 	if Focus() ~= lastFocus then Request() end
+	-- watching and unwatching in Questie are told to nobody
+	if waiting and not job then Request(0) end
+	if untracked then Request() end
 	if current and not job then Drive() end
 	local map, x, y = Engine.Position()
 	local from = scannedFrom
@@ -524,8 +616,9 @@ function Quests.SetOn(wanted)
 	if wanted == on then return end
 	on = wanted
 	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
-	told, last, stuck, announced = {}, nil, nil, {}
+	told, last, stuck, announced, dropped, unwatched = {}, nil, nil, {}, nil, nil
 	if not on then
+		Wait(false)
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
 		if ticker then ticker:Cancel() end
 		ticker, saved = nil, nil
@@ -533,7 +626,10 @@ function Quests.SetOn(wanted)
 		return Save()
 	end
 	saved = type(NaviCharDB) == "table" and type(NaviCharDB.quest) == "table" and NaviCharDB.quest or nil
-	if saved and saved.quest and saved.key then
+	waiting = type(NaviCharDB) == "table" and NaviCharDB.questWait == true or nil
+	if waiting then said = PICK end -- said when the wait began
+	-- a trip to the quest that ended may still come back: it is known for the mode's own by what was saved, and let go
+	if not waiting and saved and saved.quest and saved.key then
 		current = { quest = saved.quest, key = saved.key, there = saved.there, places = {}, aimed = saved.x ~= nil }
 	end
 	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end
@@ -613,7 +709,7 @@ events:SetScript("OnEvent", function(_, event, quest)
 		-- yet said was accepted.
 		return C_Timer.After(0, function() Guarded(Deferred) end)
 	elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and Usable(quest) then
-		Gone(quest)
+		Ended(quest)
 		if beside and beside.key:match("^%d+") == tostring(quest) then beside = nil end
 	end
 	Request()

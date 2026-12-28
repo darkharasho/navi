@@ -1134,6 +1134,7 @@ function Line.Draw(x, y, feet, now)
 		end
 	end
 	HideFrom(used + 1)
+	Line.empty = used == 0
 	return distance
 end
 
