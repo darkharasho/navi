@@ -100,9 +100,10 @@ local function Corner(data, map, i, j, ref)
 end
 
 -- The floor at a spot nearest the height near, taking in the terrain: nothing higher than near + reach, anything
--- below. The second value is true where the floors are what says so, false where there are only the terrain's
--- heights to go by. Nil where neither is known.
-function Terrain.Floor(map, x, y, near, reach)
+-- below. The second value is true where there are floors hereabouts, false where there are only the terrain's
+-- heights to go by; the third is true where the height is a floor's own. Nil where neither is known. With rough, the
+-- floor is taken as at the point nearest the spot, which is enough for a look along a line of sight and costs less.
+function Terrain.Floor(map, x, y, near, reach, rough)
 	local all = NaviPathData and NaviPathData.floors
 	local data = all and all[map]
 	if not data then return end
@@ -121,7 +122,9 @@ function Terrain.Floor(map, x, y, near, reach)
 		local three = At(data, map, i + 1 - ri, j + 1 - rj, near / STEP, top / STEP)
 		if one and (two or three) or two and three then ref = one or two end
 	end
-	if ref then
+	if ref and rough then
+		height = ref * STEP
+	elseif ref then
 		local along = Corner(data, map, i + 1 - ri, j + rj, ref)
 		local across = Corner(data, map, i + ri, j + 1 - rj, ref)
 		local far = Corner(data, map, i + 1 - ri, j + 1 - rj, ref)
@@ -132,13 +135,13 @@ function Terrain.Floor(map, x, y, near, reach)
 	end
 	local ground = Terrain.Height(map, x, y)
 	if ground and ground <= top then
-		if not height then return ground, any end
+		if not height then return ground, any, false end
 		-- a stair leaves the terrain by inches, so the nearer of the two would never let go of the terrain
 		if abs(height - ground) < ROOM then
-			if ground > height then return ground, true end
+			if ground > height then return ground, true, false end
 		elseif abs(ground - near) < abs(height - near) then
-			return ground, any
+			return ground, any, false
 		end
 	end
-	if height then return height, true end
+	if height then return height, true, true end
 end

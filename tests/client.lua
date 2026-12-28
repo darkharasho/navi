@@ -603,6 +603,10 @@ function debugprofilestop()
 	return tonumber(now.seconds) * 1000 + tonumber(now.nanoseconds) / 1e6
 end
 
+-- one buffer for everything unpacked: the floors' blocks run to hundreds of kilobytes
+local ROOM = 1048576
+local buffer, room = ffi.new("unsigned char[?]", ROOM), ffi.new("unsigned long[1]")
+
 C_EncodingUtil = {
 	DecodeBase64 = function(source)
 		local bare = source:gsub("=", "")
@@ -614,9 +618,9 @@ C_EncodingUtil = {
 		return ffi.string(buffer, length - pad)
 	end,
 	DecompressString = function(source)
-		local buffer, size = ffi.new("unsigned char[1048576]"), ffi.new("unsigned long[1]", 1048576)
-		if zlib.uncompress(buffer, size, source, #source) ~= 0 then return nil end
-		return ffi.string(buffer, tonumber(size[0]))
+		room[0] = ROOM
+		if zlib.uncompress(buffer, room, source, #source) ~= 0 then return nil end
+		return ffi.string(buffer, tonumber(room[0]))
 	end,
 }
 

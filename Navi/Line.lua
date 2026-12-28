@@ -179,19 +179,25 @@ end
 
 ---------------------------------------------------------------- the ground
 -- The floor at a spot going on from the height followed, the walking map saying which where there is none to go on
--- from, or where what was followed is more than far from it. The second value says whether the floors are known there.
+-- from, or where what was followed is more than far from it. The second value says whether the height is to be
+-- trusted: a floor's own, or terrain that goes on from what was followed or that the walking map agrees with. A spot
+-- just off a pier has no floor, and the sea bed under it is not where one stands.
 local function True(map, x, y, followed, walk, far)
 	if not (Terrain and Terrain.Floor) then return end
-	if not followed then
-		if walk then return Terrain.Floor(map, x, y, walk, SEEK) end
-		return
+	local height, any, own
+	if followed then
+		height, any, own = Terrain.Floor(map, x, y, followed)
+		if walk and not (height and abs(height - walk) <= far) then
+			local other, _, sure = Terrain.Floor(map, x, y, walk)
+			if sure and abs(other - walk) <= APART then return other, true end
+		end
+	elseif walk then
+		height, any, own = Terrain.Floor(map, x, y, walk, SEEK)
 	end
-	local height, known = Terrain.Floor(map, x, y, followed)
-	if walk and not (height and abs(height - walk) <= far) then
-		local other, sure = Terrain.Floor(map, x, y, walk)
-		if sure and other and abs(other - walk) <= APART then return other, sure end
-	end
-	return height, known
+	if not (any and height and own) then return end
+	-- A floor carries on from the one followed, or is one the walking map could mean: the triangles have gaps, and what
+	-- lies under one is not where the player stands. On the terrain it is as it is where there are no floors.
+	return height, followed and abs(height - followed) <= APART or walk and abs(height - walk) <= FLOOR
 end
 
 local function Near(t, z) return not z or abs(t - z) <= FLOOR end

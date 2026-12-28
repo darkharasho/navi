@@ -139,17 +139,18 @@ end
 local STRIDE = 3 -- yards between looks along a line of sight
 local OVER = 0.75 -- yards the ground must stand above it
 local CLIMB = 3.5 -- yards a floor may rise in a stride
+local SIGHT = 400 -- yards: no line of sight to the line is longer, and floors are not read along one that is
 
 -- The ground along a line of sight: the floor that goes on from the height followed, or the terrain where no floors
 -- are known.
 local function Under(map, x, y, followed)
-	if followed and Terrain.Floor then
+	if followed then
 		-- the highest within a stride's climb
-		local height, known = Terrain.Floor(map, x, y, followed + CLIMB, 0)
+		local height, known = Terrain.Floor(map, x, y, followed + CLIMB, 0, true)
 		if known and height then return height, height end
 	end
 	local height = Terrain.Height(map, x, y)
-	return height, height or followed
+	return height, followed and (height or followed)
 end
 
 -- Whether the ground hides the spot x, y, z from an eye at ex, ey, ez: two looks running find it in the way. The
@@ -159,10 +160,11 @@ function Terrain.Blocked(map, ex, ey, ez, x, y, z)
 	local length = (dx * dx + dy * dy + dz * dz) ^ 0.5
 	-- an eye under the ground is in a hollow of some kind, and would see nothing
 	local followed, known
-	if Terrain.Floor then followed, known = Terrain.Floor(map, ex, ey, ez, 0) end
+	local floors = Terrain.Floor ~= nil and length < SIGHT
+	if floors then followed, known = Terrain.Floor(map, ex, ey, ez, 0, true) end
 	local above = not known and Terrain.Height(map, ex, ey)
 	if above and above > ez then return false end
-	followed = followed or ez
+	followed = floors and (followed or ez) or nil
 	local found = false
 	for d = STRIDE, length - STRIDE, STRIDE do
 		local t = d / length

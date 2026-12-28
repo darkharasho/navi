@@ -70,7 +70,6 @@ local function stroll(map, truth, path, speed, fps, walk)
 			local rise = abs(spot.z - last.z)
 			-- off a ledge, or up a kerb, the true floor itself steps
 			if rise <= speed / fps * 1.25 + 0.05 then steps = max(steps, abs((here - was) - (spot.z - last.z))) end
-			if os.getenv("STEPS") and rise <= speed / fps * 1.25 + 0.05 and abs((here - was) - (spot.z - last.z)) > 0.3 then print(string.format("   step %.1f %.1f truth %.2f->%.2f feet %.2f->%.2f", spot.x, spot.y, last.z, spot.z, was, here)) end
 		end
 		last, was = spot, here
 		-- the line over the next 25 yards, against the truth at the same spot
