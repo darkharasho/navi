@@ -34,6 +34,13 @@ local function coverage(st, x, y)
 	return best, dry, wet
 end
 
+local function walk(map, ax, ay, bx, by, faction)
+	client.faction = faction or "Alliance"
+	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
+	ns.db.followRoads = true
+	return ns.Path.FindSync(map, from, to, nil, ns.Hazards.Profile(from, to))
+end
+
 -- the share of a walk on the street, leaving out its first and last 10 yd
 local function onStreet(map, ax, ay, bx, by)
 	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
@@ -71,6 +78,21 @@ local WALKS = {
 for _, w in ipairs(WALKS) do
 	local share = onStreet(w[2], w[3], w[4], w[5], w[6])
 	check(share >= w[7], w[1], ("%.0f%% on the street, wanted %.0f%%"):format(100 * share, 100 * w[7]))
+end
+
+-- Nighthaven, from the deck by the cobbled path (51.6, 35.7) to the flight master: along the path and over the middle of
+-- both footbridges, which by the game's models are here, not over the grass and through the ditch between them.
+do
+	local points = walk(1, 7942, -2572, 7787.7, -2404.1)
+	for _, bridge in ipairs({ { "first", 7875, -2539 }, { "second", 7842, -2493 } }) do
+		local near = math.huge
+		for i = 2, #points do
+			local a, dx, dy = points[i - 1], points[i].x - points[i - 1].x, points[i].y - points[i - 1].y
+			local t = math.max(0, math.min(1, ((bridge[2] - a.x) * dx + (bridge[3] - a.y) * dy) / math.max(dx * dx + dy * dy, 1e-9)))
+			near = math.min(near, math.sqrt((a.x + t * dx - bridge[2]) ^ 2 + (a.y + t * dy - bridge[3]) ^ 2))
+		end
+		check(near < 3, "Nighthaven: over the " .. bridge[1] .. " footbridge", ("%.1f yd from its middle"):format(near))
+	end
 end
 
 -- nor is the street taken however long it is
