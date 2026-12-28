@@ -643,6 +643,10 @@ function debugprofilestop()
 	return tonumber(now.seconds) * 1000 + tonumber(now.nanoseconds) / 1e6
 end
 
+-- one buffer for everything unpacked, made once: the largest block is 58 KB
+local ROOM = 262144
+local buffer, room = ffi.new("unsigned char[?]", ROOM), ffi.new("unsigned long[1]")
+
 C_EncodingUtil = {
 	DecodeBase64 = function(source)
 		local bare = source:gsub("=", "")
@@ -654,9 +658,9 @@ C_EncodingUtil = {
 		return ffi.string(buffer, length - pad)
 	end,
 	DecompressString = function(source)
-		local buffer, size = ffi.new("unsigned char[65536]"), ffi.new("unsigned long[1]", 65536)
-		if zlib.uncompress(buffer, size, source, #source) ~= 0 then return nil end
-		return ffi.string(buffer, tonumber(size[0]))
+		room[0] = ROOM
+		if zlib.uncompress(buffer, room, source, #source) ~= 0 then return nil end
+		return ffi.string(buffer, tonumber(room[0]))
 	end,
 }
 
