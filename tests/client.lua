@@ -443,6 +443,7 @@ function IsMounted() return client.mounted end
 function GetShapeshiftFormID() return S(client.form, "form") end
 function IsInInstance() return client.instance end
 function InCombatLockdown() return client.combat end
+function UnitAffectingCombat() return client.combat end
 function IsMouseButtonDown(button)
 	if button == "LeftButton" then return client.mouse.left end
 	if button == "RightButton" then return client.mouse.right end
