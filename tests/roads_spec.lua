@@ -134,6 +134,7 @@ for _, trip in ipairs(TRIPS) do
 	if not trip.least then hop = yards end
 end
 expect(hop <= 1.1 * TRIPS[#TRIPS].short, "the hop grew to " .. hop .. " yd")
+expect(ns.JourneySearch.Walks.capped == 0, "an ordinary trip was given up on")
 
 ---------------------------------------------------------------- switched off during a trip
 local owner = TRIPS[1]
@@ -196,11 +197,64 @@ local road = measure(settle())
 expect(math.abs(road / on - 1) <= 0.02, "the first route never took to the road: " .. road .. " yd")
 check(changes > reported, "the road walk was not reported")
 
--- a replan stops the walks it waits for, not the road walk on its way
+-- a replan stops the road search under way
 begin(owner)
 firstRoute()
+check(ns.JourneySearch.Walks.Upgrading(), "no road walk on the way: the case checks nothing")
 ns.JourneySearch.Walks.Cancel()
-expect(math.abs(measure(settle()) / on - 1) <= 0.02, "a replan lost the road walk")
+expect(not ns.JourneySearch.Walks.Upgrading(), "the replan left the old road search running")
+
+-- and one that keeps the route starts it again: here a new bind point, far from anything this walk could use
+start()
+ns.Path.budget = 0.05 -- slow enough for a replan to come during the road search
+ns.JourneySearch.Walks.roadWait = 120
+GetBindLocation = function() return "Kharanos" end
+C_Item.GetItemCount = function(item) return item == 6948 and 1 or 0 end
+local Walks, cancels = ns.JourneySearch.Walks, 0
+local cancel = Walks.Cancel
+Walks.Cancel = function()
+	if Walks.Upgrading() then cancels = cancels + 1 end
+	cancel()
+end
+begin(TRIPS[2])
+firstRoute()
+ns.charDB.bind = { name = "Kharanos", map = 0, x = -5600, y = -480 }
+local kept = select(2, measure(settle()))
+for _ = 1, 600 do client.step(1) end
+kept = select(2, measure(settle()))
+check(cancels > 0, "no replan came while the road walk was searched")
+expect(kept > TRIPS[2].least, "a replan lost the road walk: " .. kept .. "% on road")
+GetBindLocation = function() end
+C_Item.GetItemCount = function() return 0 end
+
+---------------------------------------------------------------- a road walk that takes too long is given up
+for _, limit in ipairs({ "cpu", "wait" }) do
+	start()
+	local searched = ns.JourneySearch.Walks
+	if limit == "cpu" then
+		ns.Path.roadCPU = 1
+	else
+		ns.Path.budget, searched.roadWait = 0.2, 0.5
+	end
+	begin(TRIPS[2])
+	local plain = measure(settle())
+	expect(math.abs(plain / TRIPS[2].short - 1) <= 0.02, limit .. ": not the plain walk: " .. plain .. " yd")
+	expect(searched.capped == 1, limit .. ": given up " .. tostring(searched.capped) .. " times")
+	-- planned again from further on, the walk there is drawn plain at once
+	client.player.x = client.player.x - 100
+	Engine.Replan()
+	for _ = 1, 600 do client.step(1) end
+	settle()
+	expect(searched.capped == 1, limit .. ": tried again after a replan")
+	-- a new choice of roads forgets it
+	ns.Path.roadCPU, ns.Path.budget, searched.roadWait = 1500, 2, 10
+	for _, on in ipairs({ false, true }) do
+		Engine.PreferRoads(on)
+		for _ = 1, 600 do client.step(1) end
+	end
+	local _, share = measure(settle())
+	expect(share > 80, limit .. ": never on the road again: " .. share .. "%")
+end
 
 -- switched off before the road walk lands, it never does
 begin(owner)

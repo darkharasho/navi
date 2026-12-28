@@ -568,6 +568,7 @@ local function Commit(planned)
 		Walks.Drop(followed)
 	end
 	followed = planned
+	Walks.Resume(planned)
 	local timing = Search.timing
 	if timing then
 		timing.last = Elapsed(timing)
@@ -689,6 +690,7 @@ FinishSearch = function()
 	search = nil
 	ReleaseCosts()
 	if keep then
+		Walks.Resume(followed)
 		followed.provisional = nil
 		if same then
 			followed.unknownFlight, followed.unknownFlightMaps = planned.unknownFlight, planned.unknownFlightMaps

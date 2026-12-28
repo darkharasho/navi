@@ -47,6 +47,21 @@ for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav" }) d
 end
 output("rm -rf " .. quote(first) .. " " .. quote(second))
 
+---------------------------------------------------------------- a patch that no longer fits writes nothing
+local broken = output("mktemp -d"):gsub("\n", "")
+output("mkdir -p " .. quote(broken .. "/Navi/Engine/spf") .. " && cp Navi/Navi.toc " .. quote(broken .. "/Navi/")
+	.. " && echo old > " .. quote(broken .. "/Navi/Engine/spf/old.lua"))
+local script = [==[
+import sys; sys.path.insert(0, "tools"); import import_engine as i
+i.PATCHES["Journey/JourneySearch.lua"] += (("no such text", ""),)
+sys.argv = ["", "--no-bake", "--source", sys.argv[1], "--out", sys.argv[2]]
+i.main()
+]==]
+output("! nice -n 19 python3 -I -B -c " .. quote(script) .. " " .. quote(source) .. " " .. quote(broken) .. " 2>/dev/null")
+check(output("find " .. quote(broken .. "/Navi/Engine/spf") .. " -type f"):match("^[^\n]*old%.lua\n$"),
+	"a failed import left a half-written engine")
+output("rm -rf " .. quote(broken))
+
 ---------------------------------------------------------------- the road data is the recorded one
 local function sha(path) return output("sha256sum < " .. quote(path)):match("^%x+") end
 local cells, edges = sha("Navi/Engine/spf/Data/RoadCells.lua"), sha("Navi_Maps/RoadEdges.lua")

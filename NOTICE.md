@@ -22,9 +22,13 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   - `Routing/Path.lua`: what a walk costs is searched without the road preference, and the search for a walk along
     roads weights its estimate of the way left by 2.5. A walk along roads is drawn only if it is
     at most 1.6 times as long as the plain walk and meets no hostile town or high zone that one keeps out of;
-    otherwise the plain walk is drawn.
+    otherwise the plain walk is drawn. A walk along roads counts as the plain walk's length when ways of travel are
+    compared. Its search is given up after 1.5 s of planning CPU, and the plain walk drawn.
   - `Journey/JourneyWalks.lua` and `Journey/JourneySearch.lua`: a journey's first route draws a long walk as found
-    without the preference, and redraws it along the road once that walk is found.
+    without the preference, and redraws it along the road once that walk is found. That search is given up after
+    10 s. A walk given up on is not searched along roads again for the same destination until the engine drops its
+    measured walks, as when roads are switched off and on. A replan or a cancelled journey stops the search, and a
+    replan that keeps the route starts it again.
 
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.

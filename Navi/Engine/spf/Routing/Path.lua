@@ -2344,6 +2344,31 @@ local function Strays(hz, road, plain)
 	return false
 end
 
+-- Planning milliseconds a road walk may take before the plain one is kept.
+Path.roadCPU = 1500
+
+-- search, given up with job.gaveUp set once it has used that much. A search run at once has nothing counting.
+local function Capped(job, search)
+	if not job.cpu then
+		return search()
+	end
+	local limit, co = job.cpu + Path.roadCPU, coroutine.create(search)
+	while true do
+		local ok, points, cost = coroutine.resume(co)
+		if not ok then
+			error(points, 0)
+		end
+		if coroutine.status(co) == "dead" then
+			return points, cost
+		end
+		coroutine.yield()
+		if job.cpu > limit then
+			job.gaveUp = true
+			return nil
+		end
+	end
+end
+
 -- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
 -- does not.
 local function AlongRoads(job)
@@ -2353,10 +2378,13 @@ local function AlongRoads(job)
 		return plain, plainCost
 	end
 	job.cap = plainCost * ROAD_STRETCH
-	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+	local road, cost = Capped(job, function()
+		return run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+	end)
 	job.cap = nil
 	if road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
-		return road, cost
+		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
+		return road, plainCost
 	end
 	return plain, plainCost
 end

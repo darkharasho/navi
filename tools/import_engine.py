@@ -102,6 +102,31 @@ local function Strays(hz, road, plain)
 \treturn false
 end
 
+-- Planning milliseconds a road walk may take before the plain one is kept.
+Path.roadCPU = 1500
+
+-- search, given up with job.gaveUp set once it has used that much. A search run at once has nothing counting.
+local function Capped(job, search)
+\tif not job.cpu then
+\t\treturn search()
+\tend
+\tlocal limit, co = job.cpu + Path.roadCPU, coroutine.create(search)
+\twhile true do
+\t\tlocal ok, points, cost = coroutine.resume(co)
+\t\tif not ok then
+\t\t\terror(points, 0)
+\t\tend
+\t\tif coroutine.status(co) == "dead" then
+\t\t\treturn points, cost
+\t\tend
+\t\tcoroutine.yield()
+\t\tif job.cpu > limit then
+\t\t\tjob.gaveUp = true
+\t\t\treturn nil
+\t\tend
+\tend
+end
+
 -- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
 -- does not.
 local function AlongRoads(job)
@@ -111,10 +136,13 @@ local function AlongRoads(job)
 \t\treturn plain, plainCost
 \tend
 \tjob.cap = plainCost * ROAD_STRETCH
-\tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+\tlocal road, cost = Capped(job, function()
+\t\treturn run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+\tend)
 \tjob.cap = nil
 \tif road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
-\t\treturn road, cost
+\t\t-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
+\t\treturn road, plainCost
 \tend
 \treturn plain, plainCost
 end
@@ -132,28 +160,70 @@ local function start(job)
     # redrawn along the road when that one lands.
     "Journey/JourneyWalks.lua": (
         ("""local function FindWalk(planned, leg, key, water, done)
-""", """-- The road walks still being searched for legs first drawn without the preference. A replan leaves them running.
-local upgrades = {}
+""", """-- Walks first drawn without the preference whose road walk is still to come, and the searches for those of the plan
+-- on show. A replan stops the searches; the plan that stays or is taken up starts them again (Walks.Resume).
+local drafts, upgrades = {}, {}
+-- Destinations whose road walk took too long: walks there are drawn plain until the walks are forgotten.
+local given = {}
 -- Yards between a walk's ends over which the road walk takes long enough not to be waited for.
 local DRAFT_OVER = 1000
+-- Seconds a road walk may take once its plain walk shows, and how many walks have been given up on.
+Walks.roadWait, Walks.capped = 10, 0
 
-local function Upgrade(key, from, to, water)
+local function Destination(to)
+\treturn table.concat({ to.map, to.x, to.y }, ":")
+end
+
+local function StopUpgrade(key)
 \tif upgrades[key] then
 \t\tns.Path.Cancel(upgrades[key])
+\t\tupgrades[key] = nil
 \tend
+end
+
+local function GiveUp(to)
+\tgiven[Destination(to)] = true
+\tWalks.capped = Walks.capped + 1
+end
+
+local function Upgrade(key, draft)
+\tlocal from, to = draft.from, draft.to
 \tlocal job = ns.Path.Find(from.map, from, to, function(points, cost, finished)
 \t\tif upgrades[key] ~= finished then
 \t\t\treturn
 \t\tend
-\t\tupgrades[key] = nil
-\t\tif points then
+\t\tupgrades[key], drafts[key] = nil, nil
+\t\tif finished.gaveUp then
+\t\t\tGiveUp(to)
+\t\telseif points then
 \t\t\tlocal notes = hazards and ns.Hazards.Notes(hazards, { from = from, to = to }, points) or nil
 \t\t\tlocal entry = { points = points, cost = cost, notes = notes }
 \t\t\tCacheWalk(key, entry)
 \t\t\tns.JourneySearch.Redraw(key, entry, WalkKey)
 \t\tend
-\tend, water, hazards, to.z == nil and "blocked" or nil)
+\tend, draft.water, hazards, to.z == nil and "blocked" or nil)
 \tupgrades[key], job.onError = job, ns.JourneySearch.JobFailed
+end
+
+-- Searches the road walks a plan now on show still waits for.
+function Walks.Resume(planned)
+\tfor _, leg in ipairs(planned and planned.legs or {}) do
+\t\tlocal key = leg.mode == "walk" and WalkKey(leg.from, leg.to)
+\t\tlocal draft = key and drafts[key]
+\t\tif draft and not upgrades[key] then
+\t\t\tif not draft.timed then
+\t\t\t\tdraft.timed = true
+\t\t\t\tC_Timer.After(Walks.roadWait, function()
+\t\t\t\t\tif drafts[key] == draft then
+\t\t\t\t\t\tStopUpgrade(key)
+\t\t\t\t\t\tdrafts[key] = nil
+\t\t\t\t\t\tGiveUp(draft.to)
+\t\t\t\t\tend
+\t\t\t\tend)
+\t\t\tend
+\t\t\tUpgrade(key, draft)
+\t\tend
+\tend
 end
 
 function Walks.Upgrading()
@@ -165,7 +235,9 @@ local function FindWalk(planned, leg, key, water, done)
         ("""\tpendingWalks = pendingWalks + 1
 \tlocal job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
 """, """\tpendingWalks = pendingWalks + 1
-\tlocal draft = hazards and hazards.roads and not ns.JourneyPlan()
+\tlocal roads = hazards and hazards.roads
+\tlocal plain = roads and given[Destination(leg.to)]
+\tlocal draft = roads and not plain and not ns.JourneyPlan()
 \t\tand (leg.to.x - leg.from.x) ^ 2 + (leg.to.y - leg.from.y) ^ 2 > DRAFT_OVER ^ 2
 \tlocal job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
 """),
@@ -173,19 +245,35 @@ local function FindWalk(planned, leg, key, water, done)
 \t\t})
 """, """\t\t\tnotes = points and leg.hazardNotes,
 \t\t})
-\t\tif draft and points then
-\t\t\tUpgrade(key, leg.from, leg.to, water)
+\t\tif finished.gaveUp then
+\t\t\tGiveUp(leg.to)
+\t\telseif draft and points then
+\t\t\tdrafts[key] = { from = leg.from, to = leg.to, water = water }
 \t\tend
 """),
         ("""\tend, water, hazards, leg.to.z == nil and "blocked" or nil)
-""", """\tend, water, draft and ns.Path.Unroaded(hazards) or hazards, leg.to.z == nil and "blocked" or nil)
+""", """\tend, water, (draft or plain) and ns.Path.Unroaded(hazards) or hazards, leg.to.z == nil and "blocked" or nil)
+"""),
+        ("""\tplanned.walksDropped = true
+""", """\tplanned.walksDropped = true
+\tfor _, leg in ipairs(planned.legs) do
+\t\tif leg.mode == "walk" then
+\t\t\tStopUpgrade(WalkKey(leg.from, leg.to))
+\t\tend
+\tend
+"""),
+        ("""function Walks.Cancel()
+""", """function Walks.Cancel()
+\tfor key in pairs(upgrades) do
+\t\tStopUpgrade(key)
+\tend
 """),
         ("""function Walks.Clear()
 """, """function Walks.Clear()
-\tfor _, job in pairs(upgrades) do
-\t\tns.Path.Cancel(job)
+\tfor key in pairs(upgrades) do
+\t\tStopUpgrade(key)
 \tend
-\tupgrades = {}
+\tdrafts, given = {}, {}
 """),
     ),
     "Journey/JourneySearch.lua": (
@@ -207,6 +295,18 @@ function Search.Redraw(key, entry, keyOf)
 end
 
 -- A proved journey keeps exact endpoint vectors"""),
+        ("""\tfollowed = planned
+\tlocal timing = Search.timing
+""", """\tfollowed = planned
+\tWalks.Resume(planned)
+\tlocal timing = Search.timing
+"""),
+        ("""\tif keep then
+\t\tfollowed.provisional = nil
+""", """\tif keep then
+\t\tWalks.Resume(followed)
+\t\tfollowed.provisional = nil
+"""),
     ),
 }
 
@@ -368,22 +468,23 @@ def run(source, out, bake):
     if missed:
         sys.exit(f"wanted files absent from the upstream TOC: {missed}")
 
-    for generated in (out / ENGINE, out / MAPS / "Nav"):
-        shutil.rmtree(generated, ignore_errors=True)
     cells = solid_roads(read("Data/RoadCells.lua"), read("Data/ZoneCells.lua"), read("Nav/Nav%d.lua" % UPSTREAM_PAINT[0]))
     missed = sorted(set(PATCHES) - set(files))
     if missed:
         sys.exit(f"patched files that are not imported: {missed}")
-    for f in files:
-        write(out / ENGINE / f, convert(cells if f == "Data/RoadCells.lua" else patch(f, read(f))))
+    # Everything is made before anything is touched, so a failure leaves the last engine whole.
+    made = {out / ENGINE / f: convert(cells if f == "Data/RoadCells.lua" else patch(f, read(f))) for f in files}
     nav = sorted(f for f in tree if f.startswith("Nav/"))
-    for f in nav:
-        write(out / MAPS / f, convert(read(f)))
+    made.update({out / MAPS / f: convert(read(f)) for f in nav})
     if bake:
-        write(out / MAPS / "RoadEdges.lua", convert(bake_edges(source, cells)))
-
+        made[out / MAPS / "RoadEdges.lua"] = convert(bake_edges(source, cells))
     toc = out / "Navi/Navi.toc"
-    write(toc, toc_block(toc.read_text(encoding="utf-8"), files).encode("utf-8"))
+    made[toc] = toc_block(toc.read_text(encoding="utf-8"), files).encode("utf-8")
+
+    for generated in (out / ENGINE, out / MAPS / "Nav"):
+        shutil.rmtree(generated, ignore_errors=True)
+    for path, data in made.items():
+        write(path, data)
     print(f"imported {len(files)} engine files and {len(nav) + bake} map files")
 
 
