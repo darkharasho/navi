@@ -203,7 +203,11 @@ for _, part in ipairs({
 	{ "the camera", function() return Navi.Camera, "Update" end },
 	{ "the line", function() return Navi.Line, "Draw" end },
 	{ "the trip", function() return Navi.Engine, "Plan" end },
-	{ "the start", function() return Navi.Engine, "Go" end },
+	{ "the start", function() return Navi.Engine, "Go" end, true },
+	{ "the camera's start", function() return Navi.Camera, "Start" end, true },
+	{ "the line's new path", function() return Navi.Line, "SetPath" end, true },
+	{ "the engine's word on the trip", function() return Navi.Engine, "Status" end, true },
+	{ "the way back to the engine", function() return Navi.Ride, "Update" end, true },
 }) do
 	case(part[1] .. " fails: the trip ends with one plain sentence, and what the player had is back", function()
 		for _, pins in ipairs({ "replaced", "kept" }) do
@@ -213,7 +217,7 @@ for _, part in ipairs({
 			client.quest = 77
 			C_SuperTrack.SetSuperTrackedMapPin(2, 6)
 			local quest = client.quest
-			local early = part[1] == "the start"
+			local early = part[3]
 			if not early then
 				go()
 				run(3)
