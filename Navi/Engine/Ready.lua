@@ -10,7 +10,7 @@ ns.Path.budget = 2
 
 local CHOICES = {
 	journey = true,
-	autoTaxi = true,
+	autoTaxi = false, -- the gossip line only; Flights.lua turns it on while there is a trip
 	arrivalDistance = 8,
 	offPathTolerance = 15,
 	taxiRoute = false, -- no line on the flight map
@@ -63,8 +63,12 @@ local listeners = {}
 local leg -- the step last reported
 local ended -- why the trip just ended, until it can be reported
 local changes = 0 -- trips started and ended so far
+local restarting -- between ending a trip and starting it again, which is nobody's business
+local ours = setmetatable({}, { __mode = "k" }) -- goals Navi gave
+local resumed = {} -- listeners for a trip the engine starts of its own accord
 
 local function Changed(reason)
+	if restarting then return end
 	for _, fn in ipairs(listeners) do
 		ns.core.SafeCall("engine listener", fn, reason)
 	end
@@ -110,7 +114,16 @@ end)
 
 -- not from JourneyChanged: at that point the plan is still the old trip's
 hooksecurefunc(ns, "StartJourney", function()
-	if ns.JourneyGoal() then Changed("route") end
+	local goal = ns.JourneyGoal()
+	if not goal then return end
+	-- Journey/Resume.lua, bringing back the trip from before a reload
+	if not ours[goal] then
+		ours[goal] = true
+		for _, fn in ipairs(resumed) do
+			ns.core.SafeCall("resume listener", fn)
+		end
+	end
+	Changed("route")
 end)
 
 function Engine.OnChange(fn)
@@ -125,8 +138,25 @@ function Engine.PreferRoads(on)
 	ns.TravelPolicyChanged()
 end
 
+function Engine.OnResume(fn)
+	resumed[#resumed + 1] = fn
+end
+
 function Engine.Go(point)
-	ns.StartJourney({ map = point.map, x = point.x, y = point.y, z = point.z, label = point.label })
+	local goal = { map = point.map, x = point.x, y = point.y, z = point.z, label = point.label }
+	ours[goal] = true
+	ns.StartJourney(goal)
+end
+
+-- Plans the same trip afresh from where you stand, keeping nothing of the old plan.
+function Engine.Restart()
+	local goal = ns.JourneyGoal()
+	if not goal then return end
+	restarting = true
+	local ok, problem = pcall(ns.ClearJourney)
+	restarting = false
+	if not ok then Engine.Record("restart", problem) end
+	ns.StartJourney(goal)
 end
 
 function Engine.Clear()
@@ -169,6 +199,82 @@ end
 
 function Engine.Riding()
 	return ns.CurrentRide()
+end
+
+-- whether a spot is one the transport of this route passes while under way
+function Engine.OnPath(route, map, x, y)
+	local path = ns.Routes[route]
+	return path ~= nil and #ns.Model.Phases(path, map, x, y) > 0
+end
+
+-- You have ridden `route`: takes the plan past it. False when the plan cannot be, and needs making again.
+function Engine.PastRide(route)
+	local plan, index = ns.JourneyPlan()
+	if not plan then return false end
+	local legs, ride = plan.legs, nil
+	if index > 1 and legs[index - 1].route == route then return true end
+	if legs[index] and legs[index].route == route then
+		ride = index
+	elseif legs[index + 1] and legs[index + 1].route == route then
+		ride = index + 1
+	end
+	if not ride then return false end
+	while select(2, ns.JourneyPlan()) <= ride do
+		if not ns.SkipJourneyStep() then return false end
+	end
+	return true
+end
+
+function Engine.KnowsFlights()
+	return next(ns.KnownTaxiNodes()) ~= nil
+end
+
+-- names: { ["Stormwind, Elwynn"] = true }. Returns how many flight points this adds.
+function Engine.LearnFlights(names)
+	local added = 0
+	for id, node in pairs(ns.TaxiNodes) do
+		if names[node.name] == true and not ns.charDB.taxi[id] and ns.SetTaxiKnown(id, true) then
+			added = added + 1
+		end
+	end
+	return added
+end
+
+function Engine.AutoTaxi(on)
+	ns.db.autoTaxi = on
+end
+
+-- A flight costs money, so upstream is never told where to fly: the flight is bought here and nowhere else.
+local destinationAt = ns.TaxiDestination
+function ns.TaxiDestination() return nil end
+
+-- Buys the trip's flight at the open flight map, if the plan is proven, nothing is being searched and the next leg is
+-- that flight. True once bought, false when the settled plan has no flight to buy here, nothing while it is unsettled.
+-- Who may ask, and when, is Flights.lua's business.
+function Engine.TakeFlight()
+	local plan, index = ns.JourneyPlan()
+	if not plan or plan.provisional then return end
+	local pending, _, _, loading, _, replanning = ns.JourneyStatus()
+	if pending or loading or replanning then return end
+	local uiMap = GetTaxiMapID and GetTaxiMapID()
+	local nodes = uiMap and C_TaxiMap.GetAllTaxiNodes(uiMap) or {}
+	local origin
+	for _, node in ipairs(nodes) do
+		if node.state == Enum.FlightPathState.Current then
+			if origin or not node.slotIndex or TaxiNodeGetType(node.slotIndex) ~= "CURRENT" then return false end
+			origin = node.nodeID
+		end
+	end
+	local destination = origin and destinationAt({ plan.legs[index], plan.legs[index + 1] }, origin)
+	for _, node in ipairs(nodes) do
+		local slot = node.slotIndex
+		if destination and node.nodeID == destination and node.state == Enum.FlightPathState.Reachable
+			and slot and slot >= 1 and slot <= NumTaxiNodes() and TaxiNodeGetType(slot) == "REACHABLE" then
+			TakeTaxiNode(slot)
+			return true
+		end
+	end
+	return false
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
@@ -229,11 +335,17 @@ function Engine.PlaceName(leg)
 	return name:match("^[^,]*")
 end
 
+-- for this long after a departure the next one is not news: you are likely aboard the one that left
+local JUST_LEFT = 20000
+
 -- seconds until the leg's transport leaves, only when its times have really been seen
 function Engine.Departs(leg)
 	if not (leg.route and leg.boarding) then return end
 	local _, _, departIn = ns.Timetable.Visit(leg.route, leg.boarding, ns.NowMs())
-	return departIn and departIn / 1000
+	if not departIn then return end
+	local period = ns.Timetable.Anchor(leg.route).period or ns.Routes[leg.route].period
+	if period - departIn < JUST_LEFT then return end
+	return departIn / 1000
 end
 
 -- "Cast Teleport: Moonglade", "Use <item>"

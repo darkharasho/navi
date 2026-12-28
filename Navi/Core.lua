@@ -2,6 +2,7 @@
 local _, Navi = ...
 
 local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
+local Flights = Navi.Flights
 
 local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
 local NOT_STARTED = "Navi couldn't start. Type /reload to try again."
@@ -144,6 +145,7 @@ end
 local function Keep(s, dt, off, usable, drawing)
 	CopyEngineErrors()
 	Watch(s, dt, off)
+	Flights.Remind()
 	Measure(s, usable, drawing)
 end
 
@@ -239,10 +241,26 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_LOGOUT" then return CopyEngineErrors() end
+	if event == "PLAYER_LOGOUT" then
+		-- the waypoint set now is ours, and would be taken for the player's after a reload
+		NaviCharDB = NaviCharDB or {}
+		NaviCharDB.waypoint = Camera.Saved()
+		-- with no trip yet, what was kept is still waiting for the engine to bring its trip back
+		if Trip.Active() then NaviCharDB.ride = Trip.Saved() end
+		return CopyEngineErrors()
+	end
 	NaviDB, NaviCharDB = NaviDB or {}, NaviCharDB or {}
+	if event == "PLAYER_ENTERING_WORLD" then
+		-- before any trip starts the camera again, which would save what it finds
+		local saved = NaviCharDB.waypoint
+		NaviCharDB.waypoint = nil
+		Try("waypoint", Camera.Restore, saved)
+		return
+	end
+	Try("flights", Flights.Import)
 	local ok, problem = pcall(Map.Init)
 	if not ok then
 		Record("map: " .. tostring(problem))

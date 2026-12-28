@@ -2,7 +2,7 @@
 -- to do besides walking.
 local _, Navi = ...
 
-local Engine = Navi.Engine
+local Engine, Ride = Navi.Engine, Navi.Ride
 local Usable = Engine.Usable
 
 local NEAR, AWAY = 40, 45 -- yards from a stop where its words appear, and beyond which they go again
@@ -13,6 +13,8 @@ local REWORD = 1 -- seconds the words stand before others may replace them in th
 local LOST_AFTER = 2 -- seconds a walk cannot be drawn, with no search for it, before saying so
 local IN_COMBAT = "I'll find the way after this fight"
 local HEARTHSTONE = 6948
+local TRAM = 369 -- the Deeprun Tram's own map: an instance, but part of the road
+local UNDER_WAY = { flight = "Flying", boat = "Sailing", zeppelin = "Flying", tram = "Riding" }
 
 local Trip = {}
 Navi.Trip = Trip
@@ -26,6 +28,7 @@ local lost -- set while a walk cannot be drawn
 local fighting -- set by a pick made in combat, until the fight ends
 local stop -- the dock or flight master you came near and have not yet left
 local held -- set while the words are too new to change
+local landing -- set between getting off and planning from there
 local trips = 0 -- so that a timer left by an earlier trip does nothing
 
 function Trip.OnChange(fn)
@@ -108,7 +111,8 @@ local function Idle()
 end
 
 local function Stop()
-	active, starting, searching, lost, stop, fighting = false, false, nil, nil, nil, nil
+	active, starting, searching, lost, stop, fighting, landing = false, false, nil, nil, nil, nil, nil
+	Ride.Reset()
 	trips = trips + 1
 	if ticker then ticker:Cancel() end
 	ticker = nil
@@ -126,7 +130,10 @@ end
 
 local function Paused()
 	local dead, instance = UnitIsDeadOrGhost("player"), IsInInstance()
-	return (Usable(dead) and dead) or (Usable(instance) and instance)
+	if Usable(dead) and dead then return true end
+	if not (Usable(instance) and instance) then return false end
+	local id = select(8, GetInstanceInfo())
+	return not (Usable(id) and id == TRAM)
 end
 
 local function Near(point)
@@ -139,14 +146,6 @@ local function Near(point)
 		stop = nil
 	end
 	return near
-end
-
-local function Riding(leg)
-	if leg.mode == "flight" then
-		local flying = UnitOnTaxi("player")
-		return Usable(flying) and flying
-	end
-	return leg.route ~= nil and (leg.aboard or Engine.Riding() == leg.route)
 end
 
 local function Wait(seconds)
@@ -165,6 +164,7 @@ local function Instruction(leg)
 	elseif mode == "portal" then
 		return "Use the portal to " .. Engine.PlaceName(leg)
 	elseif mode == "passage" then
+		if leg.to.map == TRAM then return "Go into the Deeprun Tram" end
 		return "Go through to " .. Engine.PlaceName(leg)
 	end
 	local text = mode == "lift" and "Take the lift" or ("Take the %s to %s"):format(mode, Engine.PlaceName(leg))
@@ -177,14 +177,43 @@ local function Drawable(leg)
 	return leg.measured and not leg.walkPlaceholder and leg.walkPoints and #leg.walkPoints > 1
 end
 
+-- You are off a transport: take the plan past it, or make a new one from here. Done outside the look that noticed,
+-- since either may end the trip.
+local function Land(was, how)
+	landing = true
+	local trip = trips
+	C_Timer.After(0, function()
+		if trip ~= trips then return end
+		landing = nil
+		local ok, problem = pcall(function()
+			if not (how == "arrived" and was.route and Engine.PastRide(was.route)) then Engine.Restart() end
+		end)
+		if not ok then return Navi.Fail("landing", problem) end
+		Refresh()
+	end)
+end
+
 local function Look()
-	if Paused() then return "paused" end
+	if Paused() then
+		Ride.Reset()
+		return "paused"
+	end
+	local plan, index = Engine.Plan()
+	local flying = UnitOnTaxi("player")
+	local ride, was, how = Ride.Update(plan, index, Usable(flying) and flying)
+	if was then Land(was, how) end
+	-- no walking line is drawn from a transport, whatever the engine makes of where you are
+	if ride then
+		lost, fighting = nil, nil
+		local text = ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
+		return "riding", nil, text or UNDER_WAY[ride.mode]
+	end
+	if landing then return "planning" end
 	if fighting then
 		-- nothing is planned in combat, so whatever the engine has to show is no answer yet
 		if InCombatLockdown() then return "planning", nil, IN_COMBAT end
 		fighting = nil
 	end
-	local plan, index = Engine.Plan()
 	local busy, problem = Engine.Status()
 	local leg = plan and plan.legs[index]
 	if not leg then
@@ -195,15 +224,7 @@ local function Look()
 	end
 	if leg.mode ~= "walk" then
 		lost = nil
-		if Riding(leg) then
-			local text
-			if leg.mode == "flight" then
-				text = "Flying to " .. Engine.PlaceName(leg)
-			elseif leg.mode == "boat" then
-				text = "Sailing to " .. Engine.PlaceName(leg)
-			end
-			return "riding", nil, text
-		end
+		if leg.mode == "lift" and (leg.aboard or Engine.Riding() == leg.route) then return "riding" end
 		return "waiting", nil, Instruction(leg)
 	end
 	local path
@@ -282,22 +303,31 @@ end
 
 local listening
 
-local function Begin(point)
+-- kept: the engine has brought the trip back after a reload, and is already going there
+local function Begin(point, kept)
+	local saved = NaviCharDB and NaviCharDB.ride
+	if NaviCharDB then NaviCharDB.ride = nil end
+	landing = nil
+	if kept and saved and saved.goal.map == point.map and saved.goal.x == point.x and saved.goal.y == point.y then
+		Ride.Restore(saved.ride)
+	end
 	Engine.LoadMaps()
 	goal, active, searching, lost, stop = point, true, nil, nil, nil
 	fighting = InCombatLockdown()
 	trips = trips + 1
 	ticker = ticker or C_Timer.NewTicker(TICK, Refresh)
-	Engine.Go(point) -- arriving on the spot ends the trip before this returns
+	if not kept then
+		Engine.Go(point) -- arriving on the spot ends the trip before this returns
+	end
 end
 
-function Trip.Start(point)
+local function Start(point, kept)
 	if not listening then
 		listening = true
 		Engine.OnChange(OnEngine)
 	end
 	starting = true
-	local ok, problem = pcall(Begin, point)
+	local ok, problem = pcall(Begin, point, kept)
 	starting = false
 	if ok then return Refresh() end
 	goal, active = point, false -- inactive, so that clearing the engine is not heard as another's doing
@@ -307,8 +337,27 @@ function Trip.Start(point)
 	geterrorhandler()(problem)
 end
 
+function Trip.Start(point)
+	Start(point)
+end
+
+Engine.OnResume(function()
+	-- on the next frame: the engine is still starting it
+	C_Timer.After(0, function()
+		local point = Engine.Goal()
+		if point and not active then Start(point, true) end
+	end)
+end)
+
+-- what a reload needs besides the goal the engine keeps: the transport you are on
+function Trip.Saved()
+	local ride = active and Ride.Saved()
+	if ride then return { goal = { map = goal.map, x = goal.x, y = goal.y }, ride = ride } end
+end
+
 function Trip.Cancel()
 	local was = active
+	if NaviCharDB then NaviCharDB.ride = nil end -- a ride kept for a trip not yet brought back
 	Stop()
 	if was then Engine.Clear() end
 	Idle()

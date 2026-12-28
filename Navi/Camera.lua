@@ -296,6 +296,15 @@ local function Leading()
 	return not Usable(kind) or kind == Enum.SuperTrackingType.UserWaypoint
 end
 
+-- Our pins carry a mark in their last places, so that one left by a crash, which saves nothing, is still known.
+local GRID, MARK_X, MARK_Y = 1e4, 0.137, 0.731
+
+local function Mark(v, mark) return (math.floor(v * GRID) + mark) / GRID end
+
+local function Marked(x, y)
+	return abs((x * GRID) % 1 - MARK_X) < 0.005 and abs((y * GRID) % 1 - MARK_Y) < 0.005
+end
+
 local function Matches(pin, uiMap, x, y)
 	return pin.uiMap == uiMap and abs(pin.x - x) < 1e-4 and abs(pin.y - y) < 1e-4
 end
@@ -329,7 +338,7 @@ local function Note()
 		return "gone"
 	end
 	if ours and Matches(ours, uiMap, x, y) then return "ours" end
-	if PlacedByUs(uiMap, x, y) then return "stale" end
+	if PlacedByUs(uiMap, x, y) or Marked(x, y) then return "stale" end
 	held.map, held.x, held.y, held.z, held.tracked = uiMap, x, y, z, Tracked()
 	return "theirs"
 end
@@ -380,6 +389,8 @@ local function Plant(px, py, transform, yaw)
 	local spot = Choose(px, py, transform, yaw)
 	Aim(aimed, view.pitch)
 	if not spot then return end
+	spot.mx, spot.my = Mark(spot.mx, MARK_X), Mark(spot.my, MARK_Y)
+	spot.x, spot.y = transform.World(spot.mx, spot.my)
 	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
 	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
 	if not Leading() then C_SuperTrack.SetSuperTrackedQuestID(0) end
@@ -648,7 +659,26 @@ function Camera.Stop()
 	overlay:Hide()
 end
 
+-- At login: the player's saved waypoint comes back, and a pin of ours goes, unless the player has since set their own.
+function Camera.Restore(saved)
+	if started then return end
+	local exists = C_Map.HasUserWaypoint()
+	if not Usable(exists) then return end
+	if exists then
+		local uiMap, x, y = PlainPoint(C_Map.GetUserWaypoint())
+		if not uiMap then return end
+		local pin = saved and saved.pinMap and { uiMap = saved.pinMap, x = saved.pinX, y = saved.pinY }
+		if not (Marked(x, y) or pin and Matches(pin, uiMap, x, y)) then return end
+	elseif not saved then
+		return
+	end
+	held = saved or { tracked = false }
+	Restore(true)
+	held = nil
+end
+
 function Camera.Saved()
 	if not held then return end
-	return { map = held.map, x = held.x, y = held.y, z = held.z, tracked = held.tracked, quest = held.quest }
+	return { map = held.map, x = held.x, y = held.y, z = held.z, tracked = held.tracked, quest = held.quest,
+		pinMap = ours and ours.uiMap, pinX = ours and ours.x, pinY = ours and ours.y }
 end

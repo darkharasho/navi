@@ -62,8 +62,10 @@ Engine\spf\Journey\Resume.lua
 Engine\Ready.lua
 # /engine
 
+Ride.lua
 Trip.lua
 Prompt.lua
+Flights.lua
 
 Camera.lua
 Line.lua
