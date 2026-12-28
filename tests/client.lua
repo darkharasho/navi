@@ -12,6 +12,12 @@ client.player = { map = 0, x = -9000, y = 100, facing = 1 }
 client.camera = { yaw = 1, pitch = 0.4, zoom = 12, pivot = 1.8, collision = nil }
 client.mouse = { left = false, right = false }
 client.tracked, client.quest = false, 0
+-- What else the player may track: { type, id } of a map pin or of content, and a vignette's GUID. Which of the two the
+-- game does is not known: "replaced", where tracking any of these lets go of all else and the waypoint or a quest lets go
+-- of these, or "kept", where they stay and go before the quest and the waypoint.
+client.pins = "replaced"
+client.mapPin, client.content, client.vignette = nil, nil, nil
+client.trackings = 0 -- calls that change what is tracked
 client.race, client.mounted, client.form = "Human", false, nil
 client.falling, client.swimming = false, false
 client.combat, client.instance = false, false
@@ -143,7 +149,9 @@ C_Map = {
 }
 
 Enum = {
-	SuperTrackingType = { Quest = 0, UserWaypoint = 1, Corpse = 2 },
+	SuperTrackingType = { Quest = 0, UserWaypoint = 1, Corpse = 2, Scenario = 3, Content = 4, PartyMember = 5, MapPin = 6,
+		Vignette = 7 },
+	SuperTrackingMapPinType = { AreaPOI = 0, QuestOffer = 1, TaxiNode = 2, DigSite = 3, HousingPlot = 4 },
 	CompressionMethod = { Zlib = 1 },
 	UIMapType = { Continent = 2, Zone = 3 },
 	SpellBookSpellBank = { Player = 0 },
@@ -166,20 +174,57 @@ C_DeathInfo = {
 		return Vector(S(x, "corpse"), S(y, "corpse"))
 	end,
 }
+local function OthersGo()
+	if client.pins == "replaced" then client.mapPin, client.content, client.vignette = nil, nil, nil end
+end
+local function Tracking(name, value)
+	client.trackings = client.trackings + 1
+	if value and client.pins == "replaced" then
+		OthersGo()
+		client.tracked, client.quest = false, 0
+	end
+	client[name] = value
+	client.fire("SUPER_TRACKING_CHANGED")
+end
+local function Pair(name)
+	return function()
+		local pair = client[name]
+		if pair then return S(pair[1], "pin"), S(pair[2], "pin") end
+	end
+end
 C_SuperTrack = {
+	SetSuperTrackedMapPin = function(kind, id) Tracking("mapPin", { kind, id }) end,
+	GetSuperTrackedMapPin = Pair("mapPin"),
+	ClearSuperTrackedMapPin = function() Tracking("mapPin", nil) end,
+	SetSuperTrackedContent = function(kind, id) Tracking("content", { kind, id }) end,
+	GetSuperTrackedContent = Pair("content"),
+	ClearSuperTrackedContent = function() Tracking("content", nil) end,
+	SetSuperTrackedVignette = function(guid) Tracking("vignette", assert(guid)) end,
+	GetSuperTrackedVignette = function() return S(client.vignette, "pin") end,
+	ClearAllSuperTracked = function()
+		client.mapPin, client.content, client.tracked, client.quest = nil, nil, false, 0
+		Tracking("vignette", nil)
+	end,
 	SetSuperTrackedUserWaypoint = function(on)
+		client.trackings = client.trackings + 1
 		client.tracked = on and client.waypoint ~= nil or false
+		if client.tracked then OthersGo() end
 		client.fire("SUPER_TRACKING_CHANGED")
 	end,
 	IsSuperTrackingUserWaypoint = function() return client.tracked end,
 	GetSuperTrackedQuestID = function() return S(client.quest, "quest") end,
 	SetSuperTrackedQuestID = function(id)
+		client.trackings = client.trackings + 1
 		client.quest = id
+		if id ~= 0 then OthersGo() end
 		client.fire("SUPER_TRACKING_CHANGED")
 	end,
 	-- a selected quest takes the marker even while the waypoint stays tracked
 	GetHighestPrioritySuperTrackingType = function()
 		if client.corpseTracked() then return Enum.SuperTrackingType.Corpse end
+		if client.mapPin then return Enum.SuperTrackingType.MapPin end
+		if client.vignette then return Enum.SuperTrackingType.Vignette end
+		if client.content then return Enum.SuperTrackingType.Content end
 		if client.quest ~= 0 then return Enum.SuperTrackingType.Quest end
 		if client.tracked then return Enum.SuperTrackingType.UserWaypoint end
 	end,
@@ -581,6 +626,7 @@ local pointed -- the tracked waypoint as of the end of the last frame
 local function Target()
 	if client.corpseTracked() then return client.corpse end
 	if client.ghost and client.ghostMarker == "nothing" then return end
+	if client.mapPin or client.vignette or client.content then return end -- far off, on something else
 	local p = client.tracked and client.quest == 0 and client.waypoint
 	if not p then return end
 	local x, y = ToWorld(p.uiMapID, p.position.x, p.position.y)

@@ -752,6 +752,196 @@ test("Origin is the camera", function()
 	assert(math.abs(z - (c.camera.pivot + d * sin(p))) < 0.05)
 end)
 
+---------------------------------------------------------------- other things the player tracks
+local OTHERS = {
+	mapPin = { function() C_SuperTrack.SetSuperTrackedMapPin(2, 6) end, "2 6" },
+	content = { function() C_SuperTrack.SetSuperTrackedContent(1, 9) end, "1 9" },
+	vignette = { function() C_SuperTrack.SetSuperTrackedVignette("Vignette-0-1") end, "Vignette-0-1" },
+}
+local function tracks(client, name)
+	local value = client[name]
+	return type(value) == "table" and value[1] .. " " .. value[2] or value
+end
+local function has(client, name, what)
+	local got = tracks(client, name)
+	assert(got == OTHERS[name][2], what .. ": wanted " .. OTHERS[name][2] .. ", got " .. tostring(got))
+end
+local function each(fn)
+	for _, pins in ipairs({ "replaced", "kept" }) do
+		for name, other in pairs(OTHERS) do
+			local w = world()
+			w.client.pins = pins
+			fn(w, name, other[1], name .. " " .. pins)
+		end
+	end
+end
+
+test("a tracked map pin, content or vignette: the camera works meanwhile, and it is tracked again at the end", function()
+	each(function(w, name, track, what)
+		original_waypoint(w.client)
+		track()
+		local tracked = w.client.tracked
+		w.Camera.Start()
+		w.client.step(600)
+		assert(w.usable and w.Camera.status == "ok", what .. ": " .. w.Camera.status)
+		assert(w.client.attempts <= 3 and w.client.trackings <= 8, what .. ": it fights the game")
+		w.Camera.Stop()
+		has(w.client, name, what)
+		assert(w.client.waypoint.position.x == 0.25 and w.client.tracked == tracked, what .. ": the waypoint")
+	end)
+end)
+
+test("one tracked on the way is kept for the end, instead of or beside the quest from before", function()
+	each(function(w, name, track, what)
+		w.client.quest = 77
+		w.Camera.Start()
+		w.client.step(120)
+		track()
+		w.client.step(60)
+		local settled = w.client.trackings
+		w.client.step(300)
+		assert(w.usable and w.Camera.status == "ok", what .. ": " .. w.Camera.status)
+		assert(w.client.trackings == settled, what .. ": it fights the game")
+		assert(w.Camera.Focus() == 77, what .. ": the focus")
+		w.Camera.Stop()
+		has(w.client, name, what)
+		assert(w.client.quest == (w.client.pins == "kept" and 77 or 0), what .. ": the quest " .. w.client.quest)
+	end)
+end)
+
+test("what was tracked last is what is tracked at the end", function()
+	each(function(w, name, track, what)
+		track()
+		w.Camera.Start()
+		w.client.step(120)
+		C_SuperTrack.SetSuperTrackedQuestID(42)
+		w.client.step(120)
+		w.Camera.Stop()
+		assert(w.client.quest == 42, what .. ": the quest")
+		assert((tracks(w.client, name) ~= nil) == (w.client.pins == "kept"), what)
+
+		w.Camera.Start()
+		w.client.step(120)
+		C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(1429, 0.3, 0.4))
+		C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+		w.client.step(120)
+		w.Camera.Stop()
+		assert(w.client.waypoint.position.x == 0.3 and w.client.tracked, what .. ": the player's new waypoint")
+	end)
+end)
+
+test("one tracked is given back after a reload, and not over a newer one", function()
+	each(function(w, name, track, what)
+		track()
+		w.Camera.Start()
+		w.client.step(60)
+		local saved, waypoint = w.Camera.Saved(), w.client.waypoint
+		for _, v in pairs(saved) do assert(type(v) ~= "table") end
+		for _, newer in ipairs({ false, true }) do
+			w = world()
+			w.client.pins = what:match("%S+$")
+			w.client.waypoint, w.client.tracked = waypoint, true
+			if newer then
+				w.client.waypoint, w.client.quest = nil, 5
+				C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(1429, 0.3, 0.4))
+			end
+			w.Camera.Restore(saved)
+			if newer then
+				assert(w.client.quest == 5 and tracks(w.client, name) == nil, what .. ": over the newer")
+			else
+				has(w.client, name, what)
+				assert(w.client.waypoint == nil, what .. ": our pin stays")
+			end
+		end
+	end)
+end)
+
+test("a client without these functions, or that hides the values: no error, and nothing lost", function()
+	each(function(w, name, track, what)
+		for fn in pairs(C_SuperTrack) do
+			if fn:find("MapPin") or fn:find("Content") or fn:find("Vignette") or fn:find("ClearAll") then C_SuperTrack[fn] = nil end
+		end
+		w.Camera.Start()
+		w.client.step(60)
+		assert(w.usable, what)
+		w.Camera.Stop()
+
+		w = world()
+		w.client.pins = "kept"
+		track()
+		w.client.secret("pin")
+		w.Camera.Start()
+		w.client.step(120)
+		w.client.secret(false)
+		has(w.client, name, what .. ", hidden")
+		w.client.step(120)
+		assert(w.usable, what .. ", no longer hidden")
+		w.Camera.Stop()
+		has(w.client, name, what .. ", at the end")
+	end)
+end)
+
+test("a quest handed in or dropped on the way is not tracked again", function()
+	for _, event in ipairs({ "QUEST_TURNED_IN", "QUEST_REMOVED" }) do
+		local w = world()
+		w.client.quest = 77
+		w.Camera.Start()
+		w.client.step(60)
+		w.client.fire(event, 5)
+		assert(w.Camera.Saved().quest == 77, "another quest's " .. event)
+		w.client.fire(event, 77)
+		w.client.quest = 0
+		w.client.step(60)
+		w.Camera.Stop()
+		assert(w.client.quest == 0, event)
+	end
+end)
+
+test("a saved height that is no height, or not one this character can have, is not used", function()
+	for _, damaged in ipairs({ 5, "x", { ["Human:foot"] = {} }, { ["Human:foot"] = "1.8" }, { ["Human:foot"] = 50 },
+		{ ["Human:foot"] = 0 / 0 }, { ["Human:foot"] = -1 } }) do
+		local w = world()
+		NaviDB = { height = damaged }
+		w.Camera.Start()
+		w.client.step(60)
+		local tall = w.Camera.Body()
+		assert(w.usable and math.abs(tall - 1.8 * 1.15) < 1e-6, tostring(tall))
+		-- and one can still be learnt
+		play(w, 60)
+		assert(type(NaviDB.height) == "table", "nothing learnt over " .. type(damaged))
+		assert(math.abs(NaviDB.height["Human:foot"] - 1.8) < 0.3, "still " .. tostring(NaviDB.height["Human:foot"]))
+	end
+	NaviDB = nil
+end)
+
+test("a damaged saved waypoint is let be", function()
+	for _, damaged in ipairs({ 5, "x", { map = "x" }, { map = 1429, x = {}, y = 0.5, tracked = true },
+		{ quest = {}, mapPin = "x", content = 1, vignette = 5 }, { pinMap = 1429, pinX = "x", pinY = 1 } }) do
+		local w = world()
+		w.Camera.Restore(damaged)
+		assert(w.client.waypoint == nil and w.client.quest == 0 and not w.client.mapPin and not w.client.content
+			and not w.client.vignette)
+		original_waypoint(w.client)
+		w.Camera.Restore(damaged)
+		assert(w.client.waypoint.position.x == 0.25, "the player's own")
+	end
+end)
+
+test("the waypoint is given back even when the camera can no longer read what is tracked", function()
+	local w = world()
+	original_waypoint(w.client)
+	w.Camera.Start()
+	w.client.step(60)
+	local read = C_SuperTrack.GetSuperTrackedQuestID
+	C_SuperTrack.GetSuperTrackedQuestID = function() error("gone") end
+	pcall(w.Camera.Stop)
+	C_SuperTrack.GetSuperTrackedQuestID = read
+	assert(w.client.waypoint.position.x == 0.25 and w.client.tracked, "not given back")
+	w.Camera.Start()
+	w.client.step(60)
+	assert(w.usable, "not started again")
+end)
+
 ---------------------------------------------------------------- the player's corpse
 -- As a ghost, `ahead` yards from the body and `aside` off the way to it, which is `rise` yards over the feet. off: how
 -- wrong Navi is about that height.
