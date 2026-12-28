@@ -34,8 +34,11 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it.
   - `Routing/Path.lua`: on a walkway (water or a drop past both edges, at most 34 yd wide) the line is moved to the
     middle of the walkable cells. Corners over 25 degrees are rounded where every piece of the curve can be walked, and
-    kept sharp where it cannot. A moved segment may cross cells next to water that the string pull would refuse, but
-    only from one dry floor to another. With roads preferred, only the walk that is kept is smoothed.
+    kept sharp where it cannot. A rounded corner keeps the line's own height where the floor is near it. A moved
+    segment may cross cells next to water that the string pull would refuse, but only from one dry floor to another. It moves sideways no faster than half a yard a yard. Each stretch that
+    centring changes is then compared with the same stretch uncentred, and kept only if it turns no more, turns back no
+    more often, has no more or sharper corners, and lies over no more water or unfloored ground. With roads preferred,
+    only the walk that is kept is smoothed.
 
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.

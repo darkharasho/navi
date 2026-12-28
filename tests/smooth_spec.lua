@@ -180,8 +180,7 @@ end
 local TRIPS = {
 	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, share = 89 },
 	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, share = 92 },
-	-- this one turns 61 degrees per 100 yd against the brief's 60 (58 with centring off): held at what was measured
-	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, share = 96, turn = 61.5 },
+	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, share = 96 },
 	{ name = "Crossroads to Ratchet", map = 1, from = { -440, -2650 }, to = { -950, -3700 }, share = 100 },
 }
 
@@ -212,7 +211,7 @@ for _, roads in ipairs({ true, false }) do
 			drawn.yards, drawn.turn, drawn.zigzags, arcs, sharp,
 			roads and (", %.0f%% road, %.1f yd off it at most"):format(percent, off) or ""))
 		expect(drawn.zigzags <= drawn.yards / 200, name .. ": weaves")
-		expect(drawn.turn <= (roads and trip.turn or 60), name .. ": turns too much")
+		expect(drawn.turn <= 60, name .. ": turns too much")
 		expect(drawn.joints == 0, name .. ": " .. drawn.joints .. " joints over 25 degrees")
 		rounds = rounds + arcs
 		expect(broken == 0, name .. ": " .. broken .. " rounded segments cannot be walked")

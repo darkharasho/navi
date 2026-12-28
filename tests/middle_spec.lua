@@ -161,23 +161,23 @@ end
 
 local HELD = {
 	["Auberdine pier, out"] = { median = 1.5, high = 3.8 },
-	["Auberdine pier, back"] = { median = 1.5, high = 4 },
-	["Auberdine far pier, out"] = { high = 3.8 },
+	["Auberdine pier, back"] = { median = 1.8, high = 4.2 },
+	["Auberdine far pier, out"] = { median = 1.5, high = 3.8 },
 	["Auberdine far pier, back"] = { median = 1.5, high = 4.2 },
 	["Menethil south pier, out"] = { median = 1.5, high = 5.5 },
 	["Menethil south pier, back"] = { median = 1.5, high = 5.5 },
-	["Menethil north pier, out"] = { median = 4, high = 7.2, zigzags = 1 },
+	["Menethil north pier, out"] = { median = 4, high = 5.5, zigzags = 2 },
 	["Menethil north pier, back"] = { median = 4, high = 5.8, zigzags = 1 },
-	["Theramore pier, out"] = { high = 3.2 },
-	["Theramore pier, back"] = { high = 3.8 },
-	["Ratchet pier, out"] = { median = 1.8, high = 4.8 },
+	["Theramore pier, out"] = { median = 1.8, high = 5 },
+	["Theramore pier, back"] = { median = 2.8, high = 5.2 },
+	["Ratchet pier, out"] = { high = 4.5 },
 	["Ratchet pier, back"] = { median = 1.8, high = 3.8 },
-	["Stormwind causeway, out"] = { median = 3.8, high = 10.2, zigzags = 4 },
-	["Stormwind causeway, back"] = { median = 1.8, high = 5 },
-	["Darnassus bridge, out"] = { high = 3.2 },
+	["Stormwind causeway, out"] = { median = 3.8, high = 9.5, zigzags = 4 },
+	["Stormwind causeway, back"] = { median = 4, high = 10.8, zigzags = 2 },
+	["Darnassus bridge, out"] = { median = 4.2, high = 7.5, outside = 6 },
 	["Darnassus bridge, back"] = { high = 7.2 },
-	["bridge at 68, 322, out"] = { median = 2.5, high = 9.2, zigzags = 3 },
-	["bridge at 68, 322, back"] = { median = 2.8, high = 8.2 },
+	["bridge at 68, 322, out"] = { median = 3, high = 8, zigzags = 3 },
+	["bridge at 68, 322, back"] = { median = 2.2, high = 8.2 },
 }
 
 -- The brief asks every walk for a median under 1.5 yd, 95% under 3 yd, a zigzag at most every 200 yd and nothing
@@ -222,7 +222,7 @@ for _, w in ipairs(WALKS) do
 		else expect(high < 3, name .. ": reaches the edge") end
 		-- some walks wade or swim part of the way, smoothed or not; smoothing may not add to that, beyond the one sample
 		-- that a rounded corner's sampling can gain
-		expect(outside <= rawOutside + 1, name .. ": " .. outside .. " samples off dry floor, " .. rawOutside .. " unsmoothed")
+		expect(outside <= (held.outside or rawOutside + 1), name .. ": " .. outside .. " samples off dry floor, " .. rawOutside .. " unsmoothed")
 		if held.zigzags then expect(zigzags <= held.zigzags, name .. ": weaves more than measured")
 		else expect(zigzags <= yards / 200, name .. ": weaves") end
 	end

@@ -145,7 +145,10 @@ local function walkRound(st, P, line, corner)
 \t\t\treturn false
 \t\tend
 \t\tgrid(st, k)
-\t\tb.z = st.z[k][node + 1]
+\t\t-- the line's own height where the floor is near it: a node's is one for its whole cell, and dips a sloping line
+\t\tif math.abs(st.z[k][node + 1] - b.z) > ZTOL then
+\t\t\tb.z = st.z[k][node + 1]
+\t\tend
 \tend
 \treturn k == wk and node == wn
 end
@@ -234,7 +237,7 @@ end
 -- what can be walked. The walking data knows that no finer than its cells, so the middle is read across them every few
 -- yards and averaged along the walk. Wider than WIDE yards between its edges, or bounded by what rises from it, ground
 -- is open and the line is left where it is.
-local SPACING, WIDE, LOOK, BLEND, SHIFT, SLACK, PASSES = 4, 34, 12, 15, 12, 3, 3
+local SPACING, WIDE, LOOK, BLEND, SHIFT, SLACK, PASSES, DRIFT, CLEAR = 4, 34, 12, 15, 12, 3, 3, 0.5, 8
 
 -- The height of the walking surface at (x, y) within 3 yards of z, dry ground only unless the walk swims there.
 local function floorAt(st, x, y, z, wet)
@@ -400,7 +403,7 @@ local function straight(st, P, a, b)
 end
 
 -- One stretch of the line with no jump or cover in it, moved to the middle and simplified again.
-local function centre(st, P, run)
+local function centre(st, P, run, mask)
 	local samples, along = {}, 0
 	for i = 1, #run do
 		local a, b = run[i], run[i + 1]
@@ -467,6 +470,25 @@ local function centre(st, P, run)
 		sample.shift = sample.dx and max(-ramp, min(ramp, sum / weight)) or 0
 		sample.hz = sample.z
 	end
+	-- nor at all near where centring was found to do harm
+	for i = 1, n do
+		local sample = samples[i]
+		for _, spot in ipairs(mask) do
+			if (sample.x - spot.x) ^ 2 + (sample.y - spot.y) ^ 2 < CLEAR ^ 2 then
+				sample.shift = 0
+			end
+		end
+	end
+	-- sideways only gradually, seen from either end
+	local function ease(first, last_, step)
+		for i = first, last_, step do
+			local sample, before = samples[i], samples[i - step]
+			local most = DRIFT * math.abs(sample.at - before.at)
+			sample.shift = sample.dx and max(before.shift - most, min(before.shift + most, sample.shift)) or 0
+		end
+	end
+	ease(2, n, 1)
+	ease(n - 1, 1, -1)
 	local function place(sample)
 		sample.x, sample.y, sample.z, sample.moved = sample.hx, sample.hy, sample.hz, nil
 		if math.abs(sample.shift) > 0.5 then
@@ -611,17 +633,18 @@ local function tidy(st, P, points)
 	return out
 end
 
-local function centred(st, P, points)
-	local out, run = {}, {}
+local function centred(st, P, points, mask)
+	local out, run, moved = {}, {}, false
 	local function flush()
 		if #run > 2 or #run == 2 then
 			-- each pass reads the middle again from where the last one left the line
 			for _ = 1, PASSES do
 				local before = run
-				run = centre(st, P, run)
+				run = centre(st, P, run, mask)
 				if run == before then
 					break
 				end
+				moved = true
 			end
 			for _, point in ipairs(run) do
 				out[#out + 1] = point
@@ -643,7 +666,216 @@ local function centred(st, P, points)
 		end
 	end
 	flush()
-	return tidy(st, P, out)
+	return moved and tidy(st, P, out) or nil
+end
+
+-- Centring is kept only where it leaves the line no more crooked, no wetter and no further off the floor than it was:
+-- a smooth line matters more than the exact middle.
+local ZIG, ON, SAME = math.rad(20), 0.35, math.rad(1.5)
+
+-- How crooked a drawn line is: what it turns, turns back and forth, joints over a rounded one's, and the sharpest.
+local function crooked(points, over, spots)
+	local turn, zigzags, joints, worst, last, before = 0, 0, 0, 0, 0, nil
+	for i = 2, #points do
+		local dx, dy = points[i].x - points[i - 1].x, points[i].y - points[i - 1].y
+		if dx * dx + dy * dy > 0.01 then
+			local heading = math.atan2(dy, dx)
+			if before then
+				local bend = (heading - before + math.pi) % (2 * math.pi) - math.pi
+				local size = math.abs(bend)
+				turn = turn + size
+				if size > ROUND_JOINT + 0.0002 then
+					joints, worst = joints + 1, max(worst, size)
+				end
+				local back = bend * last < 0 and size > ZIG and math.abs(last) > ZIG
+				if back then
+					zigzags = zigzags + 1
+				end
+				if spots and (back or size > over) then
+					spots[#spots + 1] = points[i - 1]
+				end
+				last = bend
+			end
+			before = heading
+		end
+	end
+	return turn, zigzags, joints, worst
+end
+
+-- Yards of a drawn line over water, and at heights with no floor.
+local function astray(st, points, spots)
+	local wet, off = 0, 0
+	for i = 2, #points do
+		local a, b = points[i - 1], points[i]
+		local az, bz = a.z or a.ground, b.z or b.ground
+		if az and bz and not (a.jump or a.depth) then
+			local length = sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+			local n = max(1, math.ceil(length / 2))
+			for j = 1, n do
+				local t = (j - 0.5) / n
+				local x, y, z = a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, az + (bz - az) * t
+				if not floorAt(st, x, y, z) then
+					if floorAt(st, x, y, z, true) then
+						wet = wet + length / n
+					else
+						off = off + length / n
+					end
+					if spots then
+						spots[#spots + 1] = { x = x, y = y }
+					end
+				end
+				tick()
+			end
+		end
+	end
+	return wet, off
+end
+
+-- Whether the stretch new is as smooth and as well placed as old. Where it is not, the places at fault go into spots.
+local function noWorse(st, old, new, spots)
+	local turn, zigzags, joints, worst = crooked(old)
+	local t, z, j, w = crooked(new)
+	local smooth = t <= turn + 0.001 and z <= zigzags and j <= joints and w <= worst + SAME
+	if not smooth then
+		crooked(new, max(worst + SAME, ROUND_JOINT + 0.0002), spots)
+	end
+	local wet, off = astray(st, old)
+	local found = {}
+	local newWet, newOff = astray(st, new, found)
+	if newWet <= wet and newOff <= off then
+		return smooth
+	end
+	for _, spot in ipairs(found) do
+		spots[#spots + 1] = spot
+	end
+	return false
+end
+
+-- How far along the line (x, y, z) lies on it, searching from segment i and no further than so many yards from the
+-- start, and the segment found.
+local function onLine(line, along, i, from, to, x, y, z)
+	while i < #line and along[i] <= to do
+		local a, b = line[i], line[i + 1]
+		local dx, dy = b.x - a.x, b.y - a.y
+		local long = dx * dx + dy * dy
+		local t = long > 0 and max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / long)) or 0
+		if (x - a.x - t * dx) ^ 2 + (y - a.y - t * dy) ^ 2 <= ON * ON then
+			local az, bz = a.z or a.ground, b.z or b.ground
+			local s = along[i] + t * (along[i + 1] - along[i])
+			if s >= from - 0.5 and (not (z and az and bz) or math.abs(az + (bz - az) * t - z) <= 3) then
+				return s, i
+			end
+		end
+		i = i + 1
+	end
+end
+
+-- The centred line, with each stretch where it leaves the uncentred one judged against the stretch it replaces.
+local function choose(st, old, new, again)
+	local along = { 0 }
+	for i = 2, #old do
+		along[i] = along[i - 1] + sqrt((old[i].x - old[i - 1].x) ^ 2 + (old[i].y - old[i - 1].y) ^ 2)
+	end
+	local at, shared = {}, {}
+	local seg, pos, gone = 1, 0, 0
+	for k = 1, #new do
+		local point, before = new[k], new[k - 1]
+		local z = point.z or point.ground
+		if before then
+			gone = gone + sqrt((point.x - before.x) ^ 2 + (point.y - before.y) ^ 2)
+		end
+		local found, i = onLine(old, along, seg, pos, pos + gone + 60, point.x, point.y, z)
+		if found and before and at[k - 1] then
+			local bz = before.z or before.ground
+			shared[k - 1] = onLine(old, along, seg, pos, found + 1, (before.x + point.x) / 2, (before.y + point.y) / 2,
+				z and bz and (z + bz) / 2) ~= nil
+			-- and at the heights the old line has there, which the floor is judged by
+			for _, end_ in ipairs({ { point, found, i, z }, { before, pos, seg, bz } }) do
+				local p, s, j, h = end_[1], end_[2], end_[3], end_[4]
+				local a, b = old[j], old[j + 1]
+				local az, cz = a and (a.z or a.ground), b and (b.z or b.ground)
+				if h and az and cz and along[j + 1] > along[j] then
+					local t = max(0, min(1, (s - along[j]) / (along[j + 1] - along[j])))
+					shared[k - 1] = shared[k - 1] and math.abs(az + (cz - az) * t - h) <= 0.5
+				end
+			end
+			for j = seg, i + 1 do
+				local h = old[j] and (old[j].z or old[j].ground)
+				if h and z and bz and along[j] >= pos - 0.1 and along[j] <= found + 0.1 and found > pos then
+					local t = max(0, min(1, (along[j] - pos) / (found - pos)))
+					shared[k - 1] = shared[k - 1] and math.abs(bz + (z - bz) * t - h) <= 0.5
+				end
+			end
+		end
+		if found then
+			at[k], seg, pos, gone = found, i, found, 0
+		end
+		tick()
+	end
+	at[#new] = at[#new] or along[#old]
+	local out, k, next_ = { new[1] }, 1, 1
+	while k < #new do
+		if shared[k] then
+			out[#out + 1], k = new[k + 1], k + 1
+		else
+			local e = k + 1
+			while e < #new and not (at[e] and shared[e]) do
+				e = e + 1
+			end
+			while next_ <= #old and along[next_] <= at[k] + 0.1 do
+				next_ = next_ + 1
+			end
+			local was, is = { out[#out - 1] }, { out[#out - 1] }
+			was[#was + 1], is[#is + 1] = out[#out], out[#out]
+			local first = #was
+			for i = next_, #old do
+				if along[i] >= at[e] - 0.1 then
+					break
+				end
+				was[#was + 1] = old[i]
+			end
+			was[#was + 1] = new[e]
+			for i = k + 1, e do
+				is[#is + 1] = new[i]
+			end
+			was[#was + 1], is[#is + 1] = new[e + 1], new[e + 1]
+			local last, spots = new[e + 1] and #was - 1 or #was, {}
+			local keep, stop = is, e - k + first
+			if not noWorse(st, was, is, spots) then
+				keep, stop = was, last
+				-- centred once more on its own, leaving alone where it did harm: one bad spot need not cost a whole pier
+				-- its middle
+				local span, mask = { unpack(was, first, last) }, {}
+				for _ = 1, 2 do
+					local middle = #spots > 0 and again(span, mask, spots)
+					if not middle then
+						break
+					end
+					local try = { unpack(was, 1, first - 1) }
+					for _, point in ipairs(middle) do
+						try[#try + 1] = point
+					end
+					local past = #try
+					try[#try + 1] = new[e + 1]
+					spots = {}
+					if noWorse(st, was, try, spots) then
+						keep, stop = try, past
+						break
+					end
+				end
+			end
+			for i = first + 1, stop do
+				out[#out + 1] = keep[i]
+			end
+			k = e
+		end
+	end
+	local turn, zigzags, joints = crooked(old)
+	local t, z, j = crooked(out)
+	if t > turn + 0.001 or z > zigzags or j > joints then
+		return old
+	end
+	return out
 end
 
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
@@ -747,12 +979,36 @@ local function start(job)
 \treturn run(job.map, job.from, job.to, job.waterCost, job.costOnly, job.hazards, job)
 """),
         ("""\tshaped.wet, points = wetYards, shaped
-""", """\tlocal function dress(walk)
-\t\tif Path.centring ~= false then
-\t\t\twalk = centred(st, P, walk)
+""", """\t-- the middle of a copy of the line, rounded, or nil when nothing moves
+\tlocal function middleOf(line, mask)
+\t\tlocal copy = {}
+\t\tfor i, point in ipairs(line) do
+\t\t\tlocal own = {}
+\t\t\tfor key, value in pairs(point) do
+\t\t\t\town[key] = value
+\t\t\tend
+\t\t\town.sharp, own.arc = nil, nil
+\t\t\tcopy[i] = own
 \t\tend
+\t\tlocal middle = centred(st, P, copy, mask)
+\t\tif middle and Path.rounding ~= false then
+\t\t\tmiddle = rounded(st, P, middle)
+\t\tend
+\t\treturn middle
+\tend
+\tlocal function again(span, mask, spots)
+\t\tfor _, spot in ipairs(spots) do
+\t\t\tmask[#mask + 1] = spot
+\t\tend
+\t\treturn middleOf(span, mask)
+\tend
+\tlocal function dress(walk)
+\t\tlocal middle = Path.centring ~= false and middleOf(walk, {})
 \t\tif Path.rounding ~= false then
 \t\t\twalk = rounded(st, P, walk)
+\t\tend
+\t\tif middle then
+\t\t\twalk = choose(st, walk, middle, again)
 \t\tend
 \t\twalk.wet = wetYards
 \t\treturn walk
