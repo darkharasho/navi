@@ -8,6 +8,58 @@
 ## X-License: GPL-3.0-or-later
 
 # engine
+Engine\Host.lua
+Engine\spf\Locales\enUS.lua
+Engine\spf\Core\Objectives.lua
+Engine\spf\Data\Routes.lua
+Engine\spf\Data\Transports.lua
+Engine\spf\Data\Taxi.lua
+Engine\spf\Data\Portals.lua
+Engine\spf\Data\Teleports.lua
+Engine\spf\Data\Zones.lua
+Engine\spf\Data\TownAreas.lua
+Engine\spf\Data\ZoneCells.lua
+Engine\spf\Data\Walks.lua
+Engine\spf\Data\WalkZones.lua
+Engine\spf\Data\RoadCells.lua
+Engine\spf\Data\Heights.lua
+Engine\spf\Data\IdleSpawns.lua
+Engine\spf\Data\SpellTargets.lua
+Engine\spf\Data\TravelSpeeds.lua
+Engine\spf\Transport\Model.lua
+Engine\spf\Routing\Savings.lua
+Engine\spf\Routing\PlanBounds.lua
+Engine\spf\Routing\Planner.lua
+Engine\spf\Routing\LegPoints.lua
+Engine\spf\Routing\QuestDestination.lua
+Engine\spf\Core\Core.lua
+Engine\spf\Core\Distance.lua
+Engine\spf\Transport\Timetable.lua
+Engine\spf\Transport\CompanionTimetables.lua
+Engine\spf\Transport\TaxiTimes.lua
+Engine\spf\Core\PortalProviders.lua
+Engine\spf\Core\PlanContext.lua
+Engine\spf\Transport\Observer.lua
+Engine\spf\Transport\Taxi.lua
+Engine\spf\Core\Progress.lua
+Engine\spf\Transport\Teleports.lua
+Engine\spf\Transport\PartyPortals.lua
+Engine\spf\Routing\PathCeiling.lua
+Engine\spf\Routing\PathGrid.lua
+Engine\spf\Routing\Path.lua
+Engine\spf\Routing\PathJobs.lua
+Engine\spf\Routing\Floor.lua
+Engine\spf\Routing\Band.lua
+Engine\spf\Journey\JourneySteps.lua
+Engine\spf\Journey\Hazards.lua
+Engine\spf\Journey\JourneySearch.lua
+Engine\spf\Journey\JourneyWalks.lua
+Engine\spf\Journey\JourneyStopArea.lua
+Engine\spf\Journey\JourneyBearing.lua
+Engine\spf\Journey\Journey.lua
+Engine\spf\Journey\AvoidTransport.lua
+Engine\spf\Journey\Resume.lua
+Engine\Ready.lua
 # /engine
 
 Camera.lua

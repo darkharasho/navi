@@ -19,6 +19,7 @@ client.markerHidden = false
 client.clock = 0
 client.attempts = 0 -- calls to C_Map.SetUserWaypoint
 client.uiMap = 1429
+client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WARRIOR", 1
 
 ---------------------------------------------------------------- secret values
 local Secret = {} -- arithmetic on these errors, as in the game
@@ -55,15 +56,49 @@ client.maps = {
 }
 local function ToWorld(uiMap, mx, my)
 	local m = client.maps[uiMap]
-	return m.north - m.size * my, m.west - m.size * mx
+	return m.north - (m.height or m.size) * my, m.west - (m.width or m.size) * mx
 end
 local function ToMap(uiMap, x, y)
 	local m = client.maps[uiMap]
-	return (m.west - y) / m.size, (m.north - x) / m.size
+	return (m.west - y) / (m.width or m.size), (m.north - x) / (m.height or m.size)
+end
+
+-- the smallest map holding a world point, as the game names the zone there
+local function MapAt(continent, x, y)
+	local best, area
+	for id, m in pairs(client.maps) do
+		local mx, my = ToMap(id, x, y)
+		local size = (m.width or m.size) * (m.height or m.size)
+		if m.continent == continent and mx >= 0 and mx <= 1 and my >= 0 and my <= 1 and (not area or size < area) then
+			best, area = id, size
+		end
+	end
+	return best
+end
+
+-- zone maps as the game has them, from a table of world regions (the engine's Data/Zones.lua)
+function client.useZones(zones)
+	client.maps = {}
+	for id, z in pairs(zones) do
+		client.maps[id] = { continent = z.map, north = z.maxX, west = z.maxY, height = z.maxX - z.minX, width = z.maxY - z.minY }
+	end
+	client.uiMap = nil
 end
 
 C_Map = {
-	GetBestMapForUnit = function() return S(client.uiMap, "position") end,
+	GetBestMapForUnit = function()
+		return S(client.uiMap or MapAt(client.player.map, client.player.x, client.player.y), "position")
+	end,
+	GetMapPosFromWorldPos = function(continent, world, uiMap)
+		local x, y = world:GetXY()
+		uiMap = uiMap or MapAt(continent, x, y)
+		local m = client.maps[uiMap]
+		if m and m.continent == continent then return uiMap, Vector(ToMap(uiMap, x, y)) end
+	end,
+	GetMapInfo = function(uiMap)
+		if client.maps[uiMap] then return { mapID = uiMap, mapType = 3, name = "Zone " .. uiMap } end
+	end,
+	GetMapInfoAtPosition = function() end,
 	GetWorldPosFromMapPos = function(uiMap, pos)
 		if not client.maps[uiMap] then return end
 		local x, y = ToWorld(uiMap, pos:GetXY())
@@ -93,7 +128,13 @@ C_Map = {
 	end,
 }
 
-Enum = { SuperTrackingType = { Quest = 0, UserWaypoint = 1 } }
+Enum = {
+	SuperTrackingType = { Quest = 0, UserWaypoint = 1 },
+	CompressionMethod = { Zlib = 1 },
+	UIMapType = { Continent = 2, Zone = 3 },
+	SpellBookSpellBank = { Player = 0 },
+	FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 },
+}
 C_SuperTrack = {
 	SetSuperTrackedUserWaypoint = function(on)
 		client.tracked = on and client.waypoint ~= nil or false
@@ -121,6 +162,8 @@ function Region:GetScript(name) return self.scripts[name] end
 function Region:RegisterEvent(event) self.events[event] = true end
 function Region:UnregisterEvent(event) self.events[event] = nil end
 function Region:UnregisterAllEvents() self.events = {} end
+function Region:IsEventRegistered(event) return self.events[event] == true end
+Region.RegisterUnitEvent = Region.RegisterEvent
 function Region:Show() self.shown = true end
 function Region:Hide() self.shown = false end
 function Region:SetShown(on) self.shown = on and true or false end
@@ -168,9 +211,10 @@ function Region:CreateTexture()
 	return t
 end
 
-function CreateFrame(_, _, parent)
+function CreateFrame(_, name, parent)
 	local f = New(parent)
 	frames[#frames + 1] = f
+	if name then _G[name] = f end
 	return f
 end
 client.frames = frames
@@ -178,6 +222,7 @@ client.frames = frames
 UIParent, WorldFrame, SlashCmdList = New(), New(), {}
 
 function hooksecurefunc(object, name, hook)
+	assert(type(object[name]) == "function", "hooksecurefunc: no function " .. tostring(name))
 	local original = object[name]
 	object[name] = function(...)
 		original(...)
@@ -195,7 +240,7 @@ end
 function GetPlayerFacing() return S(client.player.facing % (2 * pi), "facing") end
 function GetCameraZoom() return S(client.camera.zoom, "zoom") end
 function GetCVar(name) if name == "cameraFov" then return "90" end end
-function UnitRace() return client.race, client.race end
+function UnitRace() return client.race, client.race, client.raceID end
 function IsMounted() return client.mounted end
 function GetShapeshiftFormID() return S(client.form, "form") end
 function IsInInstance() return client.instance end
@@ -276,7 +321,45 @@ local function PlaceMarker()
 end
 
 ---------------------------------------------------------------- time
--- n frames: the marker shows the previous frame's camera, then this frame is drawn and OnUpdates run
+---------------------------------------------------------------- timers
+local timers, sequence = {}, 0
+local function Schedule(seconds, fn)
+	sequence = sequence + 1
+	local timer = { at = client.clock + seconds, order = sequence, fn = fn }
+	timers[#timers + 1] = timer
+	return timer
+end
+
+C_Timer = {
+	After = function(seconds, fn) Schedule(seconds, fn) end,
+	NewTicker = function(seconds, fn)
+		local ticker = {}
+		local function tick()
+			if ticker.cancelled then return end
+			fn(ticker)
+			if not ticker.cancelled then Schedule(seconds, tick) end
+		end
+		Schedule(seconds, tick)
+		function ticker:Cancel() self.cancelled = true end
+		return ticker
+	end,
+}
+
+-- those due this frame, in order; one scheduled by another waits for the next frame
+local function RunTimers()
+	local due, later = {}, {}
+	for _, timer in ipairs(timers) do
+		local list = timer.at <= client.clock and due or later
+		list[#list + 1] = timer
+	end
+	if #due == 0 then return end
+	timers = later
+	table.sort(due, function(a, b) return a.at < b.at or (a.at == b.at and a.order < b.order) end)
+	for _, timer in ipairs(due) do timer.fn() end
+end
+
+-- n frames: the marker shows the previous frame's camera, then this frame is drawn, timers and OnUpdates run.
+-- client.frameMs is the real time the addon's timers and OnUpdates took in the newest frame.
 function client.step(n)
 	for _ = 1, n or 1 do
 		client.clock = client.clock + FRAME
@@ -286,18 +369,143 @@ function client.step(n)
 		eased = eased and eased + (target - eased) * (1 - exp(-FRAME / 0.110)) or target
 		drawn = Snapshot()
 		SuperTrackedFrame:UpdateAlpha()
+		local began = debugprofilestop()
+		RunTimers()
 		for i = 1, #frames do
 			local f = frames[i]
 			if f.scripts.OnUpdate and f:IsVisible() then f.scripts.OnUpdate(f, FRAME) end
 		end
+		client.frameMs = debugprofilestop() - began
 		pointed = Target()
 	end
 end
+
+---------------------------------------------------------------- the rest of what the engine asks about
+local ffi = require("ffi")
+ffi.cdef([[
+typedef struct { long seconds; long nanoseconds; } navi_timespec;
+int clock_gettime(int clock, navi_timespec *time);
+int uncompress(unsigned char *dest, unsigned long *destLen, const unsigned char *source, unsigned long sourceLen);
+int EVP_DecodeBlock(unsigned char *t, const unsigned char *f, int n);
+]])
+local zlib, crypto = ffi.load("z"), ffi.load("libcrypto.so.3")
+local now = ffi.new("navi_timespec")
+
+function debugprofilestop()
+	ffi.C.clock_gettime(1, now) -- monotonic
+	return tonumber(now.seconds) * 1000 + tonumber(now.nanoseconds) / 1e6
+end
+
+C_EncodingUtil = {
+	DecodeBase64 = function(source)
+		local bare = source:gsub("=", "")
+		local pad = (4 - #bare % 4) % 4
+		local padded = bare .. string.rep("=", pad)
+		local length = #padded / 4 * 3
+		local buffer = ffi.new("unsigned char[?]", length)
+		if crypto.EVP_DecodeBlock(buffer, padded, #padded) ~= length then return nil end
+		return ffi.string(buffer, length - pad)
+	end,
+	DecompressString = function(source)
+		local buffer, size = ffi.new("unsigned char[65536]"), ffi.new("unsigned long[1]", 65536)
+		if zlib.uncompress(buffer, size, source, #source) ~= 0 then return nil end
+		return ffi.string(buffer, tonumber(size[0]))
+	end,
+}
+
+function GetFramerate() return 1 / FRAME end
+function GetServerTime() return 1800000000 + math.floor(client.clock) end
+function geterrorhandler() return function(message) error(message, 0) end end
+function GetUnitSpeed() return 0, 7 end
+function UnitPosition()
+	return S(client.player.x, "position"), S(client.player.y, "position"), 0, S(client.player.map, "position")
+end
+function UnitClass() return client.class, client.class end
+function UnitFactionGroup() return client.faction end
+function UnitLevel() return client.level end
+function UnitName() return "Tester" end
+function UnitGUID() end
+function UnitExists() return false end
+function UnitIsPlayer() return false end
+function UnitIsUnit() return false end
+function UnitCanAttack() return false end
+function UnitIsDeadOrGhost() return false end
+function UnitOnTaxi() return false end
+function UnitInVehicle() return false end
+function IsFlying() return false end
+function IsFalling() return false end
+function IsSwimming() return false end
+function IsPlayerMoving() return false end
+function IsShiftKeyDown() return false end
+function IsInGroup() return false end
+function IsInRaid() return false end
+function GetInstanceInfo() return "", "none" end
+function GetBindLocation() end
+UNKNOWN = "Unknown"
+
+C_UnitAuras = { GetPlayerAuraBySpellID = function() end }
+C_SpellBook = { IsSpellKnown = function() return false end, GetNumSpellBookSkillLines = function() return 0 end }
+C_Spell = {
+	GetSpellInfo = function() end, GetSpellName = function() end, GetSpellTexture = function() end,
+	GetSpellCooldown = function() end, IsSpellInRange = function() end, IsSpellUsable = function() return false end,
+}
+C_Item = {
+	GetItemCount = function() return 0 end, GetItemCooldown = function() return 0, 0, 1 end,
+	IsEquippedItem = function() return false end, IsUsableItem = function() return false end,
+	IsItemInRange = function() end, GetItemNameByID = function() end, GetItemIconByID = function() end,
+}
+C_MountJournal = { GetMountIDs = function() return {} end, GetMountInfoByID = function() end }
+C_QuestLog = { GetQuestObjectives = function() end, GetTitleForQuestID = function() end, IsComplete = function() return false end }
+C_Minimap = { IsInsideQuestBlob = function() return false end }
+C_NamePlate = { GetNamePlates = function() return {} end }
+C_TaxiMap = { GetAllTaxiNodes = function() return {} end, ShouldMapShowTaxiNodes = function() return false end }
 
 ---------------------------------------------------------------- loading the addon
 client.ns = {}
 function client.load(path)
 	assert(loadfile(path))("Navi", client.ns)
+	return client.ns
+end
+
+-- the files a TOC lists, following XML includes, in the game's order
+function client.files(toc)
+	local folder, list = toc:match("^(.*/)") or "", {}
+	for line in io.lines(toc) do
+		line = line:gsub("\\", "/"):gsub("%s+$", "")
+		if line:match("%.xml$") then
+			local xml = folder .. line
+			for file in assert(io.open(xml)):read("*a"):gmatch('<Script file="([^"]+)"') do
+				list[#list + 1] = xml:match("^(.*/)") .. file
+			end
+		elseif line ~= "" and line:sub(1, 1) ~= "#" then
+			list[#list + 1] = folder .. line
+		end
+	end
+	return list
+end
+
+local loaded = {}
+local function LoadAddOn(name, ns)
+	for _, file in ipairs(client.files(name .. "/" .. name .. ".toc")) do
+		assert(loadfile(file))(name, ns)
+	end
+	loaded[name] = true
+	client.fire("ADDON_LOADED", name)
+end
+
+C_AddOns = {
+	IsAddOnLoaded = function(name) return loaded[name] == true end,
+	LoadAddOn = function(name)
+		if not loaded[name] then LoadAddOn(name, {}) end
+		return true
+	end,
+}
+
+-- loads the whole addon as the game does, then logs in
+function client.login()
+	LoadAddOn("Navi", client.ns)
+	client.fire("PLAYER_LOGIN")
+	client.fire("PLAYER_ENTERING_WORLD")
 	return client.ns
 end
 

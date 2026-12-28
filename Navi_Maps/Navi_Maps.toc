@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Navi Maps
+## Notes: Walking maps for Navi, loaded when a trip needs them.
+## Author: darkharasho
+## Version: 0.1.0
+## LoadOnDemand: 1
+## Dependencies: Navi
+## X-License: GPL-3.0-or-later
+
+Nav\Nav.xml
+RoadEdges.lua

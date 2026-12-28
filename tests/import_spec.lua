@@ -1,0 +1,118 @@
+-- The generated engine: what tools/import_engine.py writes, and that nothing it needs is missing.
+local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
+local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
+
+local function check(ok, message)
+	if not ok then error(message, 2) end
+end
+
+local function quote(path) return "'" .. path:gsub("'", "'\\''") .. "'" end
+
+local function output(command)
+	local pipe = assert(io.popen(command .. " && echo OK"))
+	local text = pipe:read("*a")
+	pipe:close()
+	check(text:sub(-3) == "OK\n", "failed: " .. command)
+	return text:sub(1, -4)
+end
+
+local function lines(text)
+	local list = {}
+	for line in text:gmatch("[^\r\n]+") do list[#list + 1] = line end
+	return list
+end
+
+local function read(path)
+	local file = assert(io.open(path, "rb"), path)
+	local text = file:read("*a")
+	file:close()
+	return text
+end
+
+check(io.open(source .. "/ShortestPathForever.toc"), "no checkout of the engine at " .. source .. " (set NAVI_SPF_SOURCE)")
+
+---------------------------------------------------------------- the same bytes every time, and as committed
+local first, second = output("mktemp -d"):gsub("\n", ""), output("mktemp -d"):gsub("\n", "")
+for _, out in ipairs({ first, second }) do
+	output("mkdir " .. quote(out .. "/Navi") .. " && cp Navi/Navi.toc " .. quote(out .. "/Navi/"))
+	output("nice -n 19 python3 -I tools/import_engine.py --source " .. quote(source) .. " --out " .. quote(out))
+end
+output("diff -r " .. quote(first) .. " " .. quote(second))
+for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav", "Navi_Maps/RoadEdges.lua" }) do
+	output("diff -r " .. quote(first .. "/" .. path) .. " " .. quote(path))
+end
+output("rm -rf " .. quote(first) .. " " .. quote(second))
+
+---------------------------------------------------------------- the upstream names are gone
+local engine = lines(output("find Navi/Engine -name '*.lua' | sort"))
+local generated = lines(output("find Navi/Engine/spf Navi_Maps -type f | sort"))
+generated[#generated + 1] = "Navi/Navi.toc"
+for _, path in ipairs(generated) do
+	local code = read(path):gsub("%-%-[^\n]*", "")
+	check(not code:find("ShortestPathForever", 1, true), path .. " names ShortestPathForever")
+	check(not code:find("%f[%w_]ForeverCore%f[^%w_]"), path .. " names ForeverCore")
+end
+
+---------------------------------------------------------------- the TOC lists every file, in upstream order
+local upstream = {}
+for i, line in ipairs(lines(output("git -C " .. quote(source) .. " show " .. PIN .. ":ShortestPathForever.toc"))) do
+	if line:sub(1, 1) ~= "#" then upstream[line:gsub("\\", "/")] = i end
+end
+local block = lines(assert(read("Navi/Navi.toc"):match("\n# engine\n(.-)# /engine\n"), "no engine block"))
+check(block[1] == "Engine\\Host.lua" and block[#block] == "Engine\\Ready.lua", "Host.lua and Ready.lua go round the engine")
+local listed, previous = {}, 0
+for i = 2, #block - 1 do
+	local file = assert(block[i]:match("^Engine\\spf\\(.+)$"), block[i]):gsub("\\", "/")
+	check(upstream[file] and upstream[file] > previous, file .. " is out of upstream order")
+	previous = upstream[file]
+	listed["Navi/Engine/spf/" .. file] = true
+end
+local count = 0
+for _, path in ipairs(lines(output("find Navi/Engine/spf -type f"))) do
+	check(listed[path], path .. " is not in Navi.toc")
+	count = count + 1
+end
+check(count == #block - 2, "Navi.toc lists a file that is not there")
+
+---------------------------------------------------------------- every name the engine uses is there
+-- names whose every use first checks that they, or what leads to them, are there
+local OPTIONAL = {}
+for name in ([[APIInput AdvanceGuide Corpse Credits Farming FocusedTrackingChanged FocusedTrackingReset
+	FocusedWaypointChanged JourneyLegChanged JourneyStopObserved JourneyStopsEditor NavVersion NextJourneyStop
+	RefreshHearthPin RefreshJourneyPin ReportLines RestedXPHasActiveSteps RestedXPOwnsWaypoint ServicesChanged
+	broken]]):gmatch("%S+") do
+	OPTIONAL[name] = true
+end
+
+local used, defined, guideUsed, guideDefined = {}, {}, {}, {}
+engine[#engine + 1] = "Navi_Maps/RoadEdges.lua" -- loads onto the engine's table with the maps
+for _, path in ipairs(engine) do
+	local code = read(path):gsub("%-%-[^\n]*", "")
+	for name in code:gmatch("%f[%w_]ns%.([%a_][%w_]*)") do used[name] = path end
+	for name in code:gmatch("function ns[%.:]([%a_][%w_]*)") do defined[name] = true end
+	-- assignments, including several names at once: ns.a, ns.b = x, y
+	for line in code:gmatch("[^\n]+") do
+		local targets = line:match("^%s*(ns%.[%w_%., ]-)%s*=%f[^=]")
+		for name in (targets or ""):gmatch("ns%.([%a_][%w_]*)") do defined[name] = true end
+	end
+	for name in code:gmatch("%f[%w_][Gg]uide%.([A-Z][%w_]*)") do guideUsed[name] = path end
+	for name in code:gmatch("ns%.JourneyGuide%.([A-Z][%w_]*)") do guideUsed[name] = path end
+	for name in code:gmatch("function Guide%.([%a_][%w_]*)") do guideDefined[name] = true end
+end
+
+local function missing(uses, has, optional)
+	local list = {}
+	for name, path in pairs(uses) do
+		if not has[name] and not optional[name] then list[#list + 1] = name .. " (" .. path .. ")" end
+	end
+	table.sort(list)
+	return table.concat(list, ", ")
+end
+
+check(missing(used, defined, OPTIONAL) == "", "missing: " .. missing(used, defined, OPTIONAL))
+check(missing(guideUsed, guideDefined, {}) == "", "missing from the guide: " .. missing(guideUsed, guideDefined, {}))
+for name in pairs(OPTIONAL) do
+	check(used[name] and not defined[name], name .. " is no longer an optional name")
+end
+
+print(string.format("import: %d engine files, same bytes twice, nothing missing", count))
