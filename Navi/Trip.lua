@@ -79,7 +79,13 @@ local Refresh
 local function SameInfo(a, b)
 	if not (a and b) then return a == b end
 	local p, q = a.place, b.place
-	if a.kind ~= b.kind then return false end
+	if a.kind ~= b.kind or a.next ~= b.next then return false end
+	-- the same departure, told a second later, differs only by rounding
+	if (a.leaves and b.leaves) then
+		if math.abs(a.leaves - b.leaves) > 1 then return false end
+	elseif a.leaves ~= b.leaves then
+		return false
+	end
 	if not (p and q) then return p == q end
 	return p.map == q.map and p.x == q.x and p.y == q.y
 end
@@ -193,15 +199,82 @@ local function WalkTo(plan, leg)
 	end
 end
 
--- what to do to get onto a leg that is not walked, its second line, and what the card shows with them: the kind of
--- thing, and the place it is done at
+local FEW = 200 -- yards of walking between two rides that are not worth saying
+local TRANSPORT = { boat = true, zeppelin = true, tram = true }
+
+-- "%s" with the name of where the leg ends, or nothing when it has none
+local function To(words, leg)
+	local name = Engine.PlaceName(leg)
+	if name and name ~= "" and name ~= UNKNOWN then return words:format(name) end
+end
+
+-- yards along a walk's way, once it has one
+local function Length(leg)
+	local points = leg.walkPoints
+	if leg.walkPlaceholder or not (points and #points > 1) then return end
+	local total = 0
+	for i = 2, #points do
+		total = total + math.sqrt((points[i].x - points[i - 1].x) ^ 2 + (points[i].y - points[i - 1].y) ^ 2)
+	end
+	return total
+end
+
+local function Short(walk)
+	local from, to = walk.from, walk.to
+	return from.map == to.map and (from.x - to.x) ^ 2 + (from.y - to.y) ^ 2 < FEW ^ 2
+end
+
+-- the words for the step of the plan after `leg`, when there is one
+local function Then(plan, leg)
+	local legs = plan and plan.legs or {}
+	local at
+	for i, other in ipairs(legs) do
+		if other == leg then at = i end
+	end
+	local after = at and legs[at + 1]
+	if not after then return end
+	if after.mode == "walk" and legs[at + 2] and Short(after) then after = legs[at + 2] end
+	local mode, words = after.mode, nil
+	if mode == "walk" then
+		local yards = not legs[at + 2] and Length(after)
+		if yards and yards >= 10 then
+			words = ("walk %d yd"):format(10 * math.floor(yards / 10 + 0.5))
+		else
+			words = To("walk to %s", after)
+		end
+	elseif mode == "flight" then
+		words = To("fly to %s", after)
+	elseif TRANSPORT[mode] then
+		words = To("take the " .. mode .. " to %s", after)
+	elseif mode == "lift" then
+		words = "take the lift"
+	elseif mode == "portal" then
+		words = To("use the portal to %s", after)
+	elseif mode == "passage" then
+		words = after.to.map == TRAM and "go into the Deeprun Tram" or To("go through to %s", after)
+	elseif mode == "teleport" then
+		words = after.teleport.item == HEARTHSTONE and "use your Hearthstone" or Engine.TeleportAction(after)
+	end
+	return words and "Then: " .. words
+end
+
+-- the plan's step for the ride you are on
+local function Riding(plan, index, ride)
+	for i = index or 1, plan and #plan.legs or 0 do
+		local leg = plan.legs[i]
+		if ride.mode == "flight" and leg.mode == "flight" or ride.route and leg.route == ride.route then return leg end
+	end
+end
+
+-- what to do to get onto a leg that is not walked, its second line, and what the message shows with them: the kind of
+-- thing, the place it is done at, what comes after and when it leaves
 local function Instruction(leg, plan)
 	local mode = leg.mode
 	if mode == "teleport" then
 		local text = leg.teleport.item == HEARTHSTONE and "Use your Hearthstone" or Engine.TeleportAction(leg)
-		return text, nil, { kind = mode }
+		return text, nil, { kind = mode, next = Then(plan, leg) }
 	end
-	local info = { kind = mode, place = Engine.WaitingSpot(leg, WalkTo(plan, leg)) }
+	local info = { kind = mode, place = Engine.WaitingSpot(leg, WalkTo(plan, leg)), next = Then(plan, leg) }
 	if mode == "flight" then
 		return "Right-click the flight master", "flying to " .. Engine.PlaceName(leg), info
 	elseif mode == "portal" then
@@ -212,7 +285,9 @@ local function Instruction(leg, plan)
 	end
 	local text = mode == "lift" and "Take the lift" or ("Take the %s to %s"):format(mode, Engine.PlaceName(leg))
 	-- away from the stop you may be aboard already, and the next departure is not yours
-	local departs = Near(leg.from) and Engine.Departs(leg)
+	local departs, period
+	if Near(leg.from) then departs, period = Engine.Departs(leg) end
+	if departs then info.leaves, info.period = GetTime() + departs, period end
 	return text, departs and Wait(departs) or nil, info
 end
 
@@ -255,7 +330,9 @@ local function Look()
 	if ride then
 		lost, fighting, docked = nil, nil, nil
 		local text = ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
-		return "riding", nil, text or UNDER_WAY[ride.mode], nil, { kind = ride.mode, place = ride.to }
+		local on = Riding(plan, index, ride)
+		return "riding", nil, text or UNDER_WAY[ride.mode], nil,
+			{ kind = ride.mode, place = ride.to, next = on and Then(plan, on) }
 	end
 	if landing then return "planning" end
 	if fighting then

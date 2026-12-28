@@ -1,31 +1,115 @@
-# Navi
+<p align="center">
+  <img src="docs/images/hero.png" alt="Navi: pick a spot on your map, follow the line">
+</p>
 
-A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and follow a line on the ground to it.
+<p align="center">
+  <b>A glowing line on the ground, from where you stand to where you want to be.</b><br>
+  For World of Warcraft: Forever &nbsp;·&nbsp; GPL-3.0 &nbsp;·&nbsp; by darkharasho
+</p>
 
-## Using it
+---
 
-- Hold **Alt** and click a spot on your world map. The line appears on the ground, on the map and on the minimap. Follow it.
-- When there is something else to do, such as taking a boat or a flight, a card near the top of the screen says what,
-  and how far off it is.
-- Signs stand over the boat, zeppelin, tram or flight master to go to next, and over the end of your walk.
-- To stop, Alt-click the destination marker or type `/navi`. Alt-click somewhere else to go there instead.
+Most navigation addons give you an arrow and leave the rest to you. Arrows point through mountains.
 
-The line is drawn over the picture, so it does not hide behind buildings, trees or characters.
+Navi works out the whole trip, including the flight, the boat and the tram, and draws the way on the ground in front
+of your feet.
 
-## Settings
+## Three steps
 
-Click the Navi button on the minimap, or type `/navi settings`. Drag the button to move it round the minimap.
+1. **Open your map.**
+2. **Hold Alt and click** where you want to go.
+3. **Follow the line.**
 
-You can have it prefer roads, pick the line's color, opacity and thickness, hide the line on the ground while you're
-fighting, show your route on the minimap or not, and, as a Friend of Fishes, be sent on long swims when they're
-quicker. **Reset** puts all of these back.
+That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To go somewhere else, Alt-click there.
 
-## Installing
+## What you get
 
-Copy the `Navi` and `Navi_Maps` folders into your game's `_forever_/Interface/AddOns` folder and restart the game.
+**🗺️ The whole trip, not just the walk.** Navi compares walking with flight paths you know, boats, zeppelins, lifts,
+portals and the Deeprun Tram, then picks the quickest. Right-click the flight master and it buys the flight for you.
 
-## Licence and credits
+**✨ A line that stays on the ground.** It follows real hills and valleys, fades out ahead of you, and keeps still when
+you jump.
 
-GPL-3.0-or-later ([LICENSE](LICENSE)). Routes, travel data and walking maps come from
-[Shortest Path Forever](https://github.com/cjber/shortest-path-forever) by cjber. The camera method comes from
-Drawcraft's published write-up. Everything bundled and what it is built from is listed in [NOTICE.md](NOTICE.md).
+**⛵ Signs that teach you the way.** One floats over the next boat, zeppelin, tram or flight master and says where it
+goes, so after a few trips you'll know the docks by heart. Another marks the end of your walk.
+
+**🧭 The same route everywhere.** On the ground, on the world map and on the minimap.
+
+**🤫 Nothing in your way.** While you're walking there is only the line. A message appears when there's something else to
+do, then leaves.
+
+## Pick your message
+
+Four looks for the message at the top of the screen. Choose one under **Top message** in the settings.
+
+<p align="center">
+  <img src="docs/images/styles.png" alt="The four message styles: Fairy, Plaque, GPS and Floating words">
+</p>
+
+<sub>Pictures on this page are drawings, not screenshots. The game uses its own lettering.</sub>
+
+## Make it yours
+
+Click the fairy on your minimap, or type `/navi settings`.
+
+| Setting | What it does |
+|---|---|
+| **Prefer roads** | Follows roads where they go your way, even if it's a bit longer |
+| **Line color, opacity, thickness** | Loud or subtle, any color you like |
+| **Hide in combat** | Clears the line off the ground while you fight |
+| **Show on minimap** | Draws your route there too |
+| **Friend of Fishes** | Allows long swims when they're quicker. Off unless you like it wet |
+| **Top message** | Fairy, Plaque, GPS or Floating words |
+| **Reset** | Puts it all back |
+
+## Install
+
+1. Copy the `Navi` and `Navi_Maps` folders into `World of Warcraft/_forever_/Interface/AddOns`.
+2. Restart the game.
+
+You need both folders: `Navi` is the addon, `Navi_Maps` is what it knows about the world.
+
+## Good to know
+
+- The game doesn't tell addons what is in front of what, so the line hides behind hills
+  but can show through buildings, trees and characters.
+- There is no line inside the Deeprun Tram, which has no map. Navi tells you what to do instead.
+- Open a flight master's map once, and Navi knows your flight points from then on.
+
+## For the curious
+
+<details>
+<summary><b>How do you draw on the ground when addons can't?</b></summary>
+<br>
+
+The game won't tell an addon where the camera is. It does have a waypoint marker that floats over a spot in the world,
+though, and an addon can see where on the screen that marker lands. Navi plants one, watches how it moves, and works out
+the camera's angle, distance and height from it. Then it knows where on your screen each yard of the route belongs, and
+draws it there every frame.
+
+</details>
+
+<details>
+<summary><b>Building and testing</b></summary>
+<br>
+
+There is nothing to build. The tests run outside the game with LuaJIT, against a pretend client:
+
+```sh
+tests/run.sh       # every test
+NAVI_ADDONS="/path/to/_forever_/Interface/AddOns" tools/install.sh   # and, if they pass, copies it into the game
+```
+
+`tools/import_engine.py` brings in the route engine. `tools/import_terrain.py` reads ground heights from your own copy
+of the game.
+
+</details>
+
+## Thanks
+
+Navi stands on [**Shortest Path Forever**](https://github.com/cjber/shortest-path-forever) by cjber, which supplies the
+route engine, travel data and walking maps. The way it reads the camera comes from Drawcraft's published write-up. The
+idea comes from RuneLite's Shortest Path plugin.
+
+Licensed under [GPL-3.0-or-later](LICENSE). Everything bundled, and what it was made from, is in [NOTICE.md](NOTICE.md).
+World of Warcraft belongs to Blizzard Entertainment, who have nothing to do with this addon.

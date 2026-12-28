@@ -1079,8 +1079,8 @@ end)
 
 ---------------------------------------------------------------- the card
 local function card()
-	local p = Navi.Prompt
-	return p.icon.atlas or p.icon.file, p.distance:IsShown() and p.distance.text or nil
+	local l = Navi.Prompt.look
+	return l.icon.file:match("Icon(%w+)$"), l.distance:IsShown() and l.distance.text:match("%d+ yd") or nil
 end
 
 -- the card's icon, and its distance against the stop's
@@ -1106,14 +1106,14 @@ case("the card for the boat: its icon, the yards to the dock, none on it, and sa
 	walkPath()
 	local dock = snap().info.place
 	stepOff(dock, 25)
-	cardShows("boat", "flightmasterferry", dock, "by the dock")
+	cardShows("boat", "Boat", dock, "by the dock")
 	stepOff(dock, 3)
-	cardShows("boat", "flightmasterferry", nil, "on it")
+	cardShows("boat", "Boat", nil, "on it")
 	local carry = board()
 	carry(30000)
 	is(snap().state, "riding")
 	is(snap().info.kind, "boat")
-	is(card(), "flightmasterferry")
+	is(card(), "Boat")
 end)
 
 case("the card for a flight: the wing, and the yards to the flight master", function()
@@ -1121,11 +1121,11 @@ case("the card for a flight: the wing, and the yards to the flight master", func
 	run(2)
 	local master = snap().info.place
 	stepOff(master, 30)
-	cardShows("flight", "taxinode_alliance", master, "by the flight master")
+	cardShows("flight", "Flight", master, "by the flight master")
 	client.taxi = true
 	run(1.5)
 	is(snap().info.kind, "flight", "flying:")
-	is(card(), "taxinode_alliance")
+	is(card(), "Flight")
 end)
 
 case("the card through the tram: the way in with its yards, none inside", function()
@@ -1137,12 +1137,12 @@ case("the card through the tram: the way in with its yards, none inside", functi
 	local passage = legNow()
 	local way = passage.from
 	stepOff(way, 20)
-	cardShows("passage", "questlog-questtypeicon-dungeon", way, "at the way in")
+	cardShows("passage", "Passage", way, "at the way in")
 	client.instance, client.instanceID = true, 369
 	place(369, passage.to.x, passage.to.y)
 	run(10)
 	is(snap().text, "Take the tram to Ironforge")
-	cardShows("tram", "poi-door-arrow-down", nil, "inside")
+	cardShows("tram", "Tram", nil, "inside")
 end)
 
 case("the card for a portal: its icon and the yards to it", function()
@@ -1153,7 +1153,41 @@ case("the card for a portal: its icon and the yards to it", function()
 	local portal = snap().info.place
 	stepOff(portal, 20)
 	assert(snap().text:find("Use the portal to", 1, true), snap().text)
-	cardShows("portal", "TaxiNode_Continent_Neutral", portal, "by the portal")
+	cardShows("portal", "Portal", portal, "by the portal")
+end)
+
+case("what comes after, and when it leaves", function()
+	start()
+	begin(AUBERDINE, THERAMORE)
+	routed()
+	walkPath()
+	is(snap().text, "Take the boat to Menethil Harbor")
+	is(snap().info.leaves, nil, "no departure seen:")
+	-- a few steps between the two docks of Menethil are not worth a line of their own
+	is(snap().info.next, "Then: take the boat to Theramore")
+	local carry, leg = board(75)
+	is(snap().info.next, "Then: take the boat to Theramore", "aboard:")
+	carry()
+	place(leg.to.map, leg.to.x, leg.to.y)
+	run(10)
+	walkPath()
+	is(snap().text, "Take the boat to Theramore")
+	assert(snap().info.next:find("^Then: walk "), tostring(snap().info.next))
+	sight(legNow(), 90)
+	run(2)
+	local info = snap().info
+	assert(info.leaves, "no departure")
+	assert(math.abs(info.leaves - client.clock - 88) < 3, "leaves in " .. (info.leaves - client.clock))
+	assert(info.period > 100, "no round")
+	local same = info
+	run(5)
+	is(snap().info, same, "told again every second:")
+end)
+
+case("before the flight: fly, then the walk that ends the trip", function()
+	flightTrip()
+	run(2)
+	assert(snap().info.next:find("^Then: walk "), tostring(snap().info.next))
 end)
 
 ---------------------------------------------------------------- the Hearthstone

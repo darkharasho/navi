@@ -553,14 +553,14 @@ end
 -- for this long after a departure the next one is not news: you are likely aboard the one that left
 local JUST_LEFT = 20000
 
--- seconds until the leg's transport leaves, only when its times have really been seen
+-- seconds until the leg's transport leaves, and those of its round; only when its times have really been seen
 function Engine.Departs(leg)
 	if not (leg.route and leg.boarding) then return end
 	local _, _, departIn = ns.Timetable.Visit(leg.route, leg.boarding, ns.NowMs())
 	if not departIn then return end
 	local period = ns.Timetable.Anchor(leg.route).period or ns.Routes[leg.route].period
 	if period - departIn < JUST_LEFT then return end
-	return departIn / 1000
+	return departIn / 1000, period / 1000
 end
 
 -- "Cast Teleport: Moonglade", "Use <item>"
