@@ -47,7 +47,7 @@ local accepted = {} -- by quest, when
 local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
 local said -- what there was last to say about having nothing to do
 local waiting -- for the player to pick: their focused quest left the log, or they let go of the one being followed
-local unwatched -- by quest of the log while waiting, whether it was not watched at the last look
+local unwatched -- by quest of the log, whether it was not watched at the last look
 local dropped -- the focus last let go: quest, at
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
@@ -117,7 +117,7 @@ local function Gone(quest)
 end
 
 local function Wait(wanted)
-	waiting, unwatched = wanted or nil, nil
+	waiting = wanted or nil
 	if type(NaviCharDB) == "table" then NaviCharDB.questWait = waiting end
 end
 
@@ -133,17 +133,18 @@ local function Ended(quest)
 	current, said, announced[PICK] = nil, nil, nil
 end
 
--- The first quest the player has started to watch while Navi waits. One just accepted is watched by itself.
+-- The quest the player has started to watch since the last look. One just accepted is watched by itself, and several at
+-- once are a list that has only now been read.
 local function Taken(log)
-	local watched, before, taken = Sources.Watched(log), unwatched, nil
+	local watched, before, taken, count = Sources.Watched(log), unwatched, nil, 0
 	unwatched = {}
 	for _, quest in ipairs(log) do
 		local id = quest.id
 		unwatched[id] = not watched[id]
 		local new = accepted[id] and GetTime() - accepted[id] <= JUST_ACCEPTED
-		if before and before[id] and watched[id] and not new then taken = taken or id end
+		if before and before[id] and watched[id] and not new then taken, count = id, count + 1 end
 	end
-	return taken
+	return count == 1 and taken or nil
 end
 
 -- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
@@ -463,10 +464,9 @@ local function Search(pause)
 		focus = Focus()
 		lastFocus = focus
 	end
-	local taken
+	local taken = Taken(log)
 	if waiting then
-		taken = Taken(log)
-		if taken then Wait(false) end
+		-- nothing to let go of
 	elseif not focus and before and byID[before] then
 		-- unfocused by the player; the game itself lets go of a quest as it is completed
 		local heading = current and current.quest == before and current.key == "turnin"
@@ -474,6 +474,8 @@ local function Search(pause)
 	elseif not focus and let then
 		LetGo()
 	end
+	-- letting go of one and tracking another may come in one look
+	if waiting and taken then Wait(false) else taken = nil end
 	local map, x, y = Engine.Position()
 	local scan = {}
 	scannedAt, scannedFrom = GetTime(), { map = map, x = x, y = y }
@@ -570,11 +572,21 @@ local function Tick()
 	if owed then Request(0) end
 	Forget()
 	Left()
-	if suspended then return end
+	local untracked = current and current.watched
+		and not Sources.Watched({ { id = current.quest } })[current.quest]
+	if suspended then
+		-- heard at once: when the player's own trip ends, the camera gives the focus back
+		Focus()
+		if untracked then
+			Camera.DropFocus(current.quest)
+			LetGo()
+		end
+		return
+	end
 	if Focus() ~= lastFocus then Request() end
 	-- watching and unwatching in Questie are told to nobody
 	if waiting and not job then Request(0) end
-	if current and current.watched and not Sources.Watched({ { id = current.quest } })[current.quest] then Request() end
+	if untracked then Request() end
 	if current and not job then Drive() end
 	local map, x, y = Engine.Position()
 	local from = scannedFrom
@@ -604,7 +616,7 @@ function Quests.SetOn(wanted)
 	if wanted == on then return end
 	on = wanted
 	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
-	told, last, stuck, announced, dropped = {}, nil, nil, {}, nil
+	told, last, stuck, announced, dropped, unwatched = {}, nil, nil, {}, nil, nil
 	if not on then
 		Wait(false)
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end

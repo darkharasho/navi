@@ -216,6 +216,52 @@ case("untracked: its line goes, nothing is said, and tracking a quest brings the
 	is(headed(), "-500 0", "tracked:")
 end)
 
+case("untracked and another tracked right after, as one switches quests", function()
+	for _, delay in ipairs({ 0.1, 0.3, 0.6, 0.8, 1, 1.5 }) do
+		local o = world()
+		o.watches = { 1, 3 }
+		start(o)
+		follow()
+		is(headed(), "100 100")
+		h.client.watches = { 1 }
+		h.event("QUEST_WATCH_LIST_CHANGED")
+		run(delay)
+		h.client.watches = { 1, 2 }
+		h.event("QUEST_WATCH_LIST_CHANGED")
+		run(4)
+		is(headed(), "-500 0", delay .. " s:")
+	end
+end)
+
+case("a watch list read late is no choice of the player's", function()
+	local o = world()
+	o.watches = {}
+	o.saved = { NaviCharDB = { followQuests = true, questWait = true } }
+	start(o)
+	run(6)
+	h.client.watches = { 1, 2, 3 }
+	h.event("QUEST_WATCH_LIST_CHANGED")
+	waits("read late")
+end)
+
+case("untracked during the player's own trip: no line to it afterwards", function()
+	for _, setUp in ipairs({ auto, function(o) return o end }) do
+		start(setUp(world()))
+		follow()
+		focusGame(2)
+		run(3)
+		is(headed(), "-500 0")
+		h.Trip.Start({ map = 0, x = h.HOME[1] + 400, y = h.HOME[2] })
+		run(3)
+		h.client.watches = { 1, 3 }
+		h.questie.global.db.char.AutoUntrackedQuests = { [2] = true }
+		h.event("QUEST_WATCH_LIST_CHANGED")
+		run(2)
+		h.Trip.Cancel()
+		waits("the trip over")
+	end
+end)
+
 case("the focused quest untracked: its line goes too", function()
 	start(world())
 	follow()
@@ -296,8 +342,11 @@ case("the game letting go of a quest as it is completed is no unfocusing: on to 
 	follow()
 	focusGame(2)
 	run(3)
+	h.place(at(-480, 0)) -- there, where the game has its marker again
+	run(3)
 	h.quest(2).ready = true
 	h.finishObjective(2, 1)
+	run(1)
 	focusGame(0)
 	run(4)
 	is(headed(), "0 -400")
