@@ -5,13 +5,19 @@ Everything it writes is generated: never edit it by hand, change this script and
 
 A floor is a surface of what the client collides with (buildings, their furnishings, and objects placed on the land)
 that faces up and can be stood on. It is sampled on a lattice 1/512 of a tile apart, and kept where the walking map
-(Navi_Maps/Nav) has a floor near it or it joins on to one that has, where it is not simply the terrain, and where there is room over it.
+(Navi_Maps/Nav) has a floor near it or it joins on to one that has, where it is not simply the terrain, and where there
+is room over it.
 
 Layout: a chunk is 32x32 points, counted south and east from the continent's north-west corner like the terrain's,
 and 4x4 of them make a block, keyed row * 256 + column. A block is base64 of zlib of: 16 offsets (uint32, 0 for a
 chunk with no floor), then for each chunk its number of layers, and for each layer 32 rows of 32 bits (which points
 have a height, the west-most in the lowest bit) followed by those heights in tenths of a yard, each as the difference
 from what the points before it predict, zigzagged into a byte, 255 meaning a uint16 follows.
+
+Gaps.lua says where the terrain and the floors are not the whole truth. holes: the squares where the terrain is cut out
+for a way in, a terrain cell each: a chunk's key is row * 1024 + column, and its 8 bytes are its rows of 8 cells, the
+west-most in the lowest bit. unknown: the chunks about something whose model this install has not got, 16 bits a block,
+so that a floor may be missing there.
 """
 
 import argparse
@@ -39,7 +45,11 @@ FAR = 24  # the same for floors joined to one that near: a bridge the walking ma
 JOINED = 1.3  # yards neighbouring points of one floor differ by at most
 MERGE = 0.5  # yards: surfaces this close are one
 HEADROOM = 1.7  # yards of room a floor needs under the floor above
-SAME = 0.35  # yards: a floor this near the terrain is the terrain
+SAME = 0.15  # yards: a floor this near the terrain is the terrain
+STAIR = 0.8  # yards one can step up from the terrain
+SMALL = 150  # points: a floor smaller than this with no step up to it is a thing standing on the ground
+STANDS = 5  # yards over the terrain at most that such a thing's top is
+ABOUT = 20  # yards about a thing whose model is not stored here in which it may be a floor
 BIG = 5  # yards across a model's collision mesh must be to be a floor and not a thing standing on one
 WORKERS = 4
 ROOT = Path(__file__).resolve().parent.parent
@@ -270,7 +280,7 @@ def walking(path, number):
             else:
                 height = num(s, at + 1, 2) - 2048
                 at += 5
-            floors.setdefault((base_x + cell // size, base_y + cell % size), []).append(height * step)
+            floors.setdefault((base_x + cell // size, base_y + cell % size), []).append(height)  # these are in yards
     return floors, TILE / size
 
 
@@ -301,19 +311,22 @@ def bounds(points):
 
 
 def gather(casc, files, wdt):
-    """tile (row, column) -> what stands on it: (group or model file, matrix, scale, origin, whether a model)"""
+    """What stands on each tile, (row, column) -> (group or model file, matrix, scale, origin, whether a model), and the
+    chunks within ABOUT of something that is not stored here"""
     buildings, objects = placements(casc, wdt)
-    tiles, models, roots, missing = {}, {}, {}, set()
+    tiles, models, roots, missing, unknown = {}, {}, {}, set(), set()
+
+    def absent(file, x, y):
+        missing.add(file)
+        unknown.update((int((MID - x + a) / SPACE) // CHUNK, int((MID - y + b) / SPACE) // CHUNK)
+                       for a in (-ABOUT, 0, ABOUT) for b in (-ABOUT, 0, ABOUT))
 
     def model(file):
         if file not in models:
             models[file] = None
             if files.find(casc, file):
                 points, triangles = m2(files, file)
-                if triangles:
-                    models[file] = bounds(points)
-            else:
-                missing.add(file)
+                models[file] = bounds(points) if triangles else False
         return models[file]
 
     def corners(box, matrix, scale, origin):
@@ -327,7 +340,9 @@ def gather(casc, files, wdt):
 
     def thing(file, matrix, scale, origin):
         box = model(file)
-        if box:
+        if box is None:
+            absent(file, *origin[:2])
+        elif box:
             if max(box[0][1] - box[0][0], box[1][1] - box[1][0]) * scale >= BIG:
                 place(corners(box, matrix, scale, origin), (file, matrix, scale, origin, True))
 
@@ -337,9 +352,8 @@ def gather(casc, files, wdt):
             roots[name] = None
             if files.find(casc, name):
                 roots[name] = wmo(files, name)
-            else:
-                missing.add(name)
         if not roots[name]:
+            absent(name, *world(position)[:2])
             continue
         groups, sets, doodads, box = roots[name]
         matrix, origin = rotation(angles), world(position)
@@ -351,7 +365,7 @@ def gather(casc, files, wdt):
                 place(corners(((own[0], own[3]), (own[1], own[4]), (own[2], own[5])), matrix, scale, origin),
                       (file, matrix, scale, origin, False))
             else:
-                missing.add(file)
+                absent(file, *origin[:2])
         for one in sorted({0, chosen}):
             if one >= len(sets):
                 continue
@@ -368,7 +382,7 @@ def gather(casc, files, wdt):
         thing(name, rotation(angles), scale, world(position))
     if missing:
         print(f"{len(missing)} files are not stored here and were left out", file=sys.stderr)
-    return tiles
+    return tiles, unknown
 
 
 def raster(points, triangles, row, column, floors, size, found):
@@ -404,6 +418,29 @@ def raster(points, triangles, row, column, floors, size, found):
                 t = ((bu - au) * (v - av) - (u - au) * (bv - av)) / area
                 if s >= -1e-6 and t >= -1e-6 and s + t <= 1 + 1e-6:
                     found.setdefault(u * POINTS + v, []).append(az + s * ez + t * fz)
+
+
+def holes(data):
+    """the squares of a tile, a terrain cell each, where the terrain is left out for a way in"""
+    for name, start, _ in chunks(data):
+        if name != b"MCNK":
+            continue
+        flags, column, row = struct.unpack_from("<III", data, start)
+        if flags & 0x10000:
+            bits = struct.unpack_from("<Q", data, start + 0x14)[0]
+            cut = [(r, c) for r in range(8) for c in range(8) if bits >> (r * 8 + c) & 1]
+        else:
+            bits = struct.unpack_from("<H", data, start + 0x3C)[0]
+            cut = [(r * 2 + a, c * 2 + b) for r in range(4) for c in range(4) if bits >> (r * 4 + c) & 1
+                   for a in (0, 1) for b in (0, 1)]
+        for r, c in cut:
+            yield row * 8 + r, column * 8 + c
+
+
+def flooded(dry, wet, r, c):
+    """whether a square of a tile has water over its middle: there one swims, hole or not"""
+    chunk, middle = (r // 8, c // 8), r % 8 * 17 + c % 8 + 9
+    return chunk in dry and wet[chunk][middle] > dry[chunk][middle] + 0.05
 
 
 def grounds(data):
@@ -497,7 +534,7 @@ def pack(spots):
 
 
 def work(job):
-    """one tile -> its continent and chunk records, (row, column) -> bytes"""
+    """one tile -> its continent, its chunk records and the holes in its chunks' terrain, both (row, column) -> bytes"""
     number, (row, column), adt, things, floors, size, game, where = job
     files = Files(game, where)
     found, loaded = {}, {}
@@ -506,11 +543,16 @@ def work(job):
             loaded[file, is_model] = (m2 if is_model else group)(files, file)
         points, triangles = loaded[file, is_model]
         raster(move(points, matrix, scale, origin), triangles, row, column, floors, size, found)
-    dry, wet = grounds(files.read(adt)) if adt else ({}, {})
+    tile = files.read(adt) if adt else b""
+    dry, wet = grounds(tile) if adt else ({}, {})
+    cut = {(r, c) for r, c in holes(tile) if not flooded(dry, wet, r, c)} if adt else set()
     spots, seeds = {}, []
     for point, values in found.items():
         u, v = divmod(point, POINTS)
-        values = keep(values, height(dry, u, v), height(wet, u, v))
+        if (u * 128 // POINTS, v * 128 // POINTS) in cut:
+            values = keep(values, None, None)
+        else:
+            values = keep(values, height(dry, u, v), height(wet, u, v))
         if not values:
             continue
         x, y = MID - (row * POINTS + u) * SPACE, MID - (column * POINTS + v) * SPACE
@@ -519,10 +561,18 @@ def work(job):
         spots[point] = values
         seeds += [(point, z) for z in values if any(abs(z - other) <= REACH for other in near)]
     records = {}
-    for point, values in filled(joined(spots, seeds)).items():
+
+    def ground(point):
+        u, v = divmod(point, POINTS)
+        return None if (u * 128 // POINTS, v * 128 // POINTS) in cut else height(wet, u, v)
+
+    for point, values in filled(reached(joined(spots, seeds), ground)).items():
         u, v = divmod(point, POINTS)
         records.setdefault((u // CHUNK, v // CHUNK), {})[u % CHUNK * CHUNK + v % CHUNK] = sorted(values)
-    return number, {(row * 16 + r, column * 16 + c): pack(one) for (r, c), one in records.items()}
+    ways = {}
+    for r, c in cut:
+        ways.setdefault((row * 16 + r // 8, column * 16 + c // 8), bytearray(8))[r % 8] |= 1 << c % 8
+    return number, {(row * 16 + r, column * 16 + c): pack(one) for (r, c), one in records.items()}, ways
 
 
 def joined(spots, seeds):
@@ -532,14 +582,47 @@ def joined(spots, seeds):
         out.setdefault(point, set()).add(z)
     while seeds:
         point, z = seeds.pop()
-        v = point % POINTS
-        for other, inside in ((point - POINTS, True), (point + POINTS, True), (point - 1, v > 0),
-                              (point + 1, v < POINTS - 1)):
+        for other, inside in beside(point):
             for height in spots.get(other, ()) if inside else ():
                 if abs(height - z) <= JOINED and height not in out.get(other, ()):
                     out.setdefault(other, set()).add(height)
                     seeds.append((other, height))
     return out
+
+
+def beside(point):
+    """the points next to one, and whether they are on its tile"""
+    u, v = divmod(point, POINTS)
+    return ((point - POINTS, u > 0), (point + POINTS, u < POINTS - 1), (point - 1, v > 0), (point + 1, v < POINTS - 1))
+
+
+def reached(spots, ground):
+    """the floors without the rocks, carts and the like that one walks round: small, and with no step up to them"""
+    left = {(point, z) for point, values in spots.items() for z in values}
+    while left:
+        one = [left.pop()]
+        keep_it = False
+        for point, z in one:  # grows as it goes
+            under = ground(point)
+            keep_it = keep_it or under is None or not under <= z <= under + STANDS or z - under <= STAIR
+            for other, inside in beside(point):
+                if not inside:
+                    keep_it = True  # the rest of it is on the next tile
+                    continue
+                around = [height for height in spots.get(other, ()) if abs(height - z) <= JOINED]
+                for height in around:
+                    if (other, height) in left:
+                        left.remove((other, height))
+                        one.append((other, height))
+                if not around:
+                    under = ground(other)
+                    keep_it = keep_it or under is None or abs(z - under) <= STAIR
+        if not keep_it and len(one) < SMALL:
+            for point, z in one:
+                spots[point].discard(z)
+                if not spots[point]:
+                    del spots[point]
+    return spots
 
 
 def filled(spots):
@@ -579,12 +662,12 @@ def around(floors, size, row, column):
 
 
 def jobs(game, only):
-    """the game's version and what there is to do, a tile each"""
+    """the game's version, what there is to do, a tile each, and continent -> chunks about what is not stored here"""
     casc = Casc(game)
     files = Files(game, {})
-    out = []
+    out, unknown = [], {}
     for number, wdt in WDT.items():
-        tiles = gather(casc, files, wdt)
+        tiles, unknown[number] = gather(casc, files, wdt)
         data = casc.read(wdt)
         at, _ = named(data)[b"MAID"]
         floors, size = walking(ROOT / "Navi_Maps/Nav", number)
@@ -598,7 +681,7 @@ def jobs(game, only):
             out.append((number, (row, column), adt, things, around(floors, size, row, column), size, game, where))
     # the busiest first, so that no worker is left with one of them at the end
     out.sort(key=lambda job: (-len(job[3]), job[0], job[1]))
-    return casc.version, out
+    return casc.version, out, unknown
 
 
 def blocked(records):
@@ -613,16 +696,18 @@ def blocked(records):
 
 
 def floors_of(game, only):
-    """game version, and continent -> block key -> packed block"""
+    """game version, continent -> block key -> packed block, continent -> (row, column) of a chunk -> its holes,
+    and continent -> chunks about what is not stored here"""
     # the workers are forked before the game's lookup tables are read, so that they hold none of them
     with multiprocessing.get_context("fork").Pool(WORKERS) as pool:
-        version, todo = jobs(game, only)
-        records = {number: {} for number in WDT}
-        for number, found in pool.imap_unordered(work, todo, 1):
+        version, todo, unknown = jobs(game, only)
+        records, ways = {number: {} for number in WDT}, {number: {} for number in WDT}
+        for number, found, cut in pool.imap_unordered(work, todo, 1):
             records[number].update(found)
+            ways[number].update(cut)
     for number, found in records.items():
-        print(f"continent {number}: {len(found)} chunks", file=sys.stderr)
-    return version, {number: blocked(found) for number, found in records.items()}
+        print(f"continent {number}: {len(found)} chunks, {len(ways[number])} with holes", file=sys.stderr)
+    return version, {number: blocked(found) for number, found in records.items()}, ways, unknown
 
 
 def main():
@@ -632,12 +717,26 @@ def main():
     parser.add_argument("--only", action="append", metavar="MAP:ROW:COLUMN", help="just these tiles, to try it out")
     args = parser.parse_args()
     only = {tuple(int(v) for v in one.split(":")) for one in args.only or ()}
-    version, found = floors_of(args.game, only)
+    version, found, ways, unknown = floors_of(args.game, only)
     out = args.out
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    scripts = []
+    with open(out / "Gaps.lua", "w", encoding="ascii") as file:
+        file.write(f"-- Generated by tools/import_floors.py from game {version}; do not edit.\nNaviPathData.holes = {{\n")
+        for number, cut in ways.items():
+            file.write(f"[{number}]={{\n" + "".join(
+                f'[{row * 1024 + column}]="{"".join(f"\\{b}" for b in cut[row, column])}",\n'
+                for row, column in sorted(cut)) + "},\n")
+        file.write("}\nNaviPathData.unknown = {\n")
+        for number, lost in unknown.items():
+            masks = {}
+            for row, column in lost:
+                key = row // 4 * 256 + column // 4
+                masks[key] = masks.get(key, 0) | 1 << (row % 4 * 4 + column % 4)
+            file.write(f"[{number}]={{" + "".join(f"[{key}]={masks[key]}," for key in sorted(masks)) + "},\n")
+        file.write("}\n")
+    scripts = ["Gaps.lua"]
     for number, blocks in found.items():
         lines, size, part = [], 0, 0
         keys = sorted(blocks)

@@ -9,6 +9,7 @@ local SPACE = 1600 / 3 / 512 -- yards between the points heights are kept for
 local ORIGIN = 32 * 1600 / 3 -- world x and y of the north-west corner of the first tile
 local STEP = 0.1 -- yards, the unit the data is in
 local SAME = 1.6 -- yards neighbouring points of one surface may differ by
+local STAIR = 0.8 -- yards a floor and the terrain beside it may differ by and be walked between: more is a ledge
 local REACH = 2 -- yards above the height asked about that a floor is still taken
 local ROOM = 1.7 -- yards: surfaces closer over each other than this are one place to stand, on the upper
 local LAYER = 1024 -- a decoded chunk: the height at point p of layer k is at p + k * LAYER
@@ -77,10 +78,10 @@ local function Chunk(data, map, row, column)
 	return chunk
 end
 
--- the floor at point i, j nearest near and no higher than top, in units of STEP, and whether the chunk has any floors
+-- the floor at point i, j nearest near and no higher than top, in units of STEP
 local function At(data, map, i, j, near, top)
 	local chunk = Chunk(data, map, floor(i / 32), floor(j / 32))
-	if not chunk then return nil, false end
+	if not chunk then return end
 	local p, best, least = (i % 32) * 32 + j % 32 + 1, nil, huge
 	for layer = 0, chunk.n - 1 do
 		local h = chunk[p + layer * LAYER]
@@ -88,7 +89,15 @@ local function At(data, map, i, j, near, top)
 		local off = abs(h - near)
 		if off < least then best, least = h, off end
 	end
-	return best, true
+	return best
+end
+
+-- whether something may stand about point i, j that the data has not got
+local function Unknown(map, i, j)
+	local all = NaviPathData.unknown
+	local row, column = floor(i / 32), floor(j / 32)
+	local mask = all and all[map] and all[map][floor(row / 4) * 256 + floor(column / 4)]
+	return mask ~= nil and floor(mask / 2 ^ (row % 4 * 4 + column % 4)) % 2 == 1
 end
 
 -- A corner of the cell for a surface at about height ref: its own floor, or the terrain where that is the surface.
@@ -96,13 +105,13 @@ local function Corner(data, map, i, j, ref)
 	local h = At(data, map, i, j, ref, ref + SAME / STEP)
 	if h and abs(h - ref) <= SAME / STEP then return h end
 	local ground = Terrain.Height(map, ORIGIN - i * SPACE, ORIGIN - j * SPACE)
-	if ground and abs(ground / STEP - ref) <= SAME / STEP then return ground / STEP end
+	if ground and abs(ground / STEP - ref) <= STAIR / STEP then return ground / STEP end
 end
 
 -- The floor at a spot nearest the height near, taking in the terrain: nothing higher than near + reach, anything
--- below. The second value is true where there are floors hereabouts, false where there are only the terrain's
--- heights to go by; the third is true where the height is a floor's own. Nil where neither is known. With rough, the
--- floor is taken as at the point nearest the spot, which is enough for a look along a line of sight and costs less.
+-- below. The second value is true where that is all there is, false where it is the terrain and a floor may be missing
+-- from the data; the third is true where the height is a floor's own. Nil where neither is known. With rough, the floor
+-- is taken as at the point nearest the spot, which is enough for a look along a line of sight and costs less.
 function Terrain.Floor(map, x, y, near, reach, rough)
 	local all = NaviPathData and NaviPathData.floors
 	local data = all and all[map]
@@ -113,14 +122,23 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 	local south, east = u - i, v - j
 	local top = near + (reach or REACH)
 	local ri, rj = south < 0.5 and 0 or 1, east < 0.5 and 0 or 1
-	local ref, any = At(data, map, i + ri, j + rj, near / STEP, top / STEP)
+	local ref = At(data, map, i + ri, j + rj, near / STEP, top / STEP)
 	local height
-	if not ref then
-		-- a point on the seam between two triangles may have been missed: a floor at two other corners covers the cell
+	if not (ref or rough) then
 		local one = At(data, map, i + 1 - ri, j + rj, near / STEP, top / STEP)
 		local two = At(data, map, i + ri, j + 1 - rj, near / STEP, top / STEP)
 		local three = At(data, map, i + 1 - ri, j + 1 - rj, near / STEP, top / STEP)
-		if one and (two or three) or two and three then ref = one or two end
+		local beside = one or two or three
+		if beside then
+			local ground = Terrain.Height(map, ORIGIN - (i + ri) * SPACE, ORIGIN - (j + rj) * SPACE)
+			if ground and abs(ground / STEP - beside) <= STAIR / STEP then
+				-- a floor beginning at the terrain: the cell goes from one to the other, with no step half way
+				ref = ground / STEP
+			elseif one and (two or three) or two and three then
+				-- a point on the seam between two triangles may have been missed: a floor at two others covers the cell
+				ref = one or two
+			end
+		end
 	end
 	if ref and rough then
 		height = ref * STEP
@@ -134,14 +152,10 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 		height = (ref + down * (south - ri) + over * (east - rj)) * STEP
 	end
 	local ground = Terrain.Height(map, x, y)
-	if ground and ground <= top then
-		if not height then return ground, any, false end
-		-- a stair leaves the terrain by inches, so the nearer of the two would never let go of the terrain
-		if abs(height - ground) < ROOM then
-			if ground > height then return ground, true, false end
-		elseif abs(ground - near) < abs(height - near) then
-			return ground, any, false
-		end
+	-- a stair leaves the terrain by inches, so of two that close the nearer would never let go of the terrain
+	if ground and ground <= top and not (height and (abs(height - ground) < ROOM and height >= ground
+		or abs(height - ground) >= ROOM and abs(ground - near) >= abs(height - near))) then
+		return ground, rough or not Unknown(map, i, j), false
 	end
 	if height then return height, true, true end
 end

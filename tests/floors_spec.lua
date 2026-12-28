@@ -23,7 +23,8 @@ local client, Navi
 local spent -- seconds the line took to draw the last frame
 
 -- Walks the player over truth, a list of spots { x, y, z } a tenth of a yard apart, at speed and frame rate, and
--- returns how far the feet and the line ahead of them were from it. walk(x, y) is what the walking map says.
+-- returns how far the feet and the line ahead of them were from it, and every height drawn. walk(x, y) is what the walking map says.
+local LEDGE = 1 -- yards the true floor may change by in a frame and still be walked over
 local function stroll(map, truth, path, speed, fps, walk)
 	local Line, Camera = Navi.Line, Navi.Camera
 	Camera.Body = function() return 0, 0 end
@@ -56,7 +57,7 @@ local function stroll(map, truth, path, speed, fps, walk)
 	-- the clients before this one are garbage by now: collected here, not inside a timed frame
 	collectgarbage("collect")
 
-	local feet, line, steps, cost, frames, times = {}, {}, 0, 0, 0, {}
+	local feet, line, drawn, steps, cost, frames, times = {}, {}, {}, 0, 0, 0, {}
 	local stride, last, was = speed / fps * 10, nil, nil
 	local i = 1
 	while i <= #truth do
@@ -66,10 +67,19 @@ local function stroll(map, truth, path, speed, fps, walk)
 		times[#times + 1] = spent * 1000
 		local here = Line.feet
 		feet[#feet + 1] = abs(here - spot.z)
+		drawn[#drawn + 1] = here
+		for _, at in ipairs(seen) do drawn[#drawn + 1] = at[3] end
 		if last then
-			local rise = abs(spot.z - last.z)
-			-- off a ledge, or up a kerb, the true floor itself steps
-			if rise <= speed / fps * 1.25 + 0.05 then steps = max(steps, abs((here - was) - (spot.z - last.z))) end
+			-- What the feet move beyond the true floor. A kerb is evened over the yard between the data's points, so
+			-- what counts is the most the floor itself moves in a frame within a yard of here, up and down.
+			local up, down, k = 0, 0, math.floor(i)
+			for j = max(1, k - 10 - math.floor(stride)), min(#truth - math.floor(stride), k + 10) do
+				local moved = truth[j + math.floor(stride)].z - truth[j].z
+				up, down = max(up, moved), min(down, moved)
+			end
+			local by = here - was
+			-- off a ledge there is no telling
+			if max(up, -down) <= LEDGE then steps = max(steps, by - up, down - by) end
 		end
 		last, was = spot, here
 		-- the line over the next 25 yards, against the truth at the same spot
@@ -89,7 +99,8 @@ local function stroll(map, truth, path, speed, fps, walk)
 		i = i + stride
 	end
 	return { feet = percentile(feet, 0.95), worst = percentile(feet, 1), line = percentile(line, 0.95), step = steps,
-		cost = cost / frames * 1000, high = percentile(times, 0.99), frames = frames }
+		cost = cost / frames * 1000, high = percentile(times, 0.99), frames = frames,
+		drawn = drawn }
 end
 
 ---------------------------------------------------------------- made geometry
@@ -227,11 +238,19 @@ local PLACES = {
 	{ "Menethil dock", 0, 7.8, -3868, -687, -3831, -770 },
 	{ "Ironforge gate ramp", 0, 495.2, -5038, -814, -5013, -839 },
 	{ "Undercity", 0, -52, 1608, 240, 1630, 240 },
-	{ "Darnassus bridge", 1, 1315.1, 9949, 2478, 9949, 2420 },
-	{ "Thunder Bluff bridge", 1, 111, -1077.1, 227.7, -1145.1, 182.7 },
+	{ "Darnassus bridge", 1, 1316.1, 9949, 2478, 9949, 2420 },
+	{ "Thunder Bluff bridge", 1, 112.2, -1077.1, 227.7, -1145.1, 182.7 },
 	{ "Nighthaven footbridge", 1, 487.7, 7971.6, -2516, 7977.6, -2553 },
-	{ "Nighthaven footbridge, the other", 1, 486.9, 7905.6, -2519, 7911, -2558 },
+	{ "Nighthaven footbridge, the other", 1, 487.7, 7905.6, -2519, 7911, -2558 },
 	{ "Nighthaven deck", 1, 490, 7946, -2579, 7900, -2566 },
+	-- the way to the flight master, over the owner's two footbridges
+	{ "Nighthaven, first bridge to the flight master", 1, 486.7, 7875, -2560, 7875, -2522.5 },
+	{ "Nighthaven, second bridge to the flight master", 1, 489.3, 7862, -2506, 7852, -2506, 7842, -2503,
+		7836, -2490, 7836, -2478 },
+	-- a bridge short enough for the ditch under it to be taken for a dip in the ground
+	{ "Darkshire to Lakeshire bridge", 0, 28.6, -10079, -1474, -10068.5, -1502 },
+	-- the ground beside a thing standing on it at the height of a deck
+	{ "Sun Rock to Astranaar", 1, 113.3, 1946.3, -706, 1946.3, -735 },
 }
 
 local function truths()
@@ -260,7 +279,7 @@ local function start(place, truth, floors)
 	local map = place[2]
 	client.player.map, client.player.x, client.player.y = map, truth[1].x, truth[1].y
 	Navi.Engine.LoadMaps()
-	if not floors then NaviPathData.floors = nil end
+	if not floors then NaviPathData.floors, NaviPathData.holes = nil, nil end
 	Navi.Engine.Go({ map = map, x = place[#place - 1], y = place[#place] })
 	for _ = 1, 120 do client.step(1) end
 	-- the route as the engine would give it: the walking map's own heights at the places turned at
@@ -312,6 +331,40 @@ for n, place in ipairs(PLACES) do
 		assert(#bad == 0, #bad .. " of 4 over")
 	end)
 end
+
+-- Some models are not in every install, and none of what they have to stand on is in the data. Within reach of one the
+-- terrain is not taken for all there is, and the line does what it did before there were floors.
+local MISSING = {
+	{ "Darkshire hills", 0, 62.7, -10146, -1443, -10102, -1438 },
+	{ "Menethil", 0, 9.8, -3728, -753, -3685, -766 },
+}
+test("near a model that is missing from the install feet and line are as without floors", function()
+	for _, place in ipairs(MISSING) do
+		local truth, length = {}, sqrt((place[6] - place[4]) ^ 2 + (place[7] - place[5]) ^ 2)
+		for d = 0, length, 0.1 do
+			local t = d / length
+			truth[#truth + 1] = { x = place[4] + (place[6] - place[4]) * t, y = place[5] + (place[7] - place[5]) * t,
+				z = place[3] }
+		end
+		local got = {}
+		for _, floors in ipairs({ false, true }) do
+			local path = start(place, truth, floors)
+			if floors then
+				for i = 1, #truth, 10 do
+					local _, sure, own = Navi.Terrain.Floor(place[2], truth[i].x, truth[i].y, place[3], 8)
+					assert(not sure and not own, place[1] .. ": the ground is known here after all")
+				end
+			end
+			got[floors] = stroll(place[2], truth, path, 7, 30, function(x, y) return Navi.Engine.Feet(place[2], x, y) end)
+		end
+		local with, without = got[true].drawn, got[false].drawn
+		assert(#with == #without and #with > 1000, place[1] .. ": " .. #with .. " heights and " .. #without)
+		for i = 1, #with do
+			assert(with[i] == without[i], ("%s: %.2f and %.2f"):format(place[1], with[i], without[i]))
+		end
+		print(("     %s: %d heights the same"):format(place[1], #with))
+	end
+end)
 
 test("the floors cost a frame no more than 0.1 ms", function()
 	local sum = 0

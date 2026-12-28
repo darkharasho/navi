@@ -318,10 +318,10 @@ local function sailToStormwind()
 	ride(leg)
 end
 
-local function onPier(when)
+local function onPier(when, floor)
 	close(snap().path[1].z, PIER, 1, when .. ", first point:")
 	for _, p in ipairs(snap().path) do assert(not p.z or p.z > 0, when .. ": swims at " .. p.x .. "," .. p.y) end
-	close(Navi.Line.feet, PIER, 1, when .. ", line feet:")
+	close(Navi.Line.feet, floor or PIER, 1, when .. ", line feet:")
 end
 
 case("off the boat at Stormwind, the line stays on the pier, through replans, on the line or beside it", function()
@@ -337,7 +337,8 @@ case("off the boat at Stormwind, the line stays on the pier, through replans, on
 			end
 			Engine.Restart()
 			settled()
-			onPier(("%d yd beside, at point %d"):format(beside, i))
+			-- 18 yd beside the last point is a lower landing, at 4.43 by the game's models
+			onPier(("%d yd beside, at point %d"):format(beside, i), beside > 0 and i == 3 and 4.43)
 		end
 	end
 end)

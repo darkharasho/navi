@@ -37,6 +37,7 @@ local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessval
 
 local FLOOR = 4 -- yards the terrain may be from the walking height and still be the ground walked on
 local STEEP = 1.5 -- yards a yard, more than can be walked up or down
+local WALKED = 1.25 -- yards a yard, the steepest a floor is walked on: about 50 degrees
 local CLIFF = 2 -- yards a yard, more than the terrain or the line under the player rises without a cliff
 local HALF = 4 -- yards, half a cell of the walking map
 local DIP = 12 -- yards along the path that a dip between its cells may be long
@@ -53,6 +54,9 @@ local SPOT = 3 -- yards of line one look for hills stands for
 local LOOKS, LOOK_EVERY = 10, 0.1 -- looks a frame, and seconds a spot's answer is kept at least
 local SHADE = 8 -- how fast a stretch goes behind a hill and comes out, of its strength a second
 local POOL = 320 -- textures made while the game loads, so that no frame of a trip stops to make them
+local ROUND = 1.2 -- yards the walking map's heights are out by from being rounded to 2, and a little
+local STAIR = 0.8 -- yards one can step up at once
+local GAP = 8 -- yards without a floor, between boards or two decks, over which the one stood on is remembered
 local SEEK = 8 -- yards the walking floor may be under the true one where a floor is first looked for
 local LOSE = 12 -- yards from the walking floor at which the floor the feet follow is given up: a lift, not a stair
 local LEAD = 30 -- yards past the end of the line that heights are kept ready
@@ -181,26 +185,41 @@ local function Grow()
 end
 
 ---------------------------------------------------------------- the ground
--- The floor at a spot going on from the height followed, the walking map saying which where there is none to go on
--- from, or where what was followed is more than far from it. The second value says whether the height is to be
--- trusted: a floor's own, or terrain that goes on from what was followed or that the walking map agrees with. A spot
--- just off a pier has no floor, and the sea bed under it is not where one stands.
-local function True(map, x, y, followed, walk, far)
+-- What there is to stand on at a spot, a floor or the terrain, going on from the height followed; floored says that
+-- was a floor's. The walking map says which to begin on, and to begin again where what was followed is more than far
+-- from it. The second value is whether that is the answer. If not, the terrain, the walking map and the route have to
+-- be weighed as below: a floor may be missing from the data, or there is a gap in it, or a cliff. The third is whether
+-- it is a floor's own height.
+local function True(map, x, y, followed, floored, walk, far)
 	if not (Terrain and Terrain.Floor) then return end
-	local height, any, own
+	local height, sure, own
+	floored = followed and floored
 	if followed then
-		height, any, own = Terrain.Floor(map, x, y, followed)
-		if walk and not (height and abs(height - walk) <= far) then
-			local other, _, sure = Terrain.Floor(map, x, y, walk)
-			if sure and abs(other - walk) <= APART then return other, true end
+		height, sure, own = Terrain.Floor(map, x, y, followed)
+		-- the terrain is easily followed under a floor one has got on to, a floor only left for good reason
+		if walk and not (height and abs(height - walk) <= (own and far or APART)) then
+			local other, _, real = Terrain.Floor(map, x, y, walk)
+			-- out of a gap one may drop, but not rise
+			if real and abs(other - walk) <= APART and (own or not height or abs(other - walk) < abs(height - walk) - STAIR)
+				and (own or not floored or other - followed <= APART) then return other, true, true end
 		end
 	elseif walk then
-		height, any, own = Terrain.Floor(map, x, y, walk, SEEK)
+		height, sure, own = Terrain.Floor(map, x, y, walk, SEEK)
 	end
-	if not (any and height and own) then return end
-	-- A floor carries on from the one followed, or is one the walking map could mean: the triangles have gaps, and what
-	-- lies under one is not where the player stands. On the terrain it is as it is where there are no floors.
-	return height, followed and abs(height - followed) <= APART or walk and abs(height - walk) <= FLOOR
+	if not (height and sure) then return height, false end
+	if own and not floored then
+		-- from the ground one goes round what is too high to step on to, unless the walking map says to stand there
+		local ground = Terrain.Height(map, x, y)
+		if ground and walk and height - ground > STAIR
+			and (followed and abs(ground - walk) <= ROUND or abs(ground - walk) < abs(height - walk)) then
+			height, own = ground, false
+		end
+	elseif floored and not own and followed - height > STAIR then
+		return height, false
+	end
+	local rise = followed and height - followed or 0
+	local goes = followed and (own and abs(rise) <= APART or rise <= STEEP and rise >= -APART)
+	return height, goes or rise <= APART and walk and abs(height - walk) <= FLOOR, own
 end
 
 local function Near(t, z) return not z or abs(t - z) <= FLOOR end
@@ -329,18 +348,47 @@ local function Raised(i)
 	return z + (height - z) * max(0, min(1, abs(height - z) - 2))
 end
 
+-- A short gap in a floor is crossed straight, unless the ground is there to step on. Gives the first sample changed.
+local function Spans(leg)
+	local exact, from, last = path.exact, leg.first, nil
+	for i = max(path.lo, path.stretch[leg.first].start, leg.first - GAP), leg.last do
+		local height = exact[i]
+		if height then
+			local n = last and i - last or 0
+			if n > 1 and n <= GAP and abs(height - exact[last]) <= STEEP * n then
+				local slope, clear = (height - exact[last]) / n, true
+				for k = last + 1, i - 1 do
+					clear = clear and not (path.terrain[k] and abs(path.terrain[k] - exact[last] - slope * (k - last)) <= APART)
+				end
+				if clear then
+					for k = last + 1, i - 1 do exact[k] = exact[last] + slope * (k - last) end
+					from = min(from, last + 1)
+				end
+			end
+			last = i
+		end
+	end
+	return from
+end
+
 local function Level(leg)
 	local ground, on, z, t, far = path.ground, path.on, path.z, path.terrain, path.far
 	local map = path.map[leg.first]
 	local parted = false
-	for i = leg.first, leg.last do
-		far[i] = Parted(i, i > path.lo and far[i - 1])
+	local from = Spans(leg)
+	for i = from, leg.last do
+		local exact = path.exact[i]
+		-- on a true floor there is nothing to guess
+		if exact then
+			far[i] = t[i] and abs(exact - t[i]) > APART
+		else
+			far[i] = Parted(i, i > path.lo and far[i - 1])
+		end
 		parted = parted or far[i]
 	end
 	-- and back from where it parts, into the leg before if it parted there: its heights are then worked out again
-	local from = leg.first
 	for i = leg.last - 1, path.lo, -1 do
-		if not far[i] and far[i + 1] and Parted(i, true) then
+		if not far[i] and not path.exact[i] and far[i + 1] and Parted(i, true) then
 			far[i] = true
 			from = min(from, i)
 		elseif i < leg.first then
@@ -479,8 +527,13 @@ local function Prepare(segment, map, now)
 			path.terrain[i] = Terrain.Height(map, path.x[i], path.y[i]) or false
 			path.across[i] = path.terrain[i] and Across(i, map) or 0
 			if i == path.stretch[i].start then path.stood = nil end
-			local stands, known = True(map, path.x[i], path.y[i], path.stood, height or path.z[i], SLACK)
-			path.exact[i], path.stood = known and stands or false, known and stands or nil
+			local stands, known, own = True(map, path.x[i], path.y[i], path.stood, path.floored, height or path.z[i], FLOOR)
+			path.exact[i] = known and stands or false
+			if known then
+				path.stood, path.stoodAt, path.floored = stands, i, own
+			elseif path.stood and i - path.stoodAt >= GAP then
+				path.stood = nil
+			end
 			path.filled, budget = i, budget - 1
 		end
 		if path.filled < leg.last then return end
@@ -493,7 +546,7 @@ end
 
 -- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
-local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor
+local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor, feetOwn, feetGap
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -531,17 +584,41 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	end
 	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
 	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
-	-- the true floor, where the floors are known: the walking map only says which
-	-- the route's height is a guess: it says which floor to start on, not that the one followed is wrong
-	local says = walk
-	if not (going and feetFloor) then says = walk or distance <= BY and line or nil end
-	local stands, known = True(map, x, y, going and feetFloor or nil, says, LOSE)
+	-- The true floor, where the floors are known: the walking map only says which, or the line where it goes on from
+	-- the floor the feet are on. Where there is no walking map the line says which to start on.
+	local falling = Air ~= nil and Air.Falling()
+	local followed = going and feetFloor or nil
+	local says, far = walk, LOSE
+	if line and not falling then
+		if distance <= HALF and (not walk or followed and abs(line - followed) <= FLOOR) then
+			says, far = line, FLOOR
+		elseif not (followed and feetOwn) and distance <= BY then
+			says = walk or line
+		end
+	end
+	local stands, known, own = True(map, x, y, followed, feetOwn, says, far)
+	if not known and line and distance <= HALF and not falling then
+		-- nothing where the walking map has the feet: then they are on the floor the line is on, if that is real
+		stands, known, own = True(map, x, y, nil, nil, line, LOSE)
+		known = known and abs(stands - line) <= STAIR
+	end
 	local exact = known and stands or nil
-	feetFloor = exact
+	if exact then
+		feetFloor, feetOwn, feetGap = exact, own, 0
+	elseif followed and not falling then
+		feetGap = feetGap + moved
+		if feetGap >= GAP then feetFloor = nil end
+	else
+		feetFloor = nil
+	end
 	local target, source
 	-- where the walking map does not know the floor, the route's height stands in for it
 	if exact then
-		target, source = exact, "floor"
+		target, source = exact, own and "floor" or "terrain"
+	elseif feetFloor and line and distance <= HALF and abs(line - feetFloor) <= FLOOR
+		and not (terrain and abs(terrain - feetFloor) <= APART) then
+		-- in a gap in the floor just stood on the feet keep to the line over it, not to the ground below
+		target, source = line, "line"
 	elseif terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
 	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR
@@ -588,6 +665,13 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		if abs(change) > max(MOST, (feetSource == "walk" and STEEP or CLIFF) * moved) then
 			off, change = off - change, 0
 		end
+		-- a kerb, or the side of a stair: the feet take what a slope would have given them, and settle the rest
+		local step = 0
+		if source == "floor" and feetSource == "floor" then
+			step = max(0, abs(change) - max(MOST, WALKED * moved))
+			if change < 0 then step = -step end
+			off = off - step
+		end
 		-- After a drop the player ran down, the feet make it up quickly: once it is clear the client has them on the
 		-- ground, not falling. Not between steps of the walking map.
 		if source == "walk" or feetSource == "walk" or abs(off) < 0.25 then
@@ -597,7 +681,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		end
 		local dt = now - feetTime
 		-- settling never adds to a small move so as to make a step of it; a fast climb or fall hides it
-		local settle = EASE * dt
+		local settle = step == 0 and EASE * dt or 0
 		if off * change < 0 and abs(change) < MOST then settle = min(settle, MOST - abs(change)) end
 		if feetDropped and now - feetDropped >= SURE then settle = max(settle, abs(off) * min(1, CATCH * dt)) end
 		off = off > 0 and max(0, off - settle) or min(0, off + settle)

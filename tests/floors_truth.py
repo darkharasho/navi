@@ -18,24 +18,7 @@ STEP_UP = 0.8  # yards one can be taken up by at once
 SLOPE = 1.25  # yards a yard the ground can be walked up: about 50 degrees
 CELL = 4  # yards, of the lookup over the triangles
 HOLE = floors.TILE / 128  # yards a side of a square a hole in the terrain is cut in
-BODY = 0.3  # yards about a spot the character rests on, which the seams between triangles do not let through
-
-
-def holes(data, row, column):
-    """the squares of a tile, HOLE yards a side, where the terrain is left out for a way in"""
-    for name, start, _ in floors.chunks(data):
-        if name != b"MCNK":
-            continue
-        flags, x, y = struct.unpack_from("<III", data, start)
-        if flags & 0x10000:
-            bits = struct.unpack_from("<Q", data, start + 0x14)[0]
-            cut = [(r, c) for r in range(8) for c in range(8) if bits >> (r * 8 + c) & 1]
-        else:
-            bits = struct.unpack_from("<H", data, start + 0x3C)[0]
-            cut = [(r * 2 + a, c * 2 + b) for r in range(4) for c in range(4) if bits >> (r * 4 + c) & 1
-                   for a in (0, 1) for b in (0, 1)]
-        for r, c in cut:
-            yield row * 128 + y * 8 + r, column * 128 + x * 8 + c
+BODY = 0.3  # yards about a spot the character rests on: the seams between triangles do not let them through
 
 
 class World:
@@ -44,7 +27,7 @@ class World:
     def __init__(self, casc, number, boxes):
         floors.BIG = 0
         files = floors.Files(casc.game, {})
-        tiles = floors.gather(casc, files, floors.WDT[number])
+        tiles, _ = floors.gather(casc, files, floors.WDT[number])
         data = casc.read(floors.WDT[number])
         at = floors.named(data)[b"MAID"][0]
         wanted = {(row, column) for x0, x1, y0, y1 in boxes
@@ -56,7 +39,7 @@ class World:
             if adt and files.find(casc, adt):
                 tile = files.read(adt)
                 self.ground[row, column] = floors.grounds(tile)[0]
-                self.holed.update(holes(tile, row, column))
+                self.holed.update((row * 128 + r, column * 128 + c) for r, c in floors.holes(tile))
             for thing in tiles.get((row, column), ()):
                 file, matrix, scale, origin, is_model = thing
                 if (file, origin, matrix) in seen:
@@ -111,13 +94,19 @@ def walk(world, z, points):
         length = math.hypot(x1 - x0, y1 - y0)
         for k in range(int(length / EVERY)):
             x, y = x0 + (x1 - x0) * k * EVERY / length, y0 + (y1 - y0) * k * EVERY / length
-            here = [h for dx, dy in ((0, 0), (BODY, 0), (-BODY, 0), (0, BODY), (0, -BODY))
-                    for h in world.over(x + dx, y + dy)]
             ground = world.terrain(x, y)
-            # terrain steeper than one can walk is a wall, a kerb of a triangle is a step
-            under = [h for h in here if h <= z + STEP_UP and (ground is None or h != ground or h <= z + SLOPE * EVERY)]
-            if under:
-                z = max(under)
+
+            def under(dx=0, dy=0, up=STEP_UP):
+                # terrain steeper than one can walk is a wall, a kerb of a triangle is a step
+                return [h for h in world.over(x + dx, y + dy)
+                        if h <= z + up and (ground is None or h != ground or h <= z + SLOPE * EVERY)]
+            here = under()
+            if not here or max(here) < z - SLOPE * EVERY:
+                # at an edge the body still rests on what is beside its middle; on a slope that does not lift it
+                here += [h for dx, dy in ((BODY, 0), (-BODY, 0), (0, BODY), (0, -BODY))
+                         for h in under(dx, dy, SLOPE * EVERY)]
+            if here:
+                z = max(here)
             yield x, y, z
 
 

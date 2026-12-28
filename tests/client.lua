@@ -643,8 +643,8 @@ function debugprofilestop()
 	return tonumber(now.seconds) * 1000 + tonumber(now.nanoseconds) / 1e6
 end
 
--- one buffer for everything unpacked: the floors' blocks run to hundreds of kilobytes
-local ROOM = 1048576
+-- one buffer for everything unpacked, made once: the largest block is 58 KB
+local ROOM = 262144
 local buffer, room = ffi.new("unsigned char[?]", ROOM), ffi.new("unsigned long[1]")
 
 C_EncodingUtil = {

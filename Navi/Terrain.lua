@@ -41,6 +41,12 @@ end
 -- whether there are any heights for a continent
 function Terrain.Has(map) return Data(map) ~= nil end
 
+-- the squares of a chunk, a cell each, where the terrain is cut out for a way in: 8 bytes, a row of 8 bits each
+local function Holes(map, row, column)
+	local all = NaviPathData.holes
+	return all and all[map] and all[map][row * 1024 + column]
+end
+
 local function Block(data, map, key)
 	local id = map * 65536 + key
 	local raw = blocks.get(id)
@@ -103,13 +109,16 @@ local function Chunk(map, row, column)
 		local slot = (row % 4) * 4 + column % 4
 		local low, high = byte(raw, slot * 2 + 1, slot * 2 + 2)
 		local offset = low + high * 256
-		if offset > 0 then chunk = Unpack(raw, offset) end
+		if offset > 0 then
+			chunk = Unpack(raw, offset)
+			chunk.holes = Holes(map, row, column)
+		end
 	end
 	chunks.put(id, chunk)
 	return chunk
 end
 
--- The height of the ground at a spot, in yards, or nil where there are none. Each cell is four triangles about its
+-- The height of the ground at a spot, in yards, or nil where there is none. Each cell is four triangles about its
 -- middle point, as the game draws it.
 function Terrain.Height(map, x, y)
 	local u, v = (ORIGIN - x) / CELL, (ORIGIN - y) / CELL -- cells south and east
@@ -118,6 +127,7 @@ function Terrain.Height(map, x, y)
 	local t = Chunk(map, floor(i / 8), floor(j / 8))
 	if not t then return end
 	local r, c = i % 8, j % 8
+	if t.holes and floor(byte(t.holes, r + 1) / 2 ^ c) % 2 == 1 then return end
 	local south, east = u - i, v - j
 	local corner = r * 9 + c + 1
 	local a, b, d, e, m = t[corner], t[corner + 1], t[corner + 9], t[corner + 10], t[82 + r * 8 + c]
