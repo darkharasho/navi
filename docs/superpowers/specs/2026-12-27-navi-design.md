@@ -48,7 +48,7 @@ Asked for by the owner while playing the first version, 2026-12-27 and 28.
 - **Signs.** One floats at the next boarding place and says where the ride goes, so the player learns the docks.
   Another marks the end.
 - **Minimap.** The route shows there too.
-- **Top message.** A card instead of plain text, in four looks (Fairy by default, Plaque, GPS, Floating words). It
+- **Top message.** A card instead of plain text, in four looks (Floating words by default, Fairy, Plaque, GPS). It
   stays clear of the game's zone and error text.
 - **Follow my quests.** Off by default; right-click the minimap fairy. Leads to the focused quest, else the nearest
   watched one, then to its hand-in. Places come from Questie when it is there, else from the game. The player's own
