@@ -5,6 +5,7 @@ local h = dofile("tests/questclient.lua")
 local case, is, at, run = h.case, h.is, h.at, h.run
 
 local FIELD, GRAVE = { at(150, -120) }, { at(124, 420) }
+local SOUTH = FIELD[1] - 400 -- as far off as graveyards are
 local INN = { -9470, 0 } -- Goldshire's: floors one over another
 local LAKE = { -9425, -2425 } -- the middle of Lake Everstill
 local client, Navi, Camera
@@ -31,9 +32,17 @@ local function wrong(yards)
 	return sx - tx, sy - ty
 end
 
+-- how far down Navi takes the camera to look
+local function tilt()
+	local _, _, level = Camera.View(0, 0, 0)
+	local _, _, up = Camera.View(0, 0, 1)
+	return -math.asin(up - level)
+end
+
 -- walks from the grave to within reach. pitch(t) is the camera's tilt, swing how far it is turned off the way.
+-- each(t), if given, runs before every frame and may return a turn of the camera alone, as with the left button.
 -- Returns the seconds walked and hidden after the first, and the most the drawing moved against the ground in a frame.
-local function walk(body, grave, pitch, swing)
+local function walk(body, grave, pitch, swing, each)
 	h.start({ quests = {} })
 	client, Navi, Camera = h.client, h.Navi, h.Camera
 	client.ground = function(map, x, y) return Navi.Terrain.Height(map, x, y) or 0 end
@@ -69,6 +78,9 @@ local function walk(body, grave, pitch, swing)
 		h.place(x, y)
 		local yaw = head + swing * math.sin(frame / 90)
 		client.player.facing, client.camera.yaw, client.camera.pitch = yaw, yaw, pitch(frame / 60)
+		local alone = each and each(frame / 60)
+		client.mouse.left, client.mouse.right = alone ~= nil, alone == nil and not each
+		client.camera.yaw = yaw + (alone or 0)
 		client.step(1)
 		if frame > 60 then
 			walked = walked + 1 / 60
@@ -115,6 +127,31 @@ end)
 case("a body in an inn, and one in a lake", function()
 	check("inn", INN, { -9340, 170 }, function() return 0.3 end, 0.3)
 	check("lake", LAKE, { -9290, -2350 }, function() return 0.3 end, 0.3)
+end)
+
+case("looking behind with the left button: the tilt is as good as before, wherever the game holds the marker", function()
+	local start, behind = h.start, nil
+	h.start = function(...)
+		start(...)
+		h.client.behind = behind
+	end
+	for _, real in ipairs({ 0.5, 0.6 }) do
+		local usual -- how far out it is in the same walk without looking back
+		for _, held in ipairs({ "never behind", "bottom", "top", "as it falls" }) do
+			behind = (held == "bottom" or held == "top") and held or nil
+			local least, worst = 9, 0
+			walk(FIELD, { SOUTH, FIELD[2] }, function() return real end, 0, function(t)
+				if t > 1.5 then least = math.min(least, tilt()) end
+				if t > 9 and t < 17 then worst = math.max(worst, math.abs(tilt() - real)) end
+				-- round in half a second, held, and back in another; then let go, looking back for a moment more
+				if held ~= "never behind" and t > 5 and t < 8.5 then return math.pi * math.min(1, (t - 5) * 2, (8.5 - t) * 2) end
+			end)
+			print(string.format("     %s, %.1f: never less than %.2f, at most %.2f out afterwards", held, real, least, worst))
+			usual = usual or worst
+			assert(least > 0.35 and worst < usual + 0.02, held .. " " .. real .. ": " .. least .. " " .. worst)
+		end
+	end
+	h.start = start
 end)
 
 case("a marker the game never places: the line is there from the tilt it saved", function()

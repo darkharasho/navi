@@ -1033,9 +1033,9 @@ end)
 test("a body off the screen that the camera carried on would show: turned just far enough, whichever side", function()
 	for _, c in ipairs({
 		-- the tilt when last seen, and now; and the yards to a body down below
-		{ "over the top", 0.3, 0.6 }, { "under the bottom", 0.7, -0.1, 45 },
+		{ "over the top", 0.3, 0.6 }, { "under the bottom", 0.7, 0.05, 45 },
 	}) do
-		local w = ghost("corpse", c[4] or 300, c[4] and -30 or 0)
+		local w = ghost("corpse", c[4] or 300, c[4] and -45 or 0)
 		w.start()
 		set(w.client, 1.2, c[2])
 		w.client.step(60)
@@ -1064,6 +1064,59 @@ test("a body off the screen that the camera carried on would show: turned just f
 	end
 end)
 
+test("a camera carried on never looks up, whatever it last saw or the marker says", function()
+	-- looking up when last seen, then the marker gone
+	local w = ghost("corpse", 300, 60)
+	w.start()
+	set(w.client, 1.2, -0.2)
+	w.client.step(60)
+	assert(abs(off(w)) < 0.01, "read as it is while it is seen")
+	w.client.markerHidden = true
+	w.client.step(120)
+	local tilt = off(w)
+	assert(w.client.camera.pitch - tilt >= -0.001, "looks up by " .. tilt - w.client.camera.pitch)
+	-- a body below the bottom of a camera that looks up
+	w = ghost("corpse", 45, -30)
+	w.start()
+	set(w.client, 1.2, 0.7)
+	w.client.step(60)
+	w.client.camera.pitch = -0.4
+	w.client.step(120)
+	tilt = off(w)
+	assert(w.client.camera.pitch - tilt >= -0.001 and w.client.camera.pitch - tilt < 0.2, "at " .. w.client.camera.pitch - tilt)
+end)
+
+test("the body off the wrong edge of a camera carried on: put right too", function()
+	-- never read, from the tilt saved: { saved, true, the body's height, what it comes to }
+	local real = GetCVar
+	for _, c in ipairs({ { "0", 1.2, -200, 1.06 }, { "60", -0.5, 0, 0 } }) do
+		local w = ghost("corpse", 300, c[3])
+		local cvar = GetCVar
+		GetCVar = function(name) if name == "cameraSavedPitch" then return c[1] end return cvar(name) end
+		w.start()
+		set(w.client, 1.2, c[2])
+		w.client.step(120)
+		local now = c[2] - off(w)
+		assert(select(4, w.Camera.Unread()), "seen")
+		assert(abs(now - c[4]) < 0.05, "from " .. c[1] .. " degrees to " .. now .. ", true " .. c[2])
+	end
+	GetCVar = real
+	-- the way it looks: the marker first at one side, then at the other
+	for _, way in ipairs({ 1, -1 }) do
+		local w = ghost("corpse", 300, 0)
+		w.start()
+		set(w.client, 1.2, 0.3)
+		w.client.step(60)
+		w.client.mouse.left = true
+		w.client.camera.yaw = 1.2 + way * 1.2
+		w.client.step(90)
+		w.client.camera.yaw = 1.2 - way * 1.2
+		w.client.step(120)
+		local _, turn = off(w)
+		assert(abs(turn) < 0.65, "still turned by " .. turn)
+	end
+end)
+
 test("the marker's height is not used where the body's is not known: only the way the camera looks", function()
 	local w = ghost("corpse", 60, 0)
 	w.start()
@@ -1083,7 +1136,7 @@ end)
 
 test("never read: the tilt is the last known in this session, else the one the game saved, else a usual one", function()
 	local real = GetCVar
-	for _, c in ipairs({ { "20.769493", math.rad(20.769493) }, { "-10", -math.rad(10) }, { 35, math.rad(35) }, { nil, 0.35 },
+	for _, c in ipairs({ { "20.769493", math.rad(20.769493) }, { "0", 0 }, { "60", math.rad(60) }, { "-10", 0.35 }, { "-40", 0.35 }, { "61", 0.35 }, { 35, math.rad(35) }, { nil, 0.35 },
 		{ "junk", 0.35 }, { "900", 0.35 }, { "nan", 0.35 }, { "", 0.35 }, { "hidden", 0.35 } }) do
 		for _, before in ipairs({ false, true }) do
 			local w = ghost("corpse", 300, 0)
