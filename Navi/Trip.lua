@@ -14,6 +14,7 @@ local LOST_AFTER = 2 -- seconds a walk cannot be drawn, with no search for it, b
 local IN_COMBAT = "I'll find the way after this fight"
 local HEARTHSTONE = 6948
 local TRAM = 369 -- the Deeprun Tram's own map: an instance, but part of the road
+local IN_TRAM = { tram = "straight ahead, on the platform", passage = "back up the tunnel" } -- where to look for each
 local UNDER_WAY = { flight = "Flying", boat = "Sailing", zeppelin = "Flying", tram = "Riding" }
 local SHIPS = { boat = true, zeppelin = true, tram = true } -- transports you wait for at a stop, and walk about on
 local DECK = 3 -- yards under a stop that are still its pier or deck
@@ -172,6 +173,8 @@ local function Wait(seconds)
 	return ("leaves in about %d min"):format(math.floor(seconds / 60 + 0.5))
 end
 
+Trip.Wait = Wait
+
 -- what to do to get onto a leg that is not walked
 local function Instruction(leg)
 	local mode = leg.mode
@@ -275,6 +278,11 @@ local function Look()
 	end
 	if ride and ride.mode ~= "walk" and Near(ride.from) then
 		return "waiting", path, Instruction(ride)
+	end
+	-- the tram has no map to walk or draw by, and none for you to follow: only words lead through it
+	if ride and ride.mode ~= "walk" and not path and ride.from.map == TRAM and Engine.Position() == TRAM then
+		lost = nil
+		return "waiting", nil, (Instruction(ride)), IN_TRAM[ride.mode]
 	end
 	if busy then
 		-- once said, it stays through the searches that follow, until a walk can be drawn

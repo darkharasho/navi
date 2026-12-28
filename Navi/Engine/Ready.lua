@@ -477,6 +477,69 @@ function Engine.PlaceName(leg)
 	return name:match("^[^,]*")
 end
 
+-- the zone a leg ends in, where the engine has one
+function Engine.ZoneName(leg)
+	local to = leg.to
+	if to.kind == "taxi" then return ns.TaxiNodes[to.id].name:match(", (.+)$") end
+	local zone
+	if to.kind == "dock" then
+		zone = ns.DockZone(to.id)
+	else
+		local location = ns.Locate(to)
+		zone = location and location.zone
+	end
+	if zone ~= UNKNOWN then return zone end
+end
+
+local UNDER = 18 -- yards an airship lies over the deck you wait for it on
+local OFF = 6 -- yards the deck may be from that
+local ASIDE = 25 -- yards the deck may be to the side of the ship
+local decks = {} -- by dock, the spot found, kept and brought up to date in place
+local SLOPPY = 1 -- yards a flight master's own height may be from the ground before the ground is taken
+local masters = {} -- by flight point, the same
+
+-- the ground at a flight master: its own height is a few yards out at some
+local function Master(from)
+	local spot = masters[from.id]
+	if not spot then
+		spot = { kind = "taxi", map = from.map, x = from.x, y = from.y }
+		masters[from.id] = spot
+	end
+	local ground = Engine.Floor(from.map, from.x, from.y, from.z, 4)
+	local terrain = Navi.Terrain.Height(from.map, from.x, from.y)
+	-- as for the line, the terrain is the finer of the two where they are the same floor
+	if terrain and (not ground or math.abs(terrain - ground) <= 4) then ground = terrain end
+	local off = ground and math.abs(ground - from.z)
+	spot.z = off and off > SLOPPY and off <= 4 and ground or from.z
+	return spot
+end
+
+-- Where you wait for a ride. That is where it leaves from, on the ground there for a flight master, except where an airship's stop is the ship itself, up in
+-- the air: then it is the last point on the deck of the walk that leads there, else the walking map's floor under
+-- the stop.
+function Engine.WaitingSpot(leg, walk)
+	local from = leg.from
+	if from.kind == "taxi" and from.z then return Master(from) end
+	local dock = from.kind == "dock" and ns.Docks[from.id]
+	if not dock or dock.walk then return from end
+	local spot = decks[from.id]
+	if not spot then
+		spot = { kind = "dock", map = dock.map, x = dock.x, y = dock.y }
+		decks[from.id] = spot
+	end
+	if spot.walked then return spot end
+	local deck = dock.z - UNDER
+	local points = walk and walk.walkPoints
+	local last = points and points[#points - 1]
+	if last and last.z and last.map == dock.map and math.abs(last.z - deck) <= OFF
+		and (last.x - dock.x) ^ 2 + (last.y - dock.y) ^ 2 <= ASIDE ^ 2 then
+		spot.x, spot.y, spot.z, spot.walked = last.x, last.y, last.z, true
+	else
+		spot.z = Engine.Floor(dock.map, dock.x, dock.y, deck, OFF) or deck
+	end
+	return spot
+end
+
 -- for this long after a departure the next one is not news: you are likely aboard the one that left
 local JUST_LEFT = 20000
 

@@ -893,6 +893,37 @@ case("the Deeprun Tram: into it, riding, and out, with no pause in the tunnel", 
 	neverSaid("paused")
 end)
 
+-- the tram has no map: no line can be drawn in it, so the words have to lead you through
+case("inside the Deeprun Tram: told to take the tram, then to leave, never to follow a map", function()
+	start()
+	begin({ 0, -8369, 541 }, { 0, -4880, -1290 })
+	routed()
+	walkPath()
+	said("waiting: Go into the Deeprun Tram")
+	local passage = legNow()
+	client.instance, client.instanceID = true, 369
+	place(369, passage.to.x, passage.to.y)
+	run(10)
+	is(snap().text, "Take the tram to Ironforge", "in the entrance tunnel:")
+	is(snap().sub, "straight ahead, on the platform")
+	is(snap().path, nil)
+	local tram
+	for _, l in ipairs(Engine.Plan().legs) do
+		if l.mode == "tram" then tram = l end
+	end
+	place(369, tram.from.x, tram.from.y)
+	run(3)
+	is(snap().text, "Take the tram to Ironforge", "on the platform:")
+	local carry, leg = board()
+	carry()
+	said("riding: Riding to Ironforge")
+	place(leg.to.map, leg.to.x, leg.to.y)
+	run(20)
+	is(snap().text, "Go through to Ironforge", "off the tram:")
+	is(snap().sub, "back up the tunnel")
+	neverSaid("follow the map")
+end)
+
 ---------------------------------------------------------------- at the stop
 -- Stormwind Harbor: where the boat to Auberdine is taken, and spots on its deck as offsets from one of them
 local HARBOR, DECK = { -8656.7, 1333.3 }, { -8646.8, 1344.1 }
