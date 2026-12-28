@@ -307,6 +307,13 @@ local function PlacedByUs(uiMap, x, y)
 	return false
 end
 
+-- whether the waypoint now set is one of those we placed
+function Camera.Owns()
+	if not started then return false end
+	local uiMap, x, y = PlainPoint(C_Map.GetUserWaypoint())
+	return uiMap ~= nil and PlacedByUs(uiMap, x, y)
+end
+
 -- note anything the player or another addon has tracked since; says whose the waypoint is now
 local function Note()
 	local quest = Quest()

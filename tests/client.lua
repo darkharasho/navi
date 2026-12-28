@@ -25,7 +25,7 @@ client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WAR
 local Secret = {} -- arithmetic on these errors, as in the game
 local secret = false
 -- client.secret(true) hides everything; client.secret("facing") only that kind of value:
--- position, facing, zoom, marker, waypoint, quest or form
+-- position, facing, zoom, marker, waypoint, quest, form or cursor
 local function S(v, kind)
 	if v ~= nil and (secret == true or secret == kind) then return setmetatable({}, Secret) end
 	return v
@@ -164,23 +164,63 @@ function Region:UnregisterEvent(event) self.events[event] = nil end
 function Region:UnregisterAllEvents() self.events = {} end
 function Region:IsEventRegistered(event) return self.events[event] == true end
 Region.RegisterUnitEvent = Region.RegisterEvent
-function Region:Show() self.shown = true end
-function Region:Hide() self.shown = false end
-function Region:SetShown(on) self.shown = on and true or false end
+-- shows and hides reach OnShow and OnHide of the frame and of the frames inside it, as in the game
+local function Announce(f, name)
+	if f.scripts[name] then f.scripts[name](f) end
+	for _, hook in ipairs(f.hooks and f.hooks[name] or {}) do hook(f) end
+	for _, child in ipairs(f.children or {}) do
+		if child.shown then Announce(child, name) end
+	end
+end
+function Region:Show() self:SetShown(true) end
+function Region:Hide() self:SetShown(false) end
+function Region:SetShown(on)
+	local was = self:IsVisible()
+	self.shown = on and true or false
+	local is = self:IsVisible()
+	if was ~= is then Announce(self, is and "OnShow" or "OnHide") end
+end
+function Region:HookScript(name, fn)
+	self.hooks = self.hooks or {}
+	self.hooks[name] = self.hooks[name] or {}
+	self.hooks[name][#self.hooks[name] + 1] = fn
+end
 function Region:IsShown() return self.shown end
 function Region:IsVisible() return self.shown and (not self.parent or not self.parent.IsVisible or self.parent:IsVisible()) end
-function Region:GetWidth() return W end
-function Region:GetHeight() return H end
-function Region:GetLeft() return 0 end
+function Region:GetWidth() return self.width or (self.over and self.over:GetWidth()) or W end
+function Region:GetHeight() return self.height or (self.over and self.over:GetHeight()) or H end
+function Region:GetLeft() return self.left or (self.over and self.over:GetLeft()) or 0 end
+function Region:GetTop() return self.top or (self.over and self.over:GetTop()) or 0 end
 function Region:GetBottom() return 0 end
-function Region:GetEffectiveScale() return UI_SCALE end
+function Region:GetScale() return self.scale or 1 end
+function Region:SetScale(k) self.scale = k end
+function Region:GetEffectiveScale()
+	local parent = self.parent and self.parent.GetEffectiveScale and self.parent:GetEffectiveScale() or UI_SCALE
+	return parent * (self.scale or 1)
+end
+-- a frame anchored by its centre to another's top left corner, or laid over another
+function Region:GetCenter()
+	if self.over then return self.over:GetCenter() end
+	local point = self.point
+	if point and point[1] == "CENTER" and point[3] == "TOPLEFT" then
+		return point[2]:GetLeft() + point[4], point[2]:GetTop() + point[5]
+	end
+	return self:GetLeft() + self:GetWidth() / 2, self:GetTop() - self:GetHeight() / 2
+end
+function Region:GetFrameLevel() return self.level or 1 end
+function Region:SetFrameLevel(level) self.level = level end
+function Region:GetFrameStrata() return self.strata or "MEDIUM" end
+function Region:GetParent() return self.parent end
+function Region:GetChildren() return unpack(self.children or {}) end
+function Region:IsForbidden() return false end
+function Region:IsMouseOver() return self.mouseOver == true end
 function Region:SetAlpha(a) self.alpha = a end
 function Region:GetAlpha() return self.alpha end
-function Region:SetAllPoints() end
+function Region:SetAllPoints(over) self.over = over end
 function Region:SetPoint(...) self.point = { ... } end
-function Region:ClearAllPoints() end
-function Region:SetSize() end
-function Region:SetFrameStrata() end
+function Region:ClearAllPoints() self.point, self.over = nil, nil end
+function Region:SetSize(width, height) self.width, self.height = width, height end
+function Region:SetFrameStrata(strata) self.strata = strata end
 function Region:EnableMouse(on) self.mouse = on end
 function Region:SetText(text) self.text = text end
 function Region:GetText() return self.text end
@@ -221,9 +261,26 @@ function Region:CreateFontString(_, _, font)
 	return s
 end
 
+local Line = setmetatable({}, { __index = Region })
+Line.__index = Line
+function Line:SetThickness(t) self.thickness = t end
+function Line:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
+function Line:SetStartPoint(point, relative, x, y) self.from = { point, relative, x, y } end
+function Line:SetEndPoint(point, relative, x, y) self.to = { point, relative, x, y } end
+function Region:CreateLine()
+	local line = setmetatable(New(self), Line)
+	self.lines = self.lines or {}
+	self.lines[#self.lines + 1] = line
+	return line
+end
+
 function CreateFrame(_, name, parent)
 	local f = New(parent)
 	frames[#frames + 1] = f
+	if parent then
+		parent.children = parent.children or {}
+		parent.children[#parent.children + 1] = f
+	end
 	if name then _G[name] = f end
 	return f
 end
@@ -249,6 +306,111 @@ function client.fire(event, ...)
 	end
 end
 
+---------------------------------------------------------------- the world map
+-- The canvas is 1000 by 667 at a zoom of 1, its top left corner at (100, 700) on a UIParent-sized screen, and
+-- the whole of it shows however far it is zoomed. The cursor is in the same screen units.
+client.cursor = { x = 0, y = 0 }
+client.keys = { alt = false, shift = false, ctrl = false }
+client.pins = {} -- the map's own pins, by template
+client.foci = {}
+
+local MAP_LEFT, MAP_TOP = 100, 700
+
+WorldMapFrame = CreateFrame("Frame")
+WorldMapFrame.shown = false
+WorldMapFrame.mapID = 1429
+local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+canvas:SetSize(1000, 667)
+canvas.left, canvas.top = MAP_LEFT, MAP_TOP
+client.canvas = canvas
+
+WorldMapFrame.ScrollContainer = CreateFrame("Frame", nil, WorldMapFrame)
+WorldMapFrame.ScrollContainer.mouseOver = true
+
+function client.zoom(k)
+	canvas.scale, canvas.left, canvas.top = k, MAP_LEFT / k, MAP_TOP / k
+end
+
+function client.openMap(uiMap)
+	if uiMap then WorldMapFrame.mapID = uiMap end
+	WorldMapFrame:Show()
+end
+function client.closeMap() WorldMapFrame:Hide() end
+
+function WorldMapFrame:GetMapID() return self.mapID end
+function WorldMapFrame:GetCanvas() return canvas end
+local LEVELS = { PIN_FRAME_LEVEL_AREA_POI = 10, PIN_FRAME_LEVEL_WAYPOINT_LOCATION = 20 }
+function WorldMapFrame:GetPinFrameLevelsManager()
+	return { GetValidFrameLevel = function(_, kind) return LEVELS[kind] end }
+end
+function WorldMapFrame:GetNormalizedCursorPosition()
+	local k = canvas.scale or 1
+	return S((client.cursor.x - MAP_LEFT) / (1000 * k), "cursor"), S((MAP_TOP - client.cursor.y) / (667 * k), "cursor")
+end
+function WorldMapFrame:EnumeratePinsByTemplate(template)
+	local i, list = 0, client.pins[template] or {}
+	return function()
+		i = i + 1
+		return list[i]
+	end
+end
+
+-- handlers by priority, the highest first, until one says it took the click
+local function Registry()
+	local list = {}
+	return list, function(_, fn, priority)
+		list[#list + 1] = { fn = fn, priority = priority or 0 }
+		table.sort(list, function(a, b) return a.priority > b.priority end)
+	end
+end
+local clickHandlers, pinHandlers
+clickHandlers, WorldMapFrame.AddCanvasClickHandler = Registry()
+pinHandlers, WorldMapFrame.AddGlobalPinMouseActionHandler = Registry()
+MapCanvasMixin = { MouseAction = { Down = 1, Up = 2, Click = 3 } }
+
+local function Invoke(list, ...)
+	for _, handler in ipairs(list) do
+		if handler.fn(WorldMapFrame, ...) then return true end
+	end
+	return false
+end
+
+-- the cursor put on a fraction of the canvas
+function client.point(u, v)
+	local k = canvas.scale or 1
+	client.cursor.x, client.cursor.y = MAP_LEFT + u * 1000 * k, MAP_TOP - v * 667 * k
+end
+
+-- a click on the map's bare canvas where the cursor is; true when a handler took it
+function client.click(button)
+	local x, y = WorldMapFrame:GetNormalizedCursorPosition()
+	local function Saturate(n) return canaccessvalue(n) and math.max(0, math.min(1, n)) or n end
+	return Invoke(clickHandlers, button or "LeftButton", Saturate(x), Saturate(y))
+end
+
+-- a press, release or click on one of the map's own pins
+function client.pinAction(action, button)
+	return Invoke(pinHandlers, MapCanvasMixin.MouseAction[action], button or "LeftButton")
+end
+
+function GetCursorPosition() return S(client.cursor.x * UI_SCALE, "cursor"), S(client.cursor.y * UI_SCALE, "cursor") end
+function GetMouseFoci() return client.foci end
+function IsAltKeyDown() return client.keys.alt end
+function IsControlKeyDown() return client.keys.ctrl end
+
+function client.key(name, down)
+	client.keys[name] = down
+	client.fire("MODIFIER_STATE_CHANGED", name == "alt" and "LALT" or name == "ctrl" and "LCTRL" or "LSHIFT", down and 1 or 0)
+end
+
+GameTooltip = CreateFrame("Frame")
+GameTooltip.shown = false
+function GameTooltip:SetOwner(owner)
+	self:Hide()
+	self.owner = owner
+end
+function GameTooltip:GetOwner() return self.owner end
+
 ---------------------------------------------------------------- the player
 function GetPlayerFacing() return S(client.player.facing % (2 * pi), "facing") end
 function GetCameraZoom() return S(client.camera.zoom, "zoom") end
@@ -264,6 +426,7 @@ function IsMouseButtonDown(button)
 	return client.mouse.left or client.mouse.right
 end
 function GetTime() return client.clock end
+function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 
 ---------------------------------------------------------------- the true camera
 local zooms, eased = {}, nil
@@ -449,7 +612,7 @@ function IsFlying() return false end
 function IsFalling() return false end
 function IsSwimming() return false end
 function IsPlayerMoving() return false end
-function IsShiftKeyDown() return false end
+function IsShiftKeyDown() return client.keys.shift end
 function IsInGroup() return false end
 function IsInRaid() return false end
 function GetInstanceInfo() return "", "none" end

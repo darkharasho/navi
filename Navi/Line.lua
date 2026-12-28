@@ -16,12 +16,13 @@ local NEAR = 0.6 -- yards in front of the camera where quads are cut off
 local FADE = 0.6
 local RECHECK = 0.5 -- seconds between asking which continent we are on
 
-local Line = {}
+local Line = { BLUE = { 0.10, 0.65, 1 } } -- the glow's colour, which the map's route shares
 Navi.Line = Line
 
 function Line.hidden() return false end
 
 local Camera = Navi.Camera
+local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
 
@@ -309,7 +310,7 @@ local function Ribbon(segment, fraction, feet, now)
 			if not twisted and not Line.hidden(x, y, z) then
 				local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
 				local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
-				Strip(1, GLOW, 0.10, 0.65, 1, 0.30 * fade)
+				Strip(1, GLOW, BLUE[1], BLUE[2], BLUE[3], 0.30 * fade)
 				Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
 			end
 		else

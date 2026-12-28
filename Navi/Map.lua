@@ -1,0 +1,472 @@
+-- The world map: Alt-click picks the destination, and the marker and route are drawn there. Everything drawn is on
+-- frames of our own; of the map's and other addons' frames only the waypoint pins' transparency is changed.
+local _, Navi = ...
+
+local Engine, Trip, Camera, Line = Navi.Engine, Navi.Trip, Navi.Camera, Navi.Line
+local Usable = Engine.Usable
+
+local sqrt, max, min = math.sqrt, math.max, math.min
+
+-- in screen units
+local NEAR = 12 -- an Alt-click this close to the marker cancels
+local STEP = 6 -- the shortest line drawn along a walk
+local DASH, GAP = 8, 6
+local THICK, MARKER, RIM = 3, 12, 16
+
+local PRIORITY = 200 -- ahead of the map's waypoint pin (90) and OpenMap's pin dropping (100)
+local LOOK = 0.5 -- seconds between looks for a plan that changed with nothing said
+local ART = 10 -- frame levels over OpenMap's stitched art, past its icons
+local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local PIN = "WaypointLocationPinTemplate"
+
+local Map = {}
+Navi.Map = Map
+
+local world -- the game's world map frame
+local layer, marker, shield
+local pool, used = {}, 0
+local kept, keptFor -- the legs last planned, and the destination they lead to
+local drawnFor -- what the drawing on the map was made from
+local since = 0
+local hidden = {} -- pins made transparent
+local theirs, seek -- OpenMap's marker of the waypoint, and whether to look for it
+
+-- OpenMap's API while its stitched map is the one shown
+local function Stitched()
+	local api = OpenMapAPI
+	if type(api) == "table" and api.major == 1 and api.IsStitched and api.CanvasFromWorldPos and api.IsStitched() == true then
+		return api
+	end
+end
+
+local function Goal()
+	return Trip.Active() and Trip.Snapshot().goal or nil
+end
+
+---------------------------------------------------------------- picking
+-- the cursor in screen units
+local function Cursor()
+	local x, y = GetCursorPosition()
+	local scale = UIParent:GetEffectiveScale()
+	if Usable(x) and Usable(y) and Usable(scale) then return x / scale, y / scale end
+end
+
+local function OnMarker()
+	if not marker:IsVisible() then return false end
+	local x, y = Cursor()
+	local mx, my = marker:GetCenter()
+	if not (x and Usable(mx) and Usable(my)) then return false end
+	local k = marker:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return (mx * k - x) ^ 2 + (my * k - y) ^ 2 <= NEAR ^ 2
+end
+
+local function Pick(uiMap, x, y)
+	if OnMarker() then return Trip.Cancel() end
+	if not (Usable(uiMap) and Usable(x) and Usable(y)) then return end
+	local map, wx, wy = Engine.MapPoint(uiMap, x, y)
+	if map then Trip.Start({ map = map, x = wx, y = wy }) end
+end
+
+-- a place on OpenMap's stitched world
+local function PickStitched(api, u, v)
+	local uiMap = Usable(u) and Usable(v) and api.MapAt(u, v)
+	if not uiMap then return Pick() end
+	Pick(uiMap, api.MapFromWorld(uiMap, u, v))
+end
+
+-- the spot under the cursor; x and y are it on the map's own canvas, which OpenMap's stitched map runs past
+local function PickCursor(x, y)
+	local api = Stitched()
+	if api then return PickStitched(api, api.CursorPosition()) end
+	Pick(world:GetMapID(), x, y)
+end
+
+local function AltOnly()
+	return IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()
+end
+
+local function OnCanvasClick(_, button, x, y)
+	if button ~= "LeftButton" or not AltOnly() then return false end
+	PickCursor(x, y)
+	return true
+end
+
+-- the map's own pins take their clicks before the canvas does
+local function OnPinAction(_, action, button)
+	if button ~= "LeftButton" or not AltOnly() then return false end
+	if action == MapCanvasMixin.MouseAction.Click then
+		-- the map does arithmetic on the cursor, so look first that it can be read
+		local x, y
+		if Cursor() then x, y = world:GetNormalizedCursorPosition() end
+		PickCursor(x, y)
+	end
+	return action ~= MapCanvasMixin.MouseAction.Up
+end
+
+-- Questie's icons keep their clicks to themselves, so they are heard as the button goes down
+local function OnIconPress()
+	if not (Questie and AltOnly() and world:IsVisible() and world.ScrollContainer:IsMouseOver()) then return end
+	for _, frame in ipairs(GetMouseFoci()) do
+		if not frame:IsForbidden() and frame.miniMapIcon == false and type(frame.data) == "table" then
+			local uiMap, x, y = frame.UiMapID, frame.x, frame.y
+			if type(uiMap) == "number" and type(x) == "number" and type(y) == "number" then
+				return Pick(uiMap, x / 100, y / 100)
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------- OpenMap's pins
+-- OpenMap deletes its pins on Alt-click, from the pin's own script. While Alt is held over one, a frame of ours
+-- lies over it and takes the click instead.
+local function Deletable(frame)
+	return type(frame) == "table" and frame.ctrlClick == true and type(frame.u) == "number" and type(frame.v) == "number"
+end
+
+local function Shield(frame)
+	if not shield then
+		shield = CreateFrame("Frame", nil, world:GetCanvas())
+		shield:Hide()
+		shield:EnableMouse(true)
+		shield:SetScript("OnLeave", shield.Hide)
+		shield:SetScript("OnMouseDown", function(self, button) self.pressed = button == "LeftButton" end)
+		shield:SetScript("OnMouseUp", function(self, button)
+			local pin, api = self.pin, OpenMapAPI
+			if button == "LeftButton" and self.pressed and pin and api and self:IsMouseOver() then
+				PickStitched(api, pin.u, pin.v)
+			end
+			self.pressed = false
+		end)
+		Map.shield = shield
+	end
+	shield.pin, shield.pressed = frame, false
+	shield:ClearAllPoints()
+	shield:SetAllPoints(frame)
+	shield:SetFrameStrata(frame:GetFrameStrata())
+	shield:SetFrameLevel(frame:GetFrameLevel() + 5)
+	shield:Show()
+end
+
+local function OverPin(frame)
+	if not (OpenMapAPI and AltOnly() and Deletable(frame)) then return end
+	-- the marker of the waypoint we are using stands for nothing of the player's
+	if frame == theirs and Camera.Owns() then return end
+	Shield(frame)
+end
+
+local function OnModifier()
+	if not AltOnly() then
+		if shield then shield:Hide() end
+	elseif not (shield and shield:IsShown()) then
+		OverPin(GetMouseFoci()[1])
+	end
+end
+
+---------------------------------------------------------------- the waypoint pins
+local function Unhide()
+	for pin in pairs(hidden) do pin:SetAlpha(1) end
+	wipe(hidden)
+end
+
+local function Hide(pin)
+	hidden[pin] = true
+	pin:SetAlpha(0)
+end
+
+-- OpenMap draws the waypoint itself: the one pin of its own that it deletes on Alt-click and holds no note
+local function FindTheirs(frame)
+	for _, child in ipairs({ frame:GetChildren() }) do
+		if not child:IsForbidden() then
+			if child.ctrlClick == true and child.data == nil and child.u then return child end
+			local found = FindTheirs(child)
+			if found then return found end
+		end
+	end
+end
+
+-- `search` only from our OnUpdate: during the event OpenMap may not have made its marker yet
+local function HideWaypoint(search)
+	if not Camera.Owns() then return Unhide() end
+	for pin in world:EnumeratePinsByTemplate(PIN) do Hide(pin) end
+	if search and seek and Stitched() then
+		seek = false
+		theirs = theirs or FindTheirs(world:GetCanvas())
+	end
+	if theirs then Hide(theirs) end
+end
+
+---------------------------------------------------------------- drawing
+local canvas, width, height, unit -- unit: canvas units to a screen unit
+local stitched, mapID
+local drawnPlan
+
+-- a world point as fractions of the canvas, or nothing when it has no place on the open map
+local function Project(point)
+	if not (point and Usable(point.map) and Usable(point.x) and Usable(point.y)) then return end
+	if stitched then
+		local u, v = stitched.CanvasFromWorldPos(point.map, point.x, point.y)
+		return u, v
+	end
+	return Engine.Project(point, mapID)
+end
+
+local function Segment(x1, y1, x2, y2)
+	used = used + 1
+	local line = pool[used]
+	if not line then
+		line = layer:CreateLine(nil, "OVERLAY")
+		line:SetColorTexture(Line.BLUE[1], Line.BLUE[2], Line.BLUE[3], 1)
+		pool[used] = line
+	end
+	line:SetThickness(THICK * unit)
+	line:SetStartPoint("TOPLEFT", canvas, x1, -y1)
+	line:SetEndPoint("TOPLEFT", canvas, x2, -y2)
+	line:Show()
+end
+
+-- the part of a segment on the canvas, in its fractions
+local function Clip(u1, v1, u2, v2)
+	local from, to, du, dv = 0, 1, u2 - u1, v2 - v1
+	local function Edge(p, q)
+		if p == 0 then return q >= 0 end
+		local t = q / p
+		if p < 0 then from = max(from, t) else to = min(to, t) end
+		return from <= to
+	end
+	if Edge(-du, u1) and Edge(du, 1 - u1) and Edge(-dv, v1) and Edge(dv, 1 - v1) then
+		return u1 + du * from, v1 + dv * from, u1 + du * to, v1 + dv * to
+	end
+end
+
+-- one unbroken run of a leg, in canvas units: a line wherever it has gone STEP from the last
+local function Solid(run)
+	local step, n = STEP * unit, #run
+	local x, y, fromX, fromY = run[1], run[2], nil, nil
+	for i = 3, n, 2 do
+		local nx, ny = run[i], run[i + 1]
+		if (nx - x) ^ 2 + (ny - y) ^ 2 >= step ^ 2 then
+			Segment(x, y, nx, ny)
+			fromX, fromY, x, y = x, y, nx, ny
+		end
+	end
+	local lastX, lastY = run[n - 1], run[n]
+	if x == lastX and y == lastY then return end
+	-- a short tail is taken into the line before it
+	if fromX then
+		used = used - 1
+		Segment(fromX, fromY, lastX, lastY)
+	else
+		Segment(x, y, lastX, lastY)
+	end
+end
+
+local function Dashed(run)
+	local dash, period = DASH * unit, (DASH + GAP) * unit
+	local phase = 0
+	for i = 1, #run - 3, 2 do
+		local x, y = run[i], run[i + 1]
+		local dx, dy = run[i + 2] - x, run[i + 3] - y
+		local length = sqrt(dx * dx + dy * dy)
+		if length > 0 then
+			local at = -phase
+			while at < length do
+				local a, b = max(at, 0), min(at + dash, length)
+				if b > a then Segment(x + dx * a / length, y + dy * a / length, x + dx * b / length, y + dy * b / length) end
+				at = at + period
+			end
+			phase = (phase + length) % period
+		end
+	end
+end
+
+local function Leg(leg)
+	local points = leg.walkPoints
+	if not (leg.mode == "walk" and points and #points > 1 and not leg.walkPlaceholder) then
+		points = { leg.from, leg.to }
+	end
+	local draw = leg.mode == "walk" and Solid or Dashed
+	local run = {}
+	local function End()
+		if #run >= 4 then draw(run) end
+		run = {}
+	end
+	local u, v
+	for i = 1, #points do
+		local nu, nv = Project(points[i])
+		if u and nu then
+			local a, b, c, d = u, v, nu, nv
+			-- the stitched map runs past its canvas; any other map ends there
+			if not stitched then a, b, c, d = Clip(u, v, nu, nv) end
+			if not a then
+				End()
+			else
+				a, b, c, d = a * width, b * height, c * width, d * height
+				if not (run[#run] and run[#run - 1] == a and run[#run] == b) then
+					End()
+					run[1], run[2] = a, b
+				end
+				run[#run + 1] = c
+				run[#run + 1] = d
+			end
+		else
+			End()
+		end
+		u, v = nu, nv
+	end
+	End()
+end
+
+-- the frame level the map gives a kind of pin, lifted over OpenMap's art when that is higher
+local function Level(kind)
+	local levels = world.GetPinFrameLevelsManager and world:GetPinFrameLevelsManager()
+	local level = levels and levels:GetValidFrameLevel(kind) or canvas:GetFrameLevel() + 1
+	local art = stitched and stitched.ArtTopLevel and stitched.ArtTopLevel()
+	return art and max(level, art + ART) or level
+end
+
+-- the legs to draw: the last plan stays while a new one is searched for, but not past its destination
+local function Legs(goal)
+	if goal ~= keptFor then kept, keptFor = nil, goal end
+	local plan, index = Engine.Plan()
+	if plan then kept = { legs = plan.legs, from = index or 1 } end
+	return kept
+end
+
+-- what a drawing depends on, to tell when it is out of date
+local function State()
+	local parts = { tostring(world:GetMapID()), tostring(canvas:GetWidth()), tostring(canvas:GetScale()),
+		tostring(Stitched() ~= nil) }
+	return table.concat(parts, " ")
+end
+
+local function Planned()
+	local plan, index = Engine.Plan()
+	if not plan then return "" end
+	local parts = { tostring(index) }
+	for _, leg in ipairs(plan.legs) do
+		parts[#parts + 1] = tostring(leg) .. tostring(leg.walkPoints) .. tostring(leg.measured)
+	end
+	return table.concat(parts, " ")
+end
+
+local function Draw()
+	used = 0
+	canvas = world:GetCanvas()
+	stitched, mapID = Stitched(), world:GetMapID()
+	width, height = canvas:GetWidth(), canvas:GetHeight()
+	local scale, screen = canvas:GetEffectiveScale(), UIParent:GetEffectiveScale()
+	local goal = Goal()
+	local shown = false
+	if goal and Usable(mapID) and Usable(width) and Usable(height) and Usable(scale) and Usable(screen) and scale > 0 then
+		unit = screen / scale
+		layer:SetFrameLevel(Level("PIN_FRAME_LEVEL_AREA_POI"))
+		marker:SetFrameLevel(max(Level("PIN_FRAME_LEVEL_WAYPOINT_LOCATION"), layer:GetFrameLevel() + 1))
+		local route = Legs(goal)
+		for i = route and route.from or 1, route and #route.legs or 0 do
+			Leg(route.legs[i])
+		end
+		local u, v = Project(goal)
+		if u and (stitched or (u >= 0 and u <= 1 and v >= 0 and v <= 1)) then
+			marker:SetPoint("CENTER", canvas, "TOPLEFT", u * width, -v * height)
+			marker:SetSize(RIM * unit, RIM * unit)
+			marker.rim:SetSize(RIM * unit, RIM * unit)
+			marker.dot:SetSize(MARKER * unit, MARKER * unit)
+			shown = true
+		end
+		drawnPlan = Planned()
+	end
+	marker:SetShown(shown)
+	for i = used + 1, #pool do pool[i]:Hide() end
+	drawnFor = State()
+end
+
+---------------------------------------------------------------- keeping up
+-- runs only while a trip is on and the map is open
+local function OnUpdate(_, elapsed)
+	since = since + elapsed
+	if State() ~= drawnFor then
+		Draw()
+	elseif since >= LOOK then
+		since = 0
+		if Planned() ~= drawnPlan then Draw() end
+	end
+	HideWaypoint(true)
+end
+
+local function Refresh()
+	if not world:IsVisible() then return end
+	seek = true
+	Draw()
+	if Trip.Active() then HideWaypoint() end
+end
+
+local function OnTrip()
+	if Trip.Active() then
+		layer:SetScript("OnUpdate", OnUpdate)
+	else
+		layer:SetScript("OnUpdate", nil)
+		kept, keptFor = nil, nil
+		Unhide()
+		if shield then shield:Hide() end
+	end
+	Refresh()
+end
+
+local function Build()
+	world = WorldMapFrame
+	canvas = world:GetCanvas()
+	layer = CreateFrame("Frame", nil, canvas)
+	layer:SetAllPoints(canvas)
+	Map.layer = layer
+
+	marker = CreateFrame("Frame", nil, layer)
+	marker:EnableMouse(false)
+	marker:Hide()
+	marker.rim = marker:CreateTexture(nil, "ARTWORK")
+	marker.rim:SetTexture(CIRCLE)
+	marker.rim:SetVertexColor(1, 1, 1, 1)
+	marker.rim:SetPoint("CENTER", marker, "CENTER", 0, 0)
+	marker.dot = marker:CreateTexture(nil, "OVERLAY")
+	marker.dot:SetTexture(CIRCLE)
+	marker.dot:SetVertexColor(Line.BLUE[1], Line.BLUE[2], Line.BLUE[3], 1)
+	marker.dot:SetPoint("CENTER", marker, "CENTER", 0, 0)
+	Map.marker = marker
+
+	world:AddCanvasClickHandler(OnCanvasClick, PRIORITY)
+	world:AddGlobalPinMouseActionHandler(OnPinAction, PRIORITY)
+
+	local events = CreateFrame("Frame", nil, layer)
+	events:SetScript("OnShow", function(self)
+		-- registered anew each time, to come after the map's own waypoint pin is made
+		self:RegisterEvent("USER_WAYPOINT_UPDATED")
+		Refresh()
+	end)
+	events:SetScript("OnHide", function(self)
+		self:UnregisterEvent("USER_WAYPOINT_UPDATED")
+		if shield then shield:Hide() end
+	end)
+	events:SetScript("OnEvent", function()
+		seek = true
+		if Trip.Active() then HideWaypoint() end
+	end)
+	if events:IsVisible() then events:RegisterEvent("USER_WAYPOINT_UPDATED") end
+
+	local input = CreateFrame("Frame")
+	input:RegisterEvent("GLOBAL_MOUSE_DOWN")
+	input:RegisterEvent("MODIFIER_STATE_CHANGED")
+	input:SetScript("OnEvent", function(_, event, arg)
+		if event == "MODIFIER_STATE_CHANGED" then
+			OnModifier()
+		elseif arg == "LeftButton" then
+			OnIconPress()
+		end
+	end)
+	GameTooltip:HookScript("OnShow", function(tooltip) OverPin(tooltip:GetOwner()) end)
+
+	Trip.OnChange(OnTrip)
+	OnTrip()
+end
+
+function Map.Init()
+	if not layer then Build() end
+end
