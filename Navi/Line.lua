@@ -1,7 +1,7 @@
 -- The route drawn on the ground: a glowing ribbon with a pulse running along it, one quad per yard.
 local _, Navi = ...
 
-local abs, max, min, sqrt, floor = math.abs, math.max, math.min, math.sqrt, math.floor
+local abs, max, min, sqrt, floor, huge = math.abs, math.max, math.min, math.sqrt, math.floor, math.huge
 
 local CORE, GLOW = 0.22, 0.55 -- half widths, yards
 local START, REACH = 1.5, 150 -- yards of route ahead of the player the line starts and stops
@@ -9,6 +9,9 @@ local FADE_IN, FADE_OUT = 3, 12
 local PULSE_EVERY, PULSE_SPEED, PULSE_HALF = 24, 14, 3
 local BACK, AHEAD = 15, 25 -- samples around the last one that progress is looked for in
 local SKIP = 0.1 -- yards a yard that jumping forward must gain, so a route beside itself is not taken early
+local LOST, REJOIN, GAIN = 8, 5, 5 -- yards: when to look along the whole path, how near to move, how much nearer
+local SEARCH_EVERY = 1 -- seconds
+local TIE = 1 -- yards within which two places count as equally near
 local NEAR = 0.6 -- yards in front of the camera where quads are cut off
 local FADE = 0.6
 local RECHECK = 0.5 -- seconds between asking which continent we are on
@@ -25,10 +28,11 @@ frame:SetAllPoints(Camera.overlay)
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 
 ---------------------------------------------------------------- the path, a sample a yard
-local path -- arrays: map, x, y, z (false if unknown), arc (yards along), nx, ny (left), stop (last of its stretch)
+local path -- arrays: map, x, y, z (false if unknown), arc (yards along), nx, ny (left), start and stop of its stretch
 local revision
 local progress -- index of the sample the player is at
 local absent -- the continent the path was found to have nothing on
+local searched -- when the whole path was last searched for a player who had left it
 local continent, checked
 
 -- heights for points without one, from the neighbours that have one; false where none do
@@ -84,13 +88,13 @@ local function Stretch(points, first, last, offset)
 		else
 			path.nx[i], path.ny[i] = 0, 0
 		end
-		path.stop[i] = tail
+		path.start[i], path.stop[i] = head, tail
 	end
 	return offset + length
 end
 
 local function Resample(points)
-	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, stop = {} }
+	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, start = {}, stop = {} }
 	local first, offset = 1, 0
 	for i = 1, #points do
 		if i == #points or points[i + 1].map ~= points[i].map then
@@ -139,7 +143,7 @@ local function Section(s, i, t, feet)
 	local z = path.z[i] and path.z[i] + (path.z[j] - path.z[i]) * t - feet or 0
 	local r, u, d = Camera.View(x, y, z)
 	local lr, lu, ld = Camera.View(x + nx, y + ny, z)
-	s[1], s[2], s[3], s[4], s[5], s[6] = r, u, d, lr - r, lu - u, ld - d
+	s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8] = r, u, d, lr - r, lu - u, ld - d, nx, ny
 end
 
 -- one edge of the ribbon between the two sections, on screen, cut off just in front of the camera
@@ -178,22 +182,73 @@ local function Continent(now)
 	return continent
 end
 
--- the sample nearest the player, searching the whole path only when there is no last one to start from
+local function Off(i, x, y) return sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2) end
+
+-- The next sample that could be within reach, going by step. Samples are at most a yard of route apart, so one
+-- d yards off has none within reach for the next d - reach.
+local function Onward(i, d, reach, step)
+	local k = floor(d - reach)
+	if k <= 1 then return i + step end
+	if step > 0 then return min(i + k, path.stop[i] + 1) end
+	return max(i - k, path.start[i] - 1)
+end
+
+local function FirstWithin(map, x, y, i, step, reach)
+	while i >= 1 and i <= #path.x do
+		if path.map[i] ~= map then
+			i = step > 0 and path.stop[i] + 1 or path.start[i] - 1
+		else
+			local d = Off(i, x, y)
+			if d <= reach then return i end
+			i = Onward(i, d, reach, step)
+		end
+	end
+end
+
+-- The best place on the whole path within limit, and the yards to the nearest. Of places about as near as each
+-- other: the earliest ahead of sample `from`, else the latest behind it.
+local function Search(map, x, y, from, limit)
+	local i, least, found = 1, limit, false
+	while i <= #path.x do
+		if path.map[i] ~= map then
+			i = path.stop[i] + 1
+		else
+			local d = Off(i, x, y)
+			if d <= least then least, found = d, true end
+			i = Onward(i, d, least + TIE, 1)
+		end
+	end
+	if not found then return end
+	local step = 1
+	i = FirstWithin(map, x, y, from + 1, 1, least + TIE)
+	if not i then
+		step, i = -1, FirstWithin(map, x, y, from, -1, least + TIE)
+	end
+	-- on to the closest sample of that place
+	while i + step >= path.start[i] and i + step <= path.stop[i] and Off(i + step, x, y) < Off(i, x, y) do
+		i = i + step
+	end
+	return i, least
+end
+
+-- the sample the player is at, searching the whole path only when there is no last one to start from
 local function Track(map, x, y)
 	if progress and path.map[progress] ~= map then progress = nil end
-	if not progress and absent == map then return end
-	local first, last = 1, #path.x
-	if progress then first, last = max(first, progress - BACK), min(last, progress + AHEAD) end
+	if not progress then
+		if absent == map then return end
+		progress = Search(map, x, y, 0, huge)
+		if not progress then absent = map end
+		return progress
+	end
 	local best, least
-	for i = first, last do
+	for i = max(1, progress - BACK), min(#path.x, progress + AHEAD) do
 		if path.map[i] == map then
-			local score = sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2)
-			if progress and i > progress + 1 then score = score + SKIP * (i - progress - 1) end
+			local score = Off(i, x, y)
+			if i > progress + 1 then score = score + SKIP * (i - progress - 1) end
 			if not least or score < least then best, least = i, score end
 		end
 	end
 	progress = best
-	if not best then absent = map end
 	return best
 end
 
@@ -249,7 +304,9 @@ local function Ribbon(segment, fraction, feet, now)
 			local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
 			local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
 			local z = path.z[i] and path.z[i] + (path.z[i + 1] - path.z[i]) * t or feet
-			if not Line.hidden(x, y, z) then
+			-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
+			local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
+			if not twisted and not Line.hidden(x, y, z) then
 				local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
 				local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
 				Strip(1, GLOW, 0.10, 0.65, 1, 0.30 * fade)
@@ -270,6 +327,15 @@ function Line.Draw(x, y, feet, now)
 	if i then
 		local segment, fraction
 		segment, fraction, distance = Nearest(i, x, y)
+		-- the window only follows; after a short cut the player may be somewhere else along the path altogether
+		if distance > LOST and (not searched or now - searched >= SEARCH_EVERY or now < searched) then
+			searched = now
+			local found, least = Search(map, x, y, progress, REJOIN)
+			if found and distance - least >= GAIN then
+				progress = found
+				segment, fraction, distance = Nearest(found, x, y)
+			end
+		end
 		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
 		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
 			Ribbon(segment, fraction, feet, now)
@@ -295,7 +361,7 @@ local function EndFade()
 end
 
 local function Clear()
-	path, revision, progress, absent, checked = nil, nil, nil, nil, nil
+	path, revision, progress, absent, searched, checked = nil, nil, nil, nil, nil, nil
 	Line.Hide()
 end
 
@@ -322,7 +388,7 @@ local function Fade(_, dt)
 	end
 	local done = EndFade()
 	Clear()
-	done()
+	if done then done() end
 end
 
 function Line.FadeOut(done)

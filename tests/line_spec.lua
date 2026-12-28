@@ -416,4 +416,156 @@ test("clearing during a fade finishes it", function()
 	assert(done == 1, "done " .. done)
 end)
 
+-- walks in straight legs through points { north, west } at 7 yd/s, drawing every frame
+local function walker(w, north, west)
+	local self = { north = north, west = west, now = 0 }
+	local function draw()
+		self.now = self.now + 1 / 60
+		self.distance = w.Line.Draw(X + self.north, Y + self.west, 0, self.now)
+		if self.each then self.each() end
+	end
+	function self.to(tn, tw)
+		local fn, fw = self.north, self.west
+		local frames = math.ceil(sqrt((tn - fn) ^ 2 + (tw - fw) ^ 2) / 7 * 60)
+		for i = 1, frames do
+			self.north, self.west = fn + (tn - fn) * i / frames, fw + (tw - fw) * i / frames
+			draw()
+		end
+	end
+	function self.wait(seconds)
+		for _ = 1, seconds * 60 do draw() end
+	end
+	draw()
+	return self
+end
+
+-- every shown core quad lies along the leg at this many yards west
+local function only_leg(w, west)
+	local core = quads(w)
+	for _, q in ipairs(core) do
+		local _, at = middle(w, q[1], q[2])
+		near(at, west, 0.6, "a quad off the leg")
+	end
+	return #core
+end
+
+local U = { { 0, 0 }, { 100, 0 }, { 100, 30 }, { 0, 30 } }
+
+test("rejoin: cutting across a U moves progress to the way back", function()
+	local w = topdown()
+	w.Line.SetPath(route(U), 1)
+	local p = walker(w, 0, 0)
+	p.to(10, 0)
+	p.to(10, 30)
+	p.wait(1)
+	near(p.distance, 0, 1, "distance after the cut")
+	assert(only_leg(w, 30) > 5, "way back not drawn")
+	p.to(0, 30)
+	near(p.distance, 0, 1, "distance at the end")
+	only_leg(w, 30)
+end)
+
+test("rejoin: cutting across a switchback ends on the last leg", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 }, { 100, 20 }, { 0, 20 }, { 0, 40 }, { 100, 40 } }), 1)
+	local p = walker(w, 0, 0)
+	p.to(10, 0)
+	p.to(10, 40)
+	p.wait(1)
+	near(p.distance, 0, 1, "distance after the cut")
+	assert(only_leg(w, 40) > 50, "last leg not drawn")
+	p.to(100, 40)
+	near(p.distance, 0, 1, "distance at the end")
+	only_leg(w, 40)
+end)
+
+test("rejoin: 30 yd off the route and staying there never jumps", function()
+	local w = topdown()
+	w.Line.SetPath(route(U), 1)
+	local p = walker(w, 0, 0)
+	p.to(10, 0)
+	p.each = function()
+		local core = quads(w)
+		local north, west = middle(w, core[1][1], core[1][2])
+		assert(west < 0.6 and north < 13, "jumped to " .. north .. ", " .. west)
+	end
+	p.to(10, -30)
+	p.wait(5)
+	near(p.distance, 30, 1e-6, "distance")
+end)
+
+test("rejoin: the search runs at most once a second", function()
+	local w = topdown()
+	w.Line.SetPath(route(U), 1)
+	w.Line.Draw(X + 10, Y, 0, 0)
+	near(w.Line.Draw(X + 10, Y + 15, 0, 1), 15, 1e-6, "midway")
+	near(w.Line.Draw(X + 10, Y + 30, 0, 1.9), 30, 1e-6, "too soon")
+	near(w.Line.Draw(X + 10, Y + 30, 0, 2.1), 0, 1e-6, "a second on")
+end)
+
+test("rejoin: a place behind is taken when there is none ahead", function()
+	local w = topdown()
+	w.Line.SetPath(route(U), 1)
+	w.Line.Draw(X + 10, Y + 30, 0, 0) -- on the way back
+	near(w.Line.Draw(X + 50, Y, 0, 1), 0, 1e-6, "distance")
+	near((middle(w, quads(w)[1][1], quads(w)[1][2])), 51.5, 1e-6, "line start")
+end)
+
+test("first search: the earlier of two places as near as each other", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 60, 0 }, { 60, 2 }, { 0, 2 } }), 1)
+	near(w.Line.Draw(X + 30, Y + 1.3, 0, 0), 1.3, 1e-6, "distance")
+	near((middle(w, quads(w)[1][1], quads(w)[1][2])), 31.5, 1e-6, "line start")
+end)
+
+test("an exact reversal does not twist the ribbon", function()
+	local w = topdown()
+	for _, turn in ipairs({ 40, 40.5 }) do
+		w.Line.SetPath(route({ { 0, 0 }, { turn, 0 }, { 10, 0 } }), turn)
+		w.Line.Draw(X, Y, 0, 0)
+		local core, glow = quads(w)
+		assert(#core > 60, "quads " .. #core)
+		for _, set in ipairs({ core, glow }) do
+			for i, q in ipairs(set) do
+				local ax, ay = ground(w, q[1])
+				local bx, by = ground(w, q[2])
+				local cx, cy = ground(w, q[3])
+				local dx, dy = ground(w, q[4])
+				assert((ax - bx) * (cx - dx) + (ay - by) * (cy - dy) >= 0, "quad " .. i .. " twisted")
+			end
+		end
+	end
+end)
+
+test("a whole-path search on a 20,000 yd route costs under 1 ms", function()
+	local w = solved()
+	local points = { { 0, 0 } }
+	for i = 1, 200 do points[i + 1] = { i * 60, i % 2 * 80 } end -- legs of 100 yd
+	w.Line.SetPath(route(points), 1)
+	jit.off()
+	jit.flush()
+	w.Line.Draw(X, Y, 0, 0)
+	local n, start = 200, os.clock()
+	for i = 1, n do assert(w.Line.Draw(X - 30, Y - 20, 0, i * 2) > 8) end -- searches every time, finds nothing
+	local ms = (os.clock() - start) * 1000 / n
+	local first = 0
+	for i = 1, 20 do
+		w.Line.SetPath(route(points), i + 1)
+		local t = os.clock()
+		w.Line.Draw(X, Y, 0, 0)
+		first = first + (os.clock() - t) * 50
+	end
+	jit.on()
+	print(string.format("     rejoin frame %.3f ms, first frame %.3f ms", ms, first))
+	assert(ms < 1 and first < 1, "too slow")
+end)
+
+test("fade out with nothing to call", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 100, 0 } }), 1)
+	w.Line.FadeOut()
+	w.client.step(60)
+	assert(w.Line.Draw(X, Y, 0, 1) == nil, "not cleared")
+end)
+
 os.exit(failures == 0 and 0 or 1)
