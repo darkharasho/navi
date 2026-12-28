@@ -72,6 +72,12 @@ local function edgeRoad(ratios, strong, edge, swum, walked, blend, offroad)
 	end
 	return choice, real
 end
+-- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
+-- No drop is as high as NO_FALL: such a link is a teleport.
+local FALL, NO_FALL, FALL_PRICE = 7.5, 20, 75
+-- A cell's own surface is the one at its middle: over water, a deck kept above that only reaches into the cell. Stepping
+-- between the bank and such a cell cuts the corner of the bridge, so of two ways as long the other is taken.
+local CORNER = 1.0005
 local RETRIES = 8 -- other cells tried for an endpoint stuck in a pocket
 -- How far below its surface a stuck endpoint may move. Format 1 keeps the bake it shipped with; format 2 knows the
 -- player's falling limit, and past 14.57 yards the drop hurts.
@@ -386,6 +392,19 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 				choice = choice * f
 			end
 		end
+		if override and override > 0 then
+			local fall = reverse and z[i] - z[ui] or z[ui] - z[i]
+			if fall > FALL and fall < NO_FALL then
+				choice = choice + FALL_PRICE
+			end
+		end
+		if (u < N) ~= (v < N) then
+			local over, beside = u < N and v or u, u < N and u or v
+			local under = at[over + 1] + 1
+			if val[over + 1] == 1 and val[under] == 2 and z[over + 1] > z[under] + 3 and not at[-(beside + 1)] then
+				choice = choice * CORNER
+			end
+		end
 		local gv = gu + choice
 		if not previous or gv < previous then
 			g[i], r[i], par[i], stamp[i] = gv, ru + step, u, gen
@@ -659,7 +678,7 @@ local function surfaces(st, k, node, point)
 				return
 			end
 			for index, m in ipairs(taken) do
-				if abs(z[n + 1] - z[m + 1]) <= ZTOL then
+				if abs(z[n + 1] - z[m + 1]) <= ZTOL and (r > 0 or candidate.wet) then
 					if not candidate.wet and val[m + 1] == 2 then
 						taken[index] = n
 					end
@@ -912,6 +931,33 @@ end
 
 function Prefer.near(map, from, to)
 	return Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
+end
+
+-- The edges between entrances known to drop, and what that adds to them. Which way an edge goes depends on the roads.
+function Prefer.falls(st, roadsOn)
+	st.falls = st.falls or { {}, {} }
+	return st.falls[roadsOn and 2 or 1]
+end
+
+-- Whether the way from entrance a to b through these nodes of cluster k, last first, is newly found to drop.
+function Prefer.learn(st, roadsOn, a, b, k, nodes)
+	local falls = Prefer.falls(st, roadsOn)
+	if falls[a] and falls[a][b] then
+		return false
+	end
+	local z, price = st.z[k], 0
+	for i = 2, #nodes do
+		local fall = z[nodes[i] + 1] - z[nodes[i - 1] + 1]
+		if fall > FALL and fall < NO_FALL then
+			price = price + FALL_PRICE
+		end
+	end
+	if price == 0 then
+		return false
+	end
+	falls[a] = falls[a] or {}
+	falls[a][b] = price
+	return true
 end
 
 -- Whether the straight line from a to b passes closely every road point among path entries first..last.
@@ -1875,6 +1921,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local gen = agen
 		hn = 0
 		local g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
+		local falls = not costOnly and Prefer.eager(from, to) == 1 and Prefer.falls(st, roadsOn)
 		-- Encoded drops can cost less than their horizontal span. Settle the shared frontier by cost
 		-- so a cheaper approach can reach a landing before it closes.
 		local cap = job and job.cap
@@ -1912,6 +1959,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 				local adj = adjacent(st, u, roadsOn == true)
 				local ratios = roadsOn and Grid.roadEdges(st, u) or nil
 				local strong = strongRoads and Grid.roadEdges(st, u, true) or nil
+				local falling = falls and falls[u]
 				for e = 1, #adj, 3 do
 					local v = adj[e]
 					if closed[v] ~= gen and climbNodes(st, u, v) then
@@ -1921,9 +1969,9 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 						if ratios then
 							local choice, yardsOnRoad =
 								edgeRoad(ratios, strong, (e + 2) / 3, adj[e + 1], adj[e + 2], blend, offroad)
-							relax(v, gu + choice * factor, ru + yardsOnRoad, u)
+							relax(v, gu + choice * factor + (falling and falling[v] or 0), ru + yardsOnRoad, u)
 						else
-							relax(v, gu + yards * factor, ru + yards, u)
+							relax(v, gu + yards * factor + (falling and falling[v] or 0), ru + yards, u)
 						end
 					end
 				end
@@ -2033,7 +2081,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			add(k, nodes[i])
 		end
 	end
-	local R = trees.R
+	local R, learned = trees.R, false
 	for i = #hops, 2, -1 do
 		local a, b = hops[i], hops[i - 1]
 		if a == START and b == GOAL then
@@ -2066,6 +2114,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			local ea, eb = entrance(st, a), entrance(st, b)
 			if ka == kb and search(st, ka, swim, ea, R, eb, nil, nil, roadsOn and Grid.roads(st, ka), hz) then
 				local nodes = trace(R, eb, {})
+				learned = Prefer.learn(st, roadsOn, a, b, ka, nodes) or learned
 				addAll(ka, nodes, #nodes, 1, -1)
 			else -- neighbouring entrances across a cluster border
 				add(ka, ea)
@@ -2073,6 +2122,13 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			end
 		end
 	end
+
+	if learned and Prefer.eager(from, to) == 1 and (job.falls or 0) < 12 then
+		job.falls = (job.falls or 0) + 1
+		st.paths[key] = nil
+		return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
+	end
+	job.falls = nil
 
 	-- Points carry the height of the surface they stand on; the returned cost uses real walking/swimming time, with
 	-- hazards affecting only the route chosen. points.wet is the yards over water, which call for Water Walking.
@@ -2289,6 +2345,8 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	-- Smoothing only changes drawing: planning and FindMany use the same hazard-selected graph route and real cost.
 	return points, cost
 end
+
+Prefer.run = run
 
 -- A goal no walk reaches from any place on its landmass moves to the nearest node those places do reach. In game such
 -- a spot is a plateau ringed by faces past the player's slope and step limits, which nobody can walk onto (#1113): the
@@ -3288,8 +3346,23 @@ local function Capped(job, search)
 	end
 end
 
--- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
--- does not. Only the walk that is kept is smoothed, so the choice is made on the lines as the search found them.
+-- The highest drop on a walk, in yards.
+local function Drop(points)
+	local most = 0
+	for i = 2, #points do
+		local a, b = points[i - 1], points[i]
+		local from, to = a.z or a.ground, b.z or b.ground
+		if a.jump and from and to then
+			most = max(most, from - to)
+		end
+	end
+	return most
+end
+
+-- The walk to draw while roads are preferred: along them, unless that goes too far round, or somewhere the plain walk
+-- does not, or, with its ends near each other, down a drop of 8 yd or more that is higher than the plain walk's (heights
+-- are in steps of 2; a hop down a ledge is not worth leaving the street for). Only the walk that is
+-- kept is smoothed, so the choice is made on the lines as the search found them.
 local function AlongRoads(job)
 	local hz = job.hazards
 	job.dress = {}
@@ -3308,7 +3381,9 @@ local function AlongRoads(job)
 	job.dress = nil
 	-- with long swims asked for, a road walk does not take the place of a swim
 	local dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100
-	if road and cost <= plainCost * stretch and not dry and not Strays(hz, road, plain) then
+	-- one drop does not take a walk across a zone off its road
+	local drops = road and Prefer.eager(job.from, job.to) == 1 and Drop(road) > max(Drop(plain) + 2, FALL)
+	if road and cost <= plainCost * stretch and not dry and not drops and not Strays(hz, road, plain) then
 		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 		return dress[road](road), plainCost
 	end

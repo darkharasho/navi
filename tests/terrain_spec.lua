@@ -1026,6 +1026,21 @@ test("a hidden stretch does not pop back when the feet leave the terrain for a m
 end)
 
 ---------------------------------------------------------------- underground
+-- The height of a route at a spot, for something at height h. Where the route falls straight down, both ends of the
+-- drop are at one spot and the line is right at either, so within a step of it the end nearer h counts.
+local function besideDrop(path, x, y, h)
+	local z = routeHeight(path, x, y)
+	for i = 2, #path do
+		local a, b = path[i - 1], path[i]
+		if (b.x - a.x) ^ 2 + (b.y - a.y) ^ 2 < 0.01 and (x - a.x) ^ 2 + (y - a.y) ^ 2 < 0.25 ^ 2 then
+			for _, end_ in ipairs({ a.z, b.z }) do
+				if abs(end_ - h) < abs(z - h) then z = end_ end
+			end
+		end
+	end
+	return z
+end
+
 -- Walks a route indoors on foot, its height the player's floor, and gives the most the line is drawn above and below
 -- the route, and the most the feet are from it.
 local function indoors(map, path)
@@ -1068,7 +1083,8 @@ local function indoors(map, path)
 				-- each section is its middle, then a yard to its left
 				for i = 1, #seen, 2 do
 					local sx, sy = seen[i][1], seen[i][2]
-					local by = off(sx, sy, routeHeight(path, sx, sy), seen[i][3] + Line.feet)
+					local h = seen[i][3] + Line.feet
+					local by = off(sx, sy, besideDrop(path, sx, sy, h), h)
 					above, below = max(above, by), max(below, -by)
 				end
 			end

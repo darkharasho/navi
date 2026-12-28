@@ -80,6 +80,8 @@ local WALKS = {
 	{ "Crossroads: the west road", 1, -441, -2641, -640, -2657, 0.7, "Horde" },
 	-- the search once missed the way by the two roads
 	{ "Crossroads: round the corner in the middle", 1, -560, -2840, -242, -2689, 0.85, "Horde" },
+	-- a hop of 7 yd down a ledge does not take the walk off its street
+	{ "Darnassus: down the ledge by the Craftsmen's Terrace", 1, 9949, 2449, 10148, 2632, 0.95 },
 	-- the bridge rests on a pier half way over
 	{ "Lakeshire: over the bridge", 0, -9440, -2253, -9217, -2332, 0.92 },
 }
@@ -114,6 +116,25 @@ do
 			near = math.min(near, math.sqrt((a.x + t * dx - bridge[2]) ^ 2 + (a.y + t * dy - bridge[3]) ^ 2))
 		end
 		check(near < 3, "Nighthaven: over the " .. bridge[1] .. " footbridge", ("%.1f yd from its middle"):format(near))
+	end
+end
+
+-- Nobody jumps 8 yards off a bridge or a wall to save a few steps, with roads preferred or not. The first two are off
+-- Lakeshire's bridge, 14 yards down to the bank.
+for _, w in ipairs({ { "Lakeshire", 0, -9274, -2291, -9276, -2150 }, { "Lakeshire", 0, -9429.1, -2231.4, -9224, -2157 },
+	{ "Darnassus", 1, 9949, 2449, 10148, 2632 }, { "Darnassus", 1, 9949, 2449, 9750, 2250 } }) do
+	for _, roads in ipairs({ true, false }) do
+		local from, to = { map = w[2], x = w[3], y = w[4] }, { map = w[2], x = w[5], y = w[6] }
+		ns.db.followRoads = roads
+		local points, most = ns.Path.FindSync(w[2], from, to, 3, ns.Hazards.Profile(from, to)), 0
+		for i = 2, #points do
+			local a, b = points[i - 1], points[i]
+			if a.jump then
+				most = math.max(most, (a.z or a.ground) - (b.z or b.ground))
+			end
+		end
+		check(most < 8, ("%s: %d,%d to %d,%d without a jump, roads %s"):format(w[1], w[3], w[4], w[5], w[6], roads and "on" or "off"),
+			("%.0f yd down"):format(most))
 	end
 end
 

@@ -5,7 +5,7 @@ out=$(mktemp -d) || exit 1
 trap 'rm -rf "$out"' EXIT
 
 # these assert wall-clock time, so they run alone, after the others
-alone=(tests/engine_spec.lua tests/floors_spec.lua tests/line_spec.lua tests/planning_spec.lua)
+alone=(tests/engine_spec.lua tests/floors_spec.lua tests/line_spec.lua tests/planning_spec.lua tests/quests_spec.lua)
 
 run() {
 	echo "== $1"

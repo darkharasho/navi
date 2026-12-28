@@ -1,6 +1,6 @@
 -- Many walks, each drawn three ways: as the search found it, smoothed without centring, and in full. Centring may not
--- add zigzags or sharp joints, nor turning but what takes the line off the edge of a bridge or pier, and smoothing may not take the line into water or off the floor where the walk
--- did not go. Run by sweep_a_spec.lua and sweep_b_spec.lua, half each.
+-- add zigzags, nor turning or sharp joints but where that takes the line off the edge of a bridge or pier, and smoothing
+-- may not take the line into water or off the floor where the walk did not go. Run by sweep_a_spec.lua and sweep_b_spec.lua, half each.
 jit.off() -- the game's Lua has no compiler
 
 local half = ...
@@ -112,6 +112,61 @@ local function ground(map, points)
 	return wet, off
 end
 
+-- The height of the dry floor within 3 yards of z, or nil and whether what lies there is water or a drop.
+local function surface(st, x, y, z)
+	local k, cell = ns.PathGrid.locate(st, x, y)
+	local val = k and ns.PathGrid.grid(st, k)
+	if not val then return nil, false end
+	local heights, at, node = st.z[k], st.at[k], cell
+	local best, drop
+	while node do
+		local h = heights[node + 1]
+		if val[node + 1] == 1 and math.abs(h - z) <= 3 then
+			if not best or math.abs(h - z) < math.abs(best - z) then best = h end
+		elseif val[node + 1] == 2 or val[node + 1] == 1 and h < z then
+			drop = true
+		end
+		node = node == cell and at[-(cell + 1)] or node + 1
+		if node and at[node + 1] ~= cell then node = nil end
+	end
+	return best, drop
+end
+
+-- yards from (x, y) along (nx, ny) to water or a drop, or nil when something else ends the floor or nothing within 34 does
+local function toEdge(st, x, y, z, nx, ny)
+	for d = 0.25, 34, 0.25 do
+		local h, drop = surface(st, x + nx * d, y + ny * d, z)
+		if not h then return drop and d or nil end
+		z = h
+	end
+end
+
+-- yards of the line within 6 yards of the edge of a bridge or pier, and not near its middle
+local function edge(map, points)
+	local st = ns.PathGrid.State(map)
+	local yards = 0
+	for i = 2, #points do
+		local a, b = points[i - 1], points[i]
+		local za, zb = a.z or a.ground, b.z or b.ground
+		local dx, dy = b.x - a.x, b.y - a.y
+		local length = math.sqrt(dx * dx + dy * dy)
+		if za and zb and length > 0.1 and not (a.jump or a.depth) then
+			local n = math.ceil(length / 2)
+			for s = 1, n do
+				local t = (s - 0.5) / n
+				local x, y = a.x + dx * t, a.y + dy * t
+				local h = surface(st, x, y, za + (zb - za) * t)
+				local left = h and toEdge(st, x, y, h, -dy / length, dx / length)
+				local right = left and toEdge(st, x, y, h, dy / length, -dx / length)
+				if right and left + right <= 34 and math.min(left, right) < math.min(6, (left + right) / 2 - 1) then
+					yards = yards + length / n
+				end
+			end
+		end
+	end
+	return yards
+end
+
 local function shape(points)
 	local turn, zigzags, joints, yards, last, before = 0, 0, 0, 0, 0, nil
 	for i = 2, #points do
@@ -160,11 +215,20 @@ for i, w in ipairs(WALKS) do
 				print(("sweep: %-44s %5.0f yd turn %5.0f/%5.0f zig %3d/%3d joints %3d/%3d wet %3.0f/%3.0f/%3.0f off %3.0f/%3.0f/%3.0f")
 					:format(name, b.yards, a.turn, b.turn, a.zigzags, b.zigzags, a.joints, b.joints, wet0, wet2, wet1, off0, off2, off1))
 			end
-			-- off an edge and back on: 54 degrees more in 2508 was the most measured
-			expect(b.turn <= a.turn + 60, ("%s: centring turns more, %.0f against %.0f deg"):format(name, b.turn, a.turn))
+			-- Only a line taken at least 8 yards off an edge may turn more, a degree for each of those yards, or have a
+			-- sharp joint more where a turn back and forth went for it.
+			local more = b.turn > a.turn + 1 or b.joints > a.joints
+			local gain = more and edge(w[2], plain) - edge(w[2], full) or 0
+			local leaves = gain >= 8
+			if more and os.getenv("SWEEP") then
+				print(("sweep: %-44s turns %.1f deg more, %d joints more, %.0f yd off an edge"):format(name, b.turn - a.turn,
+					b.joints - a.joints, gain))
+			end
+			expect(b.turn <= a.turn + (leaves and gain or 0) + 1, ("%s: centring turns more, %.0f against %.0f deg, for %.0f yd off an edge")
+				:format(name, b.turn, a.turn, gain))
 			expect(b.zigzags <= a.zigzags, ("%s: centring zigzags more, %d against %d"):format(name, b.zigzags, a.zigzags))
-			-- one more where a turn back and forth went for it
-			expect(b.joints + b.zigzags <= a.joints + a.zigzags, ("%s: centring kinks more, %d against %d"):format(name, b.joints, a.joints))
+			expect(b.joints <= a.joints + (leaves and a.zigzags - b.zigzags or 0),
+				("%s: centring kinks more, %d against %d, for %.0f yd off an edge"):format(name, b.joints, a.joints, gain))
 			expect(wet1 <= wet0 + 4, ("%s: %.0f yd in water, %.0f as found"):format(name, wet1, wet0))
 			expect(off1 <= off0 + 4, ("%s: %.0f yd off the floor, %.0f as found"):format(name, off1, off0))
 		end

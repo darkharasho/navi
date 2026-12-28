@@ -39,6 +39,15 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     10 s. A walk given up on is not searched along roads again for the same destination until the engine drops its
     measured walks, as when roads are switched off and on. A replan or a cancelled journey stops the search, and a
     replan that keeps the route starts it again, with its 10 s counted afresh.
+- The drawn walk no longer jumps to save a few steps (2026-12-28). What a walk costs the planner is untouched. In
+  `Routing/Path.lua` a drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen. Between ends under
+  600 yd apart the drops along the baked edges count too: an edge found to drop is remembered and the walk searched
+  again, up to 12 times, and a walk along roads that drops 8 yd or more, and further than the plain one, is
+  not taken.
+- Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
+  into (2026-12-28), in `Routing/Path.lua`: such a step weighs 0.05% more when the way is chosen.
+- A place given without a height may stand on any dry floor at its own spot (2026-12-28), in `Routing/Path.lua`.
+  Upstream leaves out a floor within 10 yd of another there.
 - The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
   - `Routing/PathGrid.lua`: with roads preferred, the string pull no longer weighs how much of a straight segment is
     painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it, 6 in a town.
