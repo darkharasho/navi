@@ -4,7 +4,7 @@ local _, Navi = ...
 local abs, max, min, sqrt, floor = math.abs, math.max, math.min, math.sqrt, math.floor
 
 local Camera, Line, Engine, Trip, Terrain, Air = Navi.Camera, Navi.Line, Navi.Engine, Navi.Trip, Navi.Terrain, Navi.Air
-local Icons = Navi.Icons
+local Icons, Hills = Navi.Icons, Navi.Hills
 
 local RANGE, FADE_OVER = 150, 15 -- yards from the spot the sign shows, and over which it fades in
 local ABOVE, HIGHEST = 3, 5 -- yards over the spot: as a rule, and at most, to clear a rider's head
@@ -226,7 +226,11 @@ function Marker.Draw(map, x, y, walk, drawn, fading)
 		local ex, ey, ez = Camera.Origin()
 		-- a spot under the terrain is in a cave or a city below ground, where the ground above says nothing
 		local ground = Terrain.Height(map, spot.x, spot.y)
-		behind = ground ~= nil and height >= ground - FLOOR and Terrain.Blocked(map, ex, ey, ez + feet, spot.x, spot.y, z)
+		local looked, blocked
+		if ground and height >= ground - FLOOR then
+			looked, blocked = Hills(Terrain.Blocked, map, ex, ey, ez + feet, spot.x, spot.y, z)
+		end
+		behind = looked and blocked
 	end
 	local want = behind and DIM or 1
 	shade = shade and shade + max(-SHADE * dt, min(SHADE * dt, want - shade)) or want

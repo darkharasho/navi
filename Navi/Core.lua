@@ -23,8 +23,8 @@ local copied = 0 -- the engine's errors already recorded
 
 ---------------------------------------------------------------- what is recorded
 local function Record(message)
-	NaviDB = NaviDB or {}
-	NaviDB.errors = NaviDB.errors or {}
+	if type(NaviDB) ~= "table" then NaviDB = {} end
+	if type(NaviDB.errors) ~= "table" then NaviDB.errors = {} end
 	local errors = NaviDB.errors
 	message = tostring(message):sub(1, MESSAGE_LENGTH)
 	if errors[#errors] == message then return end
@@ -66,7 +66,7 @@ end
 ---------------------------------------------------------------- ending
 local function Try(label, fn, ...)
 	local ok, problem = pcall(fn, ...)
-	if not ok then Record(label .. ": " .. tostring(problem)) end
+	if not ok then pcall(Record, label .. ": " .. tostring(problem)) end
 end
 
 -- takes everything down and gives the waypoint back; each step runs whatever became of the others
@@ -81,11 +81,15 @@ local function Stop(result)
 	CopyEngineErrors()
 end
 
--- An error anywhere ends the trip, once: nothing that failed is left running to fail again.
+local Sign = Navi.Extra("sign", Marker.Hide)
+local Reminder = Navi.Extra("reminder")
+
+-- An error in what a trip cannot do without ends it, once: nothing that failed is left running to fail again.
 function Navi.Fail(label, problem)
-	Record(label .. ": " .. tostring(problem))
+	pcall(Record, label .. ": " .. tostring(problem))
 	if failing then return end
 	failing = true
+	print(Trip.ENDED_BADLY)
 	Done("error")
 	Try("corpse", Navi.Corpse.Dismiss)
 	Try("trip", Trip.Cancel)
@@ -107,12 +111,12 @@ local function DrawLine(s, usable)
 		if x then
 			local walk = Engine.Feet(map, x, y)
 			local off = Line.Draw(x, y, walk, GetTime())
-			Marker.Draw(map, x, y, walk, off ~= nil, fading)
+			Sign(Marker.Draw, map, x, y, walk, off ~= nil, fading)
 			return off
 		end
 	end
 	Line.Hide()
-	Marker.Hide()
+	Sign(Marker.Hide)
 end
 
 local function Watch(s, dt, off)
@@ -158,7 +162,7 @@ end
 local function Keep(s, dt, off, usable, drawing)
 	CopyEngineErrors()
 	Watch(s, dt, off)
-	if not ToBody() then Flights.Remind() end
+	if not ToBody() then Reminder(Flights.Remind) end
 	Measure(s, usable, drawing)
 end
 
@@ -182,12 +186,12 @@ local function Begin(to)
 		fading = false
 		Line.SetPath()
 	end
-	Marker.Hide()
+	Sign(Marker.Hide)
 	Prompt.Unflash(CANNOT)
 	goal, applied, paused = to, nil, false
 	undrawn, said, strayed, replanned = 0, false, 0, nil
 	began, frames, solved, planned, settled = GetTime(), 0, 0, Engine.PlanningTime(), false
-	NaviDB = NaviDB or {}
+	if type(NaviDB) ~= "table" then NaviDB = {} end
 	report = { result = "walking", legs = "", seconds = 0, frames = 0, solved = 0, planMs = 0, drawMs = 0 }
 	-- the walk to a body has its own, which the trip after it leaves standing
 	NaviDB[to.corpse and "corpse" or "report"] = report
@@ -202,7 +206,7 @@ local function Pause()
 	paused = true
 	driver:SetScript("OnUpdate", nil)
 	Line.SetPath()
-	Marker.Hide()
+	Sign(Marker.Hide)
 	Camera.Stop()
 end
 
@@ -268,13 +272,14 @@ events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGOUT" then
 		-- the waypoint set now is ours, and would be taken for the player's after a reload
-		NaviCharDB = NaviCharDB or {}
+		if type(NaviCharDB) ~= "table" then NaviCharDB = {} end
 		NaviCharDB.waypoint = Camera.Saved()
 		-- with no trip yet, what was kept is still waiting for the engine to bring its trip back
 		if Trip.Active() then NaviCharDB.ride = Trip.Saved() end
 		return CopyEngineErrors()
 	end
-	NaviDB, NaviCharDB = NaviDB or {}, NaviCharDB or {}
+	if type(NaviDB) ~= "table" then NaviDB = {} end
+	if type(NaviCharDB) ~= "table" then NaviCharDB = {} end
 	if event == "PLAYER_ENTERING_WORLD" then
 		-- before any trip starts the camera again, which would save what it finds
 		local saved = NaviCharDB.waypoint

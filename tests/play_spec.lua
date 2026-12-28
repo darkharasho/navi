@@ -391,7 +391,6 @@ local BROKEN = {
 	{ "the line", function() return Navi.Line, "Draw" end },
 	{ "the text", function() return Navi.Prompt, "Hide" end },
 	{ "the trip's look at the engine", function() return Engine, "Plan" end },
-	{ "the map", function() return Engine, "Project" end, true },
 }
 
 for _, broken in ipairs(BROKEN) do
@@ -399,7 +398,6 @@ for _, broken in ipairs(BROKEN) do
 		start()
 		ownWaypoint()
 		setOff()
-		if broken[3] then client.openMap(ELWYNN) end
 		local part, name = broken[2]()
 		local real, calls = part[name], 0
 		part[name] = function()
@@ -410,8 +408,6 @@ for _, broken in ipairs(BROKEN) do
 		geterrorhandler = function() return function() handled = handled + 1 end end
 		-- a new leg of the same trip, so that every part has something to do
 		if broken[1] == "the text" then SlashCmdList.NAVI("") end
-		-- the map redraws only when something has changed
-		if broken[3] then client.zoom(2) end
 		run(5)
 		geterrorhandler, part[name] = handler, real
 		is(Trip.Active(), false)
@@ -422,7 +418,6 @@ for _, broken in ipairs(BROKEN) do
 			if message:find("broke " .. broken[1], 1, true) then found = found + 1 end
 		end
 		assert(found >= 1 and found <= 2, "recorded " .. found .. " times")
-		client.closeMap()
 		restored()
 		is(quads(), 0)
 		is(updating(), 0, "frames updating:")

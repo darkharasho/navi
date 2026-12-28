@@ -25,7 +25,7 @@ local STALE = 0.1 -- seconds after which the ground line's last place for the pl
 local Line = { BLUE = { 0.10, 0.65, 1 }, opacity = 1, thickness = 1 }
 Navi.Line = Line
 
-local Camera, Terrain, Engine, Air = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air
+local Camera, Terrain, Engine, Air, Hills = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air, Navi.Hills
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
@@ -1128,7 +1128,8 @@ function Line.Draw(x, y, feet, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
 			Stand(x, y)
-			Look(segment, map, standing, now, path.ground and (feetSource == "terrain" or feetSource == "floor"))
+			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
+			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
 			Ribbon(segment, fraction, standing, now)
 		end
 	end

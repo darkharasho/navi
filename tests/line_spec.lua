@@ -23,6 +23,7 @@ local SCALE = 2 -- px a yard in the top-down view
 local function world()
 	local client = dofile("tests/client.lua")
 	local ns = client.load("Navi/Camera.lua")
+	client.load("Navi/Extras.lua")
 	client.load("Navi/Line.lua")
 	return { client = client, Camera = ns.Camera, Line = ns.Line }
 end
@@ -721,6 +722,7 @@ test("a 20,000 yd route over real terrain: every frame under 3 ms, the median un
 	end
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Terrain.lua")
+	client.load("Navi/Extras.lua")
 	client.load("Navi/Line.lua")
 	local Camera, Line = ns.Camera, ns.Line
 	client.player.facing, client.camera.yaw = 0, 0

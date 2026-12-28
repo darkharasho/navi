@@ -87,11 +87,18 @@ local function Gone()
 	Rest()
 end
 
+-- runs whatever draws here: an error in it takes the message away until the next trip
+local Guard = Navi.Extra("message", function()
+	standing, flash, sample, announced, flashed = nil, nil, nil, nil, nil
+	alpha, target = 0, 0
+	Gone()
+end)
+
 local function Watching()
 	return place ~= nil or leaves ~= nil and Prompt.look.Progress ~= nil
 end
 
-local function Tick(self, elapsed)
+local function Move(self, elapsed)
 	if alpha ~= target then
 		local step = elapsed / (target > alpha and ENTER or LEAVE)
 		alpha = target > alpha and min(target, alpha + step) or max(target, alpha - step)
@@ -120,6 +127,8 @@ local function Tick(self, elapsed)
 	if alpha == target and slid >= ENTER and not watching then self:SetScript("OnUpdate", nil) end
 end
 
+local function Tick(...) Guard(Move, ...) end
+
 local function Animate(_, elapsed)
 	played = played + elapsed
 	if not Prompt.look:Animate(played) then Rest() end
@@ -129,7 +138,7 @@ local function Announce()
 	slid, played = 0, 0
 	Drop(Prompt.look, DROP)
 	anim:Show()
-	anim:SetScript("OnUpdate", Animate)
+	anim:SetScript("OnUpdate", function(...) Guard(Animate, ...) end)
 	Prompt.look:Animate(0)
 end
 
@@ -205,7 +214,7 @@ end
 -- its round is; and the words for what comes after
 function Prompt.Show(text, sub, info)
 	standing, standingDetail, standingInfo = text, sub, info
-	Update()
+	Guard(Update)
 end
 
 -- takes the message away; a flash still runs its seconds
@@ -215,11 +224,11 @@ end
 
 local function Over(this, seconds)
 	flash = this
-	Update()
+	Guard(Update)
 	C_Timer.After(seconds, function()
 		if flash == this then
 			flash = nil
-			Update()
+			Guard(Update)
 		end
 	end)
 end
@@ -233,7 +242,7 @@ end
 function Prompt.Unflash(text)
 	if not (flash and flash.text == text) then return end
 	flash = nil
-	Update()
+	Guard(Update)
 end
 
 -- news, over whatever else is up: a title, a second line and the kind for its icon
@@ -243,7 +252,7 @@ end
 
 -- the line's colour has changed
 function Prompt.Recolor()
-	if frame:IsShown() and target == 1 then Update() end
+	if frame:IsShown() and target == 1 then Guard(Update) end
 end
 
 -- returns whether it changed
@@ -252,7 +261,7 @@ function Prompt.SetStyle(style)
 	Prompt.style = style
 	if frame:IsShown() then
 		if target == 1 then
-			Update()
+			Guard(Update)
 		else
 			alpha = 0
 			Gone()
@@ -267,11 +276,11 @@ function Prompt.Sample()
 	local this = { text = "Take the boat to Menethil Harbor", sub = "leaves in about 2 min",
 		info = { kind = "boat", yards = 35, leaves = GetTime() + 110, period = 180, next = "Then: walk to Thelsamar" } }
 	sample = this
-	Update()
+	Guard(Update)
 	C_Timer.After(SAMPLE_FOR, function()
 		if sample == this then
 			sample = nil
-			Update()
+			Guard(Update)
 		end
 	end)
 end

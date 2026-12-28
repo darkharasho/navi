@@ -19,7 +19,7 @@ local UNDER_WAY = { flight = "Flying", boat = "Sailing", zeppelin = "Flying", tr
 local SHIPS = { boat = true, zeppelin = true, tram = true } -- transports you wait for at a stop, and walk about on
 local DECK = 3 -- yards under a stop that are still its pier or deck
 
-local Trip = {}
+local Trip = { ENDED_BADLY = "Navi: something went wrong, so this trip has ended." }
 Navi.Trip = Trip
 
 local listeners = {}
@@ -486,10 +486,12 @@ local listening
 
 -- kept: the engine has brought the trip back after a reload, and is already going there
 local function Begin(point, kept)
-	local saved = NaviCharDB and NaviCharDB.ride
-	if NaviCharDB then NaviCharDB.ride = nil end
+	if type(NaviCharDB) ~= "table" then NaviCharDB = {} end
+	local saved = NaviCharDB.ride
+	NaviCharDB.ride = nil
 	landing = nil
-	if kept and saved and saved.goal.map == point.map and saved.goal.x == point.x and saved.goal.y == point.y then
+	local to = type(saved) == "table" and saved.goal
+	if kept and type(to) == "table" and to.map == point.map and to.x == point.x and to.y == point.y then
 		Ride.Restore(saved.ride)
 	end
 	Engine.LoadMaps()
@@ -515,6 +517,7 @@ local function Start(point, kept)
 	pcall(Engine.Clear)
 	Navi.Record("trip: " .. tostring(problem))
 	NoWay()
+	print(Trip.ENDED_BADLY)
 	geterrorhandler()(problem)
 end
 
