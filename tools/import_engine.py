@@ -811,6 +811,14 @@ local function Upgrade(key, draft)
 \t\tend
 \tend, draft.water, hazards, to.z == nil and "blocked" or nil)
 \tupgrades[key], job.onError = job, ns.JourneySearch.JobFailed
+\t-- Timed from this search's own start: a replan stops it, and the search that takes its place has its own time.
+\tC_Timer.After(Walks.roadWait, function()
+\t\tif upgrades[key] == job then
+\t\t\tStopUpgrade(key)
+\t\t\tdrafts[key] = nil
+\t\t\tGiveUp(to)
+\t\tend
+\tend)
 end
 
 -- Searches the road walks a plan now on show still waits for.
@@ -819,16 +827,6 @@ function Walks.Resume(planned)
 \t\tlocal key = leg.mode == "walk" and WalkKey(leg.from, leg.to)
 \t\tlocal draft = key and drafts[key]
 \t\tif draft and not upgrades[key] then
-\t\t\tif not draft.timed then
-\t\t\t\tdraft.timed = true
-\t\t\t\tC_Timer.After(Walks.roadWait, function()
-\t\t\t\t\tif drafts[key] == draft then
-\t\t\t\t\t\tStopUpgrade(key)
-\t\t\t\t\t\tdrafts[key] = nil
-\t\t\t\t\t\tGiveUp(draft.to)
-\t\t\t\t\tend
-\t\t\t\tend)
-\t\t\tend
 \t\t\tUpgrade(key, draft)
 \t\tend
 \tend

@@ -28,7 +28,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     without the preference, and redraws it along the road once that walk is found. That search is given up after
     10 s. A walk given up on is not searched along roads again for the same destination until the engine drops its
     measured walks, as when roads are switched off and on. A replan or a cancelled journey stops the search, and a
-    replan that keeps the route starts it again.
+    replan that keeps the route starts it again, with its 10 s counted afresh.
 - The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
   - `Routing/PathGrid.lua`: with roads preferred, the string pull no longer weighs how much of a straight segment is
     painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it.

@@ -256,6 +256,27 @@ for _, limit in ipairs({ "cpu", "wait" }) do
 	expect(share > 80, limit .. ": never on the road again: " .. share .. "%")
 end
 
+-- straying while the road walk is searched starts its time afresh: the search for the walk from the new spot is not
+-- given up by the clock of the one it replaced
+for _, goal in ipairs({ { -3750, -830 }, { -6500, -1160 } }) do
+	start()
+	local searched = ns.JourneySearch.Walks
+	begin({ map = 0, from = { -5050, -780 }, to = goal })
+	firstRoute()
+	check(searched.Upgrading(), "no road walk on the way: the case checks nothing")
+	local cancels, cancel = 0, searched.Cancel
+	searched.Cancel = function()
+		if searched.Upgrading() then cancels = cancels + 1 end
+		cancel()
+	end
+	client.player.y = client.player.y + 60
+	Engine.Replan()
+	for _ = 1, 900 do client.step(1) end
+	settle()
+	check(cancels > 0, "no replan came while the road walk was searched")
+	expect(searched.capped == 0, "a stray gave up the road walk " .. tostring(searched.capped) .. " times")
+end
+
 -- switched off before the road walk lands, it never does
 begin(owner)
 firstRoute()
