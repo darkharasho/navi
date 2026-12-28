@@ -42,39 +42,7 @@ local function zoneData()
 	}
 end
 
--- the quest as Questie holds it in the log: its objectives' spawn lists and whom it is handed in to
-local function entry(db, id)
-	local quest = { Id = id, Objectives = {}, SpecialObjectives = {}, Finisher = {} }
-	local finishedBy = db.Quest.finishedBy(id) or {}
-	quest.Finisher.NPC, quest.Finisher.GameObject = finishedBy[1], finishedBy[2]
-	local index = 0
-	local function Objective(list)
-		index = index + 1
-		quest.Objectives[index] = { Index = index, spawnList = list }
-	end
-	local function Npc(list, npc) list[npc] = { Name = db.Npc.name(npc), Spawns = db.Npc.spawns(npc) } end
-	local function Object(list, object) list[object] = { Name = db.Object.name(object), Spawns = db.Object.spawns(object) } end
-	local objectives = db.Quest.objectives(id) or {}
-	for _, row in ipairs(objectives[1] or {}) do
-		local list = {}
-		Npc(list, row[1])
-		Objective(list)
-	end
-	for _, row in ipairs(objectives[2] or {}) do
-		local list = {}
-		Object(list, row[1])
-		Objective(list)
-	end
-	for _, row in ipairs(objectives[3] or {}) do
-		local list = {}
-		for _, npc in ipairs(db.Item.npcDrops(row[1]) or {}) do Npc(list, npc) end
-		for _, object in ipairs(db.Item.objectDrops(row[1]) or {}) do Object(list, object) end
-		Objective(list)
-	end
-	local trigger = db.Quest.triggerEnd(id)
-	if trigger then Objective({ { Name = trigger[1], Spawns = trigger[2] } }) end
-	return quest, index
-end
+local entry = dofile("tests/questieentry.lua")
 
 local data -- loaded once; the pretend client's globals it needs stay as they were given
 
@@ -83,7 +51,7 @@ local function start(id, title, ready, from)
 	data = data or load(GAME .. "QuestieDB/")
 	local quest, count = entry(data, id)
 	local log = { id = id, title = title, level = data.Quest.questLevel(id), ready = ready, objectives = {} }
-	for i = 1, count do log.objectives[i] = { text = "Objective " .. i } end
+	for i = 1, count do log.objectives[i] = { text = "Objective " .. i, have = 0, need = 6 } end
 	h.client.quests[1], h.client.watches = log, { id }
 	local modules = h.questie.modules
 	modules.ActiveQuests = { GetAll = function() return { [id] = { questId = id, quest = quest } } end }
@@ -142,5 +110,102 @@ case("Exploring the Alliance: handed in, to Randal Emerson in Stormwind", functi
 	assert(goal.map == 0 and math.abs(goal.x + 8800) < 600 and math.abs(goal.y - 500) < 600,
 		"not in Stormwind: " .. goal.x .. " " .. goal.y)
 end)
+
+-- Its fish drop from nothing Questie knows: the one place is where its extra objective says to fish.
+local function fishing(from, have)
+	start(1141, "The Family and the Fishing Pole", false, from or AUBERDINE)
+	h.client.quests[1].objectives[1] = { text = "Darkshore Grouper: " .. (have or 0) .. "/6", have = have or 0, need = 6 }
+	follow()
+end
+
+case("The Family and the Fishing Pole: where to fish, before any fish and with 2 of 6", function()
+	for _, have in ipairs({ 0, 2 }) do
+		fishing(AUBERDINE, have)
+		check(DARKSHORE, 35.71, 44.68, 1)
+	end
+end)
+
+case("The Family and the Fishing Pole: been there, gone, and led back", function()
+	fishing()
+	local spot = h.Trip.Goal()
+	h.place(spot.x, spot.y, spot.map)
+	run(12)
+	is(h.Trip.Active(), false, "there:")
+	h.place(AUBERDINE[2], AUBERDINE[3], AUBERDINE[1])
+	run(20)
+	check(DARKSHORE, 35.71, 44.68, 1)
+end)
+
+case("The Family and the Fishing Pole: from Stormwind, by the boat", function()
+	fishing({ 0, -8833, 628 }, 2)
+	run(20)
+	check(DARKSHORE, 35.71, 44.68, 1)
+end)
+
+case("The Family and the Fishing Pole: all caught, handed in to Gubber Blump", function()
+	fishing(AUBERDINE, 2)
+	local quest = h.client.quests[1]
+	quest.ready, quest.objectives[1] = true, { text = "Darkshore Grouper: 6/6", finished = true, have = 6, need = 6 }
+	h.event()
+	run(3)
+	is(h.lastNote(), "The Family and the Fishing Pole / Turn in to Gubber Blump [turnin 5]")
+end)
+
+-- Two other watched quests with Darkshore places: one a little way from the fishing spot, one far off.
+local function others()
+	local modules = h.questie.modules
+	local all = modules.ActiveQuests.GetAll()
+	for id, mx in pairs({ [9001] = 36.7, [9002] = 46 }) do
+		all[id] = { questId = id, quest = { Id = id, SpecialObjectives = {}, Finisher = {},
+			Objectives = { { spawnList = { { Name = "Mob", Spawns = { [148] = { { mx, 44.68 } } } } } } } } }
+		table.insert(h.client.quests, { id = id, title = "Other " .. id, level = 17, objectives = { { text = "o" } } })
+	end
+	modules.ActiveQuests = { GetAll = function() return all end }
+end
+
+for _, focused in ipairs({ true, false }) do
+	for _, off in ipairs({ 0, 55 }) do
+		local name = ("fishing %s, %d yd from the mark: the count going up draws no line")
+			:format(focused and "focused" or "not focused", off)
+		case(name, function()
+			fishing(AUBERDINE, 0)
+			others()
+			if focused then
+				h.client.watches = { 1141, 9001, 9002 }
+				C_SuperTrack.SetSuperTrackedQuestID(1141)
+			end
+			run(3)
+			local spot = h.Trip.Goal()
+			h.place(spot.x, spot.y, spot.map)
+			run(12)
+			h.client.watches = { 1141, 9001, 9002 }
+			h.event("QUEST_WATCH_LIST_CHANGED")
+			h.place(spot.x + off, spot.y, spot.map)
+			run(12)
+			is(h.Trip.Active(), false, "there:")
+			local notes, starts, start = #h.notes, 0, h.Trip.Start
+			h.Trip.Start = function(point)
+				starts = starts + 1
+				return start(point)
+			end
+			local objective = h.client.quests[1].objectives[1]
+			for count = 1, 5 do
+				objective.text, objective.have = "Darkshore Grouper: " .. count .. "/6", count
+				h.event()
+				run(40)
+				is(h.Trip.Active(), false, count .. " caught:")
+			end
+			is(starts, 0, "trips:")
+			is(#h.notes, notes, "words:")
+			objective.text, objective.have, objective.finished = "Darkshore Grouper: 6/6", 6, true
+			h.event() -- the game may say the objective is done before it says the quest is
+			run(3)
+			h.client.quests[1].ready = true
+			h.event()
+			run(3)
+			is(h.lastNote(), "The Family and the Fishing Pole / Turn in to Gubber Blump [turnin 5]")
+		end)
+	end
+end
 
 h.finish()

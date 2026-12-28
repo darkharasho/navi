@@ -206,6 +206,7 @@ local function Read(quest)
 		if wanted then Spawned(Goal(index, wanted.text), Table(objective, "objective").spawnList or {}) end
 	end
 	-- places Questie knows beside the game's objectives: where to use an item, or where to get one that is needed
+	local beside = {}
 	for key, special in pairs(Table(entry.SpecialObjectives or {}, "SpecialObjectives")) do
 		Table(special, "special objective")
 		local real = special.RealObjectiveIndex
@@ -215,14 +216,26 @@ local function Read(quest)
 			if real and quest.objectives[real] then
 				local wanted = Open(real)
 				if wanted then Spawned(Goal(real, wanted.text), special.spawnList) end
-			-- beside the objectives: a required item is wanted for as long as it is missing; any other such place before
-			-- any progress, or when they are all done and the quest still is not. While one is open, a visit is enough
-			-- (`once`).
-			elseif special.Type == "item" or not (open and started) then
-				local goal = Goal("special" .. tostring(key), Text(special.Description))
-				goal.once = open and special.Type ~= "item"
-				Spawned(goal, special.spawnList)
+			else
+				beside[key] = special
 			end
+		end
+	end
+	local own = false -- whether anything still open has a place of its own
+	for _, goal in ipairs(goals) do
+		for _, source in ipairs(goal.sources) do
+			own = own or next(source.spawns) ~= nil
+		end
+	end
+	-- beside the objectives: a required item is wanted for as long as it is missing; any other such place before any
+	-- progress, or when they are all done and the quest still is not, or when it is all there is to offer (`only`).
+	-- While an objective is open, a visit is enough (`once`).
+	for key, special in pairs(beside) do
+		local item = special.Type == "item"
+		if item or not own or not (open and started) then
+			local goal = Goal("special" .. tostring(key), Text(special.Description))
+			goal.once, goal.only = open and not item, open and not item and not own
+			Spawned(goal, special.spawnList)
 		end
 	end
 	table.sort(goals, function(a, b) return tostring(a.key) < tostring(b.key) end)

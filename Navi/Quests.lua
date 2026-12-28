@@ -327,16 +327,17 @@ local function Drive()
 end
 
 ---------------------------------------------------------------- choosing
--- whether an objective is not to be picked: no way was found to it, or it has been seen to
-local function Blocked(quest, goal)
+-- whether an objective is not to be picked: no way was found to it, or it has been seen to. `again`: a place seen to
+-- that is all its quest has may be picked after all.
+local function Blocked(quest, goal, again)
 	local known = Failures(quest, goal)
 	if known and (known.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, known.hard)) then return true end
-	return goal.once and visited[quest .. ":" .. goal.key]
+	return goal.once and visited[quest .. ":" .. goal.key] and not (again and goal.only)
 end
 
 local function Make(quest, goal)
 	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places,
-		once = goal.once }
+		once = goal.once, only = goal.only }
 end
 
 -- whether the objective being followed is still to be done
@@ -359,7 +360,7 @@ local function Keep(followed, quest, scan, pause)
 	end
 	if fresh then
 		followed.title, followed.words, followed.places = quest.title, fresh.words, fresh.places
-		followed.once = fresh.once
+		followed.once, followed.only = fresh.once, fresh.only
 	elseif type(followed.key) == "string" and followed.key:find("^special") or not followed.title then
 		return
 	end
@@ -368,7 +369,7 @@ local function Keep(followed, quest, scan, pause)
 end
 
 -- the nearest thing to do among the watched quests; the focused quest alone when there is one, which nothing rules out
-local function Choose(log, focus, scan, pause, map, x, y)
+local function Choose(log, focus, scan, pause, map, x, y, again)
 	local watched = not focus and Sources.Watched(log)
 	local level = UnitLevel("player")
 	level = Usable(level) and level
@@ -383,7 +384,7 @@ local function Choose(log, focus, scan, pause, map, x, y)
 		end
 		if wanted and not quest.failed then
 			for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
-				if not Blocked(quest.id, goal) then
+				if not Blocked(quest.id, goal, again) then
 					local known = Failures(quest.id, goal)
 					local _, d = Sources.Nearest(goal.places, map, x, y, known and known.all)
 					-- so many spawns tried in vain that other objectives come first, whoever was to blame
@@ -405,6 +406,15 @@ local function Choose(log, focus, scan, pause, map, x, y)
 		end
 	end
 	return best or suspect or elsewhere
+end
+
+-- the next thing to do; when there is nothing new, back to a place that is all its quest has
+local function Pick(log, focus, scan, pause, map, x, y)
+	local choice = Choose(log, focus, scan, pause, map, x, y)
+	if choice then return choice end
+	choice = Choose(log, focus, scan, pause, map, x, y, true)
+	if choice then visited[choice.quest .. ":" .. choice.key] = nil end
+	return choice
 end
 
 local function Search(pause)
@@ -432,7 +442,7 @@ local function Search(pause)
 	if current and (focus == current.quest or not focus and watched[current.quest]) then
 		choice = Keep(current, byID[current.quest], scan, pause)
 	end
-	if not waiting then choice = choice or Choose(log, focus, scan, pause, map, x, y) end
+	if not waiting then choice = choice or Pick(log, focus, scan, pause, map, x, y) end
 	if waiting then choice = nil end -- the wait may have begun while this was being looked for
 	if not on or suspended then return end
 	if choice ~= current then
