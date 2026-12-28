@@ -13,6 +13,8 @@ local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
 local RESUME = 3 -- seconds after the player's own trip before the line comes back
 local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking it of itself: the same moment
 local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
+local SPOT, AWAY_FROM_IT = 30, 100 -- yards: the same ground; and far enough that what failed there is forgotten
+local FORGOTTEN, SUSPECT = 120, 300 -- seconds a failure is remembered; longer when the ground was to blame
 local SAID_FOR = 5
 local SLICE = 0.6 -- ms of searching in a frame
 local TRAM = 369
@@ -30,7 +32,9 @@ local current -- the objective being followed: quest, key, title, words, places,
 local mine -- the destination of the trip made for it
 local saved -- what a reload left, until its trip is taken back
 local suspended -- while the player's own trip runs
-local failed = {} -- by objective, the spawns no way was found to, until its words change
+local failed = {} -- by objective, the spawns no way was found to, each with where the player stood and when
+local told = {} -- where the player has been told there is no way
+local last, stuck -- the newest failure; the ground two in a row were blamed on
 local visited = {} -- places beside the objectives that the player has been to and left
 local beside -- the one they are at now: key, places
 local gone = {} -- quests handed in, abandoned or otherwise out of the log
@@ -106,17 +110,99 @@ local function Save()
 		map = mine and mine.map, x = mine and mine.x, y = mine and mine.y } or nil
 end
 
--- the record of failures for an objective as it now reads
-local function Failures(quest, goal)
-	local record = failed[quest .. ":" .. goal.key]
-	if record and record.words == (goal.words or true) then return record end
+---------------------------------------------------------------- failures
+-- A route may fail for where the player stands as well as for where it goes.
+local function Within(a, yards, map, x, y)
+	return a.map == map and (a.x - x) ^ 2 + (a.y - y) ^ 2 <= yards ^ 2
 end
 
--- the first of the places not yet found to have no way to it
-local function Untried(places, record)
-	for _, place in ipairs(places) do
-		if not record.spots[Sources.Key(place)] then return place end
+local function Told(map, x, y)
+	for _, spot in ipairs(told) do
+		if Within(spot, SPOT, map, x, y) then return true end
 	end
+	return false
+end
+
+-- What is known against the places of an objective as it now reads: `hard`, those found unreachable from about here,
+-- and `all`, with those that are only suspect (blamed on the ground, or tried from elsewhere). `count` is of failures
+-- not blamed on the ground, `tried` of all of them.
+local function Failures(quest, goal)
+	local record = failed[quest .. ":" .. goal.key]
+	if not (record and record.words == (goal.words or true)) then return end
+	local map, x, y = Engine.Position()
+	local known = { hard = {}, all = {}, count = 0, tried = 0 }
+	for key, failure in pairs(record.spots) do
+		known.all[key], known.tried = true, known.tried + 1
+		if not failure.blamed then
+			known.count = known.count + 1
+			if map and Within(failure, SPOT, map, x, y) then known.hard[key] = true end
+		end
+	end
+	return known
+end
+
+-- the first of the places not in `skip`
+local function Untried(places, skip)
+	for _, place in ipairs(places) do
+		if not skip[Sources.Key(place)] then return place end
+	end
+end
+
+-- the nearest place to go to: one nothing is known against, else a suspect one
+local function Aim(places, known, map, x, y)
+	local near, d = Sources.Nearest(places, map, x, y, known and known.all)
+	if known and not near then near, d = Sources.Nearest(places, map, x, y, known.hard) end
+	return near, d
+end
+
+-- Forgets what was learnt far from here or long ago, and stops blaming the ground once it is left.
+local function Forget()
+	local map, x, y = Engine.Position()
+	if not map then return end
+	local now, changed = GetTime(), false
+	for objective, record in pairs(failed) do
+		for key, failure in pairs(record.spots) do
+			if not Within(failure, AWAY_FROM_IT, map, x, y)
+				or now - failure.at >= (failure.blamed and SUSPECT or FORGOTTEN) then
+				record.spots[key], changed = nil, true
+			end
+		end
+		if not next(record.spots) then failed[objective] = nil end
+	end
+	if stuck and (not Within(stuck, SPOT, map, x, y) or now - stuck.at >= FORGOTTEN) then
+		stuck, changed = nil, true
+		-- with nothing but suspect places in hand, another objective comes first
+		local known = current and Failures(current.quest, current)
+		if known and (known.tried > OTHER_SPAWNS or not Untried(current.places, known.all)) then current = nil end
+	end
+	if changed then Request() end
+end
+
+-- no way was found to this place
+local function Block(place)
+	if not (current and place) then return end
+	local map, x, y = Engine.Position()
+	if not map then return end
+	local objective, key, now = current.quest .. ":" .. current.key, Sources.Key(place), GetTime()
+	local record = failed[objective]
+	if not record or record.words ~= (current.words or true) then
+		record = { words = current.words or true, spots = {} }
+		failed[objective] = record
+	end
+	local failure = { map = map, x = x, y = y, at = now }
+	record.spots[key] = failure
+	if not place.quiet then told[#told + 1] = failure end
+	-- two in a row from the same ground, to different places: it is the ground
+	if last and last.key ~= key and now - last.failure.at < FORGOTTEN and Within(last.failure, SPOT, map, x, y) then
+		last.failure.blamed, failure.blamed = true, true
+		stuck, last = failure, nil
+	else
+		last = { key = key, failure = failure }
+	end
+	-- the message is left up before anything else is tried
+	resumeAt = now + SAID_FOR
+	local known = Failures(current.quest, current)
+	if known.count > OTHER_SPAWNS or not Untried(current.places, known.hard) then current = nil end
 end
 
 ---------------------------------------------------------------- the trip
@@ -128,6 +214,8 @@ end
 
 local function Go(place)
 	mine = { map = place.map, x = place.x, y = place.y }
+	local map, x, y = Engine.Position()
+	mine.quiet = map and Told(map, x, y) or nil
 	saved, current.aimed = nil, true
 	Trip.Start(mine)
 end
@@ -174,9 +262,12 @@ local function Drive()
 	end
 	if current.fresh then Announce() end
 	current.there = nil
-	local record = Failures(current.quest, current)
-	if record then near, d = Sources.Nearest(current.places, map, x, y, record.spots) end
-	local to = near or record and Untried(current.places, record) or current.places[1]
+	-- on ground no way leads from, nothing is tried until it is left
+	if stuck then return Save() end
+	local known = Failures(current.quest, current)
+	if known then near, d = Aim(current.places, known, map, x, y) end
+	local to = near or known and (Untried(current.places, known.all) or Untried(current.places, known.hard))
+		or current.places[1]
 	-- a trip on its way to this objective is left alone, unless its end is no longer one of the places or another is
 	-- much nearer
 	if mine and Trip.Active() and current.aimed then
@@ -193,24 +284,9 @@ end
 ---------------------------------------------------------------- choosing
 -- whether an objective is not to be picked: no way was found to it, or it has been seen to
 local function Blocked(quest, goal)
-	local record = Failures(quest, goal)
-	if record and (record.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, record)) then return true end
+	local known = Failures(quest, goal)
+	if known and (known.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, known.hard)) then return true end
 	return goal.once and visited[quest .. ":" .. goal.key]
-end
-
--- no way was found to this spawn
-local function Block(place)
-	if not (current and place) then return end
-	local record = Failures(current.quest, current)
-	if not record then
-		record = { words = current.words or true, count = 0, spots = {} }
-		failed[current.quest .. ":" .. current.key] = record
-	end
-	record.count = record.count + 1
-	record.spots[Sources.Key(place)] = true
-	-- the message is left up before the next spawn is tried
-	resumeAt = GetTime() + SAID_FOR
-	if record.count > OTHER_SPAWNS or not Untried(current.places, record) then current = nil end
 end
 
 local function Make(quest, goal)
@@ -253,7 +329,7 @@ local function Choose(log, focus, scan, pause, map, x, y)
 	local anyWatched = watched and next(watched) ~= nil
 	local level = UnitLevel("player")
 	level = Usable(level) and level
-	local best, least, elsewhere
+	local best, least, elsewhere, suspect, suspectLeast
 	for _, quest in ipairs(log) do
 		local wanted
 		if focus then
@@ -265,11 +341,19 @@ local function Choose(log, focus, scan, pause, map, x, y)
 		if wanted and not quest.failed then
 			for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
 				if not Blocked(quest.id, goal) then
-					local record = Failures(quest.id, goal)
-					local _, d = Sources.Nearest(goal.places, map, x, y, record and record.spots)
-					if d and (not least or d < least) then
-						best, least = Make(quest, goal), d
-					elseif not d then
+					local known = Failures(quest.id, goal)
+					local _, d = Sources.Nearest(goal.places, map, x, y, known and known.all)
+					-- so many spawns tried in vain that other objectives come first, whoever was to blame
+					if known and known.tried > OTHER_SPAWNS then d = nil end
+					local doubted
+					if known and not d then
+						_, doubted = Sources.Nearest(goal.places, map, x, y, known.hard)
+					end
+					if d then
+						if not least or d < least then best, least = Make(quest, goal), d end
+					elseif doubted then
+						if not suspectLeast or doubted < suspectLeast then suspect, suspectLeast = Make(quest, goal), doubted end
+					else
 						elsewhere = elsewhere or Make(quest, goal)
 					end
 				end
@@ -277,11 +361,14 @@ local function Choose(log, focus, scan, pause, map, x, y)
 			pause()
 		end
 	end
-	return best or elsewhere
+	return best or suspect or elsewhere
 end
 
 local function Search(pause)
+	Forget()
 	local focus = Focus()
+	-- the player's own choice is worth a try, even from ground that has failed
+	if focus ~= lastFocus then stuck = nil end
 	lastFocus = focus
 	local log, byID = Sources.Log(), {}
 	for _, quest in ipairs(log) do
@@ -378,6 +465,7 @@ end
 
 local function Tick()
 	if owed then Request(0) end
+	Forget()
 	Left()
 	if suspended then return end
 	if Focus() ~= lastFocus then Request() end
@@ -410,6 +498,7 @@ function Quests.SetOn(wanted)
 	if wanted == on then return end
 	on = wanted
 	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
+	told, last, stuck = {}, nil, nil
 	if not on then
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
 		if ticker then ticker:Cancel() end
@@ -462,6 +551,7 @@ local function Changed(s)
 			Request(SAID_FOR)
 		end
 	elseif goal == mine then
+		if s.state ~= "failed" and s.state ~= "planning" then last = nil end -- a way was found
 		if s.state == "arrived" then
 			mine = nil
 			if current then current.there = true end
