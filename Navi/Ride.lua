@@ -12,6 +12,7 @@ local BOARDED = 2 -- looks in a row that find you carried
 local ARRIVED, LEFT = 2, 10 -- looks in a row without, at a stop or off the path, and anywhere
 local ASTRAY = 10 -- looks in a row carried off the path: another transport
 local DOCK = 60 -- yards around a stop
+local ABOUT = 30 -- yards from the stop you may walk on a docked boat or tower
 local REMEMBERED = 60 -- seconds a ride the plan has dropped may still be the one you board
 local FORGET = 30 -- seconds the engine goes on saying you ride after you are off
 
@@ -27,12 +28,12 @@ local bound, boundAt -- where the flight just bought goes
 local BOUND = 30 -- seconds it takes at most to be in the air, so that a flight nobody bought borrows no name
 
 local function Spot(point)
-	return { map = point.map, x = point.x, y = point.y }
+	return { map = point.map, x = point.x, y = point.y, z = point.z }
 end
 
-local function Near(point)
+local function Near(point, yards)
 	local map, x, y = Engine.Position()
-	return map == point.map and (x - point.x) ^ 2 + (y - point.y) ^ 2 <= DOCK ^ 2
+	return map == point.map and (x - point.x) ^ 2 + (y - point.y) ^ 2 <= (yards or DOCK) ^ 2
 end
 
 local function OnPath()
@@ -40,19 +41,20 @@ local function OnPath()
 	return map ~= nil and Engine.OnPath(aboard and aboard.route or planned.route, map, x, y)
 end
 
--- "carried", "still", or nothing when there is no telling
+-- "carried", "still", or nothing when there is no telling; then whether that was faster than you can run
 local function Look()
 	local now = GetTime()
 	if last and now - last.at < SAMPLE then return end
 	local map, x, y = Engine.Position()
 	if not map then return end
-	local own = GetUnitSpeed("player")
+	local own, run = GetUnitSpeed("player")
 	local before = last
 	last = { at = now, map = map, x = x, y = y }
 	if not before or before.map ~= map or now - before.at > GAP then return end
 	local speed = math.sqrt((x - before.x) ^ 2 + (y - before.y) ^ 2) / (now - before.at)
 	-- with your own speed withheld, only what no one on foot reaches counts
-	return (speed > FAST or Usable(own) and speed - own > CARRIED) and "carried" or "still"
+	local outrun = speed > FAST or Usable(run) and speed > run + 1
+	return (speed > FAST or Usable(own) and speed - own > CARRIED) and "carried" or "still", outrun
 end
 
 local function Board(leg)
@@ -69,10 +71,12 @@ local function Land(how)
 	return nil, was, how
 end
 
-local function Fly()
+-- leg: the plan's step at take off, which says where this flight was meant to go
+local function Fly(leg)
 	if not (aboard and aboard.mode == "flight") then
 		aboard = { mode = "flight" }
 	end
+	if leg and leg.mode == "flight" then aboard.to = Spot(leg.to) end
 	if bound and GetTime() - boundAt < BOUND then aboard.place = bound end
 	bound = nil
 	planned, last = nil, nil
@@ -89,7 +93,7 @@ end
 function Ride.Update(plan, index, flying)
 	local leg = plan and plan.legs[index]
 	if leg and leg.mode == "walk" then leg = plan.legs[index + 1] end
-	if flying then return Fly() end
+	if flying then return Fly(leg) end
 	if aboard and aboard.mode == "flight" then return Land("arrived") end
 
 	if leg and leg.route and leg.mode ~= "lift" then
@@ -104,11 +108,13 @@ function Ride.Update(plan, index, flying)
 		Board(planned)
 	end
 
-	local seen = Look()
+	local seen, outrun = Look()
 	if not seen then return aboard end
 	if not aboard then
 		carried = seen == "carried" and planned and OnPath() and carried + 1 or 0
-		if carried >= BOARDED then Board(planned) end
+		-- Walking about a docked boat in bursts can read as carried, your speed being 0 at each look. It is neither
+		-- faster than you run nor far from the stop, and a boat that has left is soon one of the two.
+		if carried >= BOARDED and (outrun or not Near(planned.from, ABOUT)) then Board(planned) end
 	elseif seen == "carried" then
 		still = 0
 		off = OnPath() and 0 or off + 1

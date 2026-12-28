@@ -29,7 +29,7 @@ client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WAR
 local Secret = {} -- arithmetic on these errors, as in the game
 local secret = false
 -- client.secret(true) hides everything; client.secret("facing") only that kind of value:
--- position, facing, zoom, marker, waypoint, quest, form, cursor or speed
+-- position, facing, zoom, marker, waypoint, quest, form, cursor, speed or radius
 local function S(v, kind)
 	if v ~= nil and (secret == true or secret == kind) then return setmetatable({}, Secret) end
 	return v
@@ -228,6 +228,11 @@ function Region:SetFrameStrata(strata) self.strata = strata end
 function Region:EnableMouse(on) self.mouse = on end
 function Region:SetText(text) self.text = text end
 function Region:GetText() return self.text end
+-- what a minimap button is set up with
+function Region:RegisterForClicks() end
+function Region:RegisterForDrag() end
+function Region:SetHighlightTexture() end
+function Region:SetTexCoord() end
 
 local function New(parent)
 	return setmetatable({ parent = parent, scripts = {}, events = {}, shown = true, alpha = 1 }, Region)
@@ -235,7 +240,10 @@ end
 
 local Texture = setmetatable({}, { __index = Region })
 Texture.__index = Texture
-function Texture:SetTexture(file) self.file = file end
+function Texture:SetTexture(file) self.file, self.atlas = file, nil end
+function Texture:SetAtlas(atlas) self.atlas, self.file = atlas, nil end
+function Texture:SetTexCoord() end
+function Texture:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function Texture:SetDrawLayer(layer, sub) self.layer, self.sublevel = layer, sub end
 -- reused, so that a spec can measure what the addon itself allocates
 function Texture:SetVertexColor(r, g, b, a)
@@ -248,6 +256,10 @@ function Texture:SetVertexOffset(i, x, y)
 	o[1], o[2] = x, y
 	self.offsets[i] = o
 end
+
+function Region:SetFont(font, size, flags) self.fontFlags = flags end
+STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
+C_Texture = { GetAtlasInfo = function() return { width = 32, height = 32 } end }
 
 function Region:CreateTexture()
 	local t = setmetatable(New(self), Texture)
@@ -429,12 +441,16 @@ function GameTooltip:GetOwner() return self.owner end
 ---------------------------------------------------------------- the player
 function GetPlayerFacing() return S(client.player.facing % (2 * pi), "facing") end
 function GetCameraZoom() return S(client.camera.zoom, "zoom") end
-function GetCVar(name) if name == "cameraFov" then return "90" end end
+function GetCVar(name)
+	if name == "cameraFov" then return "90" end
+	if name == "rotateMinimap" then return client.rotateMinimap and "1" or "0" end
+end
 function UnitRace() return client.race, client.race, client.raceID end
 function IsMounted() return client.mounted end
 function GetShapeshiftFormID() return S(client.form, "form") end
 function IsInInstance() return client.instance end
 function InCombatLockdown() return client.combat end
+function UnitAffectingCombat() return client.combat end
 function IsMouseButtonDown(button)
 	if button == "LeftButton" then return client.mouse.left end
 	if button == "RightButton" then return client.mouse.right end
@@ -651,7 +667,15 @@ C_Item = {
 }
 C_MountJournal = { GetMountIDs = function() return {} end, GetMountInfoByID = function() end }
 C_QuestLog = { GetQuestObjectives = function() end, GetTitleForQuestID = function() end, IsComplete = function() return false end }
-C_Minimap = { IsInsideQuestBlob = function() return false end }
+-- the minimap: what it shows is set by client.viewRadius (yards), client.rotateMinimap and client.minimapShape
+client.viewRadius, client.rotateMinimap, client.minimapShape = 100, false, nil
+Minimap = CreateFrame("Frame")
+Minimap:SetSize(140, 140)
+C_Minimap = {
+	IsInsideQuestBlob = function() return false end,
+	GetViewRadius = function() return S(client.viewRadius, "radius") end,
+}
+function GetMinimapShape() return client.minimapShape or "ROUND" end
 C_NamePlate = { GetNamePlates = function() return {} end }
 C_TaxiMap = { GetAllTaxiNodes = function() return {} end, ShouldMapShowTaxiNodes = function() return false end }
 

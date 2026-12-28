@@ -36,7 +36,15 @@ local function FollowRoads(on)
 	if on then ns.db.roadDetour = ROAD_DETOUR end
 end
 
+-- Upstream prices a swim by its time, about 1.5 of land, and so sends you down a coast to save seconds. 3 is the most its
+-- walking map takes. A walk's planned time counts its water at this price too.
+-- Engine.LongSwims gives the engine's own price back.
+local SWIM = 3
+local swimCost, longSwims = ns.PlanContext.SwimCost, false
+function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
+
 ns.Init(function()
+	if type(NaviDB) ~= "table" then NaviDB = nil end -- a damaged save: everything falls back to its default
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value
 	end
@@ -269,6 +277,26 @@ function Engine.OnPath(route, map, x, y)
 	return path ~= nil and #ns.Model.Phases(path, map, x, y) > 0
 end
 
+local function Past(ride)
+	while select(2, ns.JourneyPlan()) <= ride do
+		if not ns.SkipJourneyStep() then return false end
+	end
+	return true
+end
+
+-- whether any point of a walk is in water, on the walking map as far as it is decoded
+function Engine.Swims(points)
+	for _, p in ipairs(points) do
+		local st = ns.PathGrid and ns.PathGrid.State(p.map)
+		if st then
+			local k, cell = ns.PathGrid.locate(st, p.x, p.y)
+			local node = k and st.val[k] and ns.PathGrid.snap(st, k, cell, p.x, p.y, p.z)
+			if node and st.val[k][node + 1] == 2 then return true end
+		end
+	end
+	return false
+end
+
 -- You have ridden `route`: takes the plan past it. False when the plan cannot be, and needs making again.
 function Engine.PastRide(route)
 	local plan, index = ns.JourneyPlan()
@@ -280,11 +308,63 @@ function Engine.PastRide(route)
 	elseif legs[index + 1] and legs[index + 1].route == route then
 		ride = index + 1
 	end
-	if not ride then return false end
-	while select(2, ns.JourneyPlan()) <= ride do
-		if not ns.SkipJourneyStep() then return false end
+	return ride ~= nil and Past(ride)
+end
+
+local AT_MASTER = 60 -- yards around a flight master that are still where its flight sets you down
+
+local function By(map, x, y, point)
+	return point.map == map and (point.x - x) ^ 2 + (point.y - y) ^ 2 <= AT_MASTER ^ 2
+end
+
+-- The same after a flight that was to go to `to`. The engine may have planned again from the landing already: that
+-- plan is kept too, when its walk starts on the flight master's floor. False when you have landed anywhere else.
+function Engine.PastFlight(to)
+	local plan, index = ns.JourneyPlan()
+	local map, x, y = Engine.Position()
+	if not (plan and map and to and By(map, x, y, to)) then return false end
+	for i = math.max(index - 1, 1), index + 1 do
+		local flight = plan.legs[i]
+		if flight and flight.mode == "flight" and By(map, x, y, flight.to) then return Past(i) end
 	end
-	return true
+	local leg, node = plan.legs[index], Engine.FlightMaster()
+	local first = leg and leg.mode == "walk" and leg.walkPoints and leg.walkPoints[1]
+	return first and node and first.z and By(map, x, y, first) and math.abs(first.z - node.z) <= 3 or false
+end
+
+-- the flight point you stand at, if any
+function Engine.FlightMaster()
+	local map, x, y = Engine.Position()
+	local best, nearest
+	for _, node in pairs(ns.TaxiNodes) do
+		if map and By(map, x, y, node) then
+			local d = (node.x - x) ^ 2 + (node.y - y) ^ 2
+			if not nearest or d < nearest then best, nearest = node, d end
+		end
+	end
+	return best
+end
+
+-- You got off at `stop`, on a floor the walking map cannot tell from the ground or water under it: follow that one
+-- from here. It is taken at the stop itself, since you may still be aboard, and then followed to where you are.
+-- Floor.lua takes such a record, saved at a logout, for its first sample after forgetting.
+function Engine.StandOn(stop, tries)
+	local map, x, y = Engine.Position()
+	if not (map == stop.map and stop.z and ns.charDB and By(map, x, y, stop)) then return end
+	local record = { map = map, x = stop.x, y = stop.y, z = stop.z, nav = ns.NavVersion and ns.NavVersion() }
+	ns.Floor.Forget()
+	ns.charDB.floor = record
+	ns.Floor.Sample(map, stop.x, stop.y)
+	if ns.charDB.floor ~= record then
+		-- in steps: a ship may still be coming in, farther out than Floor.lua follows in one
+		local steps = math.ceil(math.sqrt((x - stop.x) ^ 2 + (y - stop.y) ^ 2) / 8)
+		for i = 1, steps do
+			ns.Floor.Sample(map, stop.x + (x - stop.x) * i / steps, stop.y + (y - stop.y) * i / steps)
+		end
+	elseif (tries or 20) > 0 then
+		-- the walking map there is still being decoded
+		C_Timer.After(0.1, function() Engine.StandOn(stop, (tries or 20) - 1) end)
+	end
 end
 
 function Engine.KnowsFlights()
@@ -338,6 +418,15 @@ function Engine.TakeFlight()
 	end
 	return false
 end
+
+-- a trip under way is planned again
+function Engine.LongSwims(on)
+	on = on and true or false
+	if on == longSwims then return end
+	longSwims = on
+	ns.TravelPolicyChanged()
+end
+
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 Engine.Usable = Usable
@@ -397,6 +486,69 @@ function Engine.PlaceName(leg)
 	return name:match("^[^,]*")
 end
 
+-- the zone a leg ends in, where the engine has one
+function Engine.ZoneName(leg)
+	local to = leg.to
+	if to.kind == "taxi" then return ns.TaxiNodes[to.id].name:match(", (.+)$") end
+	local zone
+	if to.kind == "dock" then
+		zone = ns.DockZone(to.id)
+	else
+		local location = ns.Locate(to)
+		zone = location and location.zone
+	end
+	if zone ~= UNKNOWN then return zone end
+end
+
+local UNDER = 18 -- yards an airship lies over the deck you wait for it on
+local OFF = 6 -- yards the deck may be from that
+local ASIDE = 25 -- yards the deck may be to the side of the ship
+local decks = {} -- by dock, the spot found, kept and brought up to date in place
+local SLOPPY = 1 -- yards a flight master's own height may be from the ground before the ground is taken
+local masters = {} -- by flight point, the same
+
+-- the ground at a flight master: its own height is a few yards out at some
+local function Master(from)
+	local spot = masters[from.id]
+	if not spot then
+		spot = { kind = "taxi", map = from.map, x = from.x, y = from.y }
+		masters[from.id] = spot
+	end
+	local ground = Engine.Floor(from.map, from.x, from.y, from.z, 4)
+	local terrain = Navi.Terrain.Height(from.map, from.x, from.y)
+	-- as for the line, the terrain is the finer of the two where they are the same floor
+	if terrain and (not ground or math.abs(terrain - ground) <= 4) then ground = terrain end
+	local off = ground and math.abs(ground - from.z)
+	spot.z = off and off > SLOPPY and off <= 4 and ground or from.z
+	return spot
+end
+
+-- Where you wait for a ride. That is where it leaves from, on the ground there for a flight master, except where an airship's stop is the ship itself, up in
+-- the air: then it is the last point on the deck of the walk that leads there, else the walking map's floor under
+-- the stop.
+function Engine.WaitingSpot(leg, walk)
+	local from = leg.from
+	if from.kind == "taxi" and from.z then return Master(from) end
+	local dock = from.kind == "dock" and ns.Docks[from.id]
+	if not dock or dock.walk then return from end
+	local spot = decks[from.id]
+	if not spot then
+		spot = { kind = "dock", map = dock.map, x = dock.x, y = dock.y }
+		decks[from.id] = spot
+	end
+	if spot.walked then return spot end
+	local deck = dock.z - UNDER
+	local points = walk and walk.walkPoints
+	local last = points and points[#points - 1]
+	if last and last.z and last.map == dock.map and math.abs(last.z - deck) <= OFF
+		and (last.x - dock.x) ^ 2 + (last.y - dock.y) ^ 2 <= ASIDE ^ 2 then
+		spot.x, spot.y, spot.z, spot.walked = last.x, last.y, last.z, true
+	else
+		spot.z = Engine.Floor(dock.map, dock.x, dock.y, deck, OFF) or deck
+	end
+	return spot
+end
+
 -- for this long after a departure the next one is not news: you are likely aboard the one that left
 local JUST_LEFT = 20000
 
@@ -444,4 +596,19 @@ function Engine.LoadMaps()
 	end
 	afterCombat:RegisterEvent("PLAYER_REGEN_ENABLED")
 	return false
+end
+
+-- The engine searches again within a moment of touching down, before the trip has noticed: its first look at your
+-- floor after a taxi starts on the flight master's.
+local sample, flew = ns.Floor.Sample, false
+function ns.Floor.Sample(map, x, y, followOnly)
+	local flying = UnitOnTaxi("player")
+	if Usable(flying) and flying then
+		flew = true
+	elseif flew then
+		flew = false
+		local node = Engine.FlightMaster()
+		if node then Engine.StandOn(node) end
+	end
+	return sample(map, x, y, followOnly)
 end

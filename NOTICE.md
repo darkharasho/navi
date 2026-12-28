@@ -40,6 +40,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     more often, has no more or sharper corners, and lies over no more water or unfloored ground. With roads preferred,
     only the walk that is kept is smoothed.
 
+`Navi/Media/Zeppelin.tga`, the zeppelin icon on Navi's signs, is copied unchanged from the same commit's `media/`.
+
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.
 

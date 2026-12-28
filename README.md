@@ -4,12 +4,21 @@ A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and f
 
 ## Using it
 
-- Hold **Alt** and click a spot on your world map. The line appears on the ground and on the map. Follow it.
+- Hold **Alt** and click a spot on your world map. The line appears on the ground, on the map and on the minimap. Follow it.
 - When there is something else to do, such as taking a boat or a flight, a line of text near the top of the screen
   says what.
+- Signs stand over the boat, zeppelin, tram or flight master to go to next, and over the end of your walk.
 - To stop, Alt-click the destination marker or type `/navi`. Alt-click somewhere else to go there instead.
 
 The line is drawn over the picture, so it does not hide behind buildings, trees or characters.
+
+## Settings
+
+Click the Navi button on the minimap, or type `/navi settings`. Drag the button to move it round the minimap.
+
+You can have it prefer roads, pick the line's color, opacity and thickness, hide the line on the ground while you're
+fighting, show your route on the minimap or not, and, as a Friend of Fishes, be sent on long swims when they're
+quicker. **Reset** puts all of these back.
 
 ## Installing
 
