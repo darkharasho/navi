@@ -2,7 +2,7 @@
 local _, Navi = ...
 
 local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
-local Flights, Marker = Navi.Flights, Navi.Marker
+local Flights, Marker, Air = Navi.Flights, Navi.Marker, Navi.Air
 
 local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
 local NOT_STARTED = "Navi couldn't start. Type /reload to try again."
@@ -109,9 +109,16 @@ local function DrawLine(s, usable)
 	if usable then
 		local map, x, y = Camera.Player()
 		if x then
+			-- how high one glides nobody knows, so nothing on the ground can be drawn until they are down
+			local now = GetTime()
+			local gliding = Air.Gliding(now)
 			local walk = Engine.Feet(map, x, y)
-			local off = Line.Draw(x, y, walk, GetTime())
-			Sign(Marker.Draw, map, x, y, walk, off ~= nil, fading)
+			local off = Line.Draw(x, y, walk, now, gliding)
+			if gliding then
+				Sign(Marker.Hide)
+			else
+				Sign(Marker.Draw, map, x, y, walk, off ~= nil, fading)
+			end
 			return off
 		end
 	end

@@ -72,7 +72,8 @@ function Jumps.See(path, segment, map, x, y, feet, source, doubt, walk, now)
 		local pivot, pitch = Camera.Pose()
 		Record({ at = time and time() or floor(now), map = map, x = Round(x), y = Round(y), feet = Round(feet), was = Round(before.feet),
 			rule = RULES[source] or source, doubt = doubt or nil, walk = Round(walk), lineWas = Round(before.z), line = Round(z),
-			camera = Round(pivot), pitch = Round(pitch), moving = moved > 0.1, jumping = Is(IsFalling) })
+			camera = Round(pivot), pitch = Round(pitch), moving = moved > 0.1, jumping = Is(IsFalling),
+			glide = Air and Air.Glided(now) or nil })
 		Mark(before, path, spot, x, y, feet, now)
 		Mark(latest, path, spot, x, y, feet, now)
 	elseif now - latest.at >= WITHIN / 2 then

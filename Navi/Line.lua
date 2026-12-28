@@ -1130,7 +1130,8 @@ function Line.At(x, y, now, wanted)
 	if not coming and revision == wanted then return reached end
 end
 
-function Line.Draw(x, y, feet, now)
+-- With hidden nothing is drawn, but all is kept ready for the first frame that is.
+function Line.Draw(x, y, feet, now, hidden)
 	used = 0
 	local map, segment, fraction, distance = Locate(x, y, now)
 	located = now
@@ -1141,6 +1142,11 @@ function Line.Draw(x, y, feet, now)
 				if not path.ground then path.ground, path.on, path.terrain, path.across, path.floors, path.far, path.exact = {}, {}, {}, {}, {}, {}, {}
 				path.lean, path.rise, path.goal = {}, {}, {} end
 				Prepare(segment, map, now)
+			end
+			if hidden then
+				feetMap = nil
+				HideFrom(1)
+				return distance
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
 			if Navi.Jumps then

@@ -692,7 +692,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 					-- a ghost may be a wisp, or stand otherwise than in life
 					if not body and right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL
 							-- the height is not the standing one while off the ground
-							and not (Navi.Air and Navi.Air.Falling()) then
+							and not (Navi.Air and (Navi.Air.Falling() or Navi.Air.Aloft())) then
 						seen.yaw = last.facing
 						local p, height = Solve(PitchAndHeight, pitch, seen.pivot, 0.3, 0.5)
 						if p and height > 0 and height < 8 then
