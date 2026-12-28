@@ -25,6 +25,9 @@ local STEADY = 0.002 -- radians off the settled pitch within which an unmeasurab
 -- Height the camera turns about, in yards above the feet. Gnome and Night Elf are measured, others guessed.
 local PIVOT = { Gnome = 0.99, NightElf = 2.26, Dwarf = 1.35, Human = 1.8, Orc = 1.9, Scourge = 1.7, Troll = 2.1, Tauren = 2.3 }
 local MOUNTED = 1.17
+-- how wide the character is on screen, in yards
+local WIDE = { foot = 1, form = 1.6, mount = 2.2 }
+local CROWN = 1.15 -- the character's height for each yard of the camera's
 
 local LEARN_ZOOM, LEARN_STILL = 5, 1
 local READINGS, MIDDLE = 100, 0.5 -- readings per sample, and how far their middle half may spread
@@ -99,7 +102,7 @@ function Camera.Player()
 end
 
 ---------------------------------------------------------------- the model
-local view = { yaw = 0, pitch = 0.35, dist = 10, pivot = 1.8, focal = 1, w = 1, h = 1, x = 0, y = 0 }
+local view = { yaw = 0, pitch = 0.35, dist = 10, pivot = 1.8, wide = WIDE.foot, focal = 1, w = 1, h = 1, x = 0, y = 0 }
 
 local function Aim(yaw, pitch)
 	local cy, sy, cp, sp = cos(yaw), sin(yaw), cos(pitch), sin(pitch)
@@ -123,6 +126,11 @@ end
 
 function Camera.Origin()
 	return view.x - view.dist * view.fx, view.y - view.dist * view.fy, view.pivot - view.dist * view.fz
+end
+
+-- how tall and how wide the character is, in yards
+function Camera.Body()
+	return view.pivot * CROWN, view.wide
 end
 
 ---------------------------------------------------------------- solving
@@ -199,7 +207,8 @@ local function HeightKey()
 	-- an unreadable form must not be taken for no form
 	if canaccessvalue and not canaccessvalue(form) then return end
 	local stance = mounted and "mount" or form and "form" .. form or "foot"
-	return race .. ":" .. stance, (PIVOT[race] or 1.8) + (mounted and MOUNTED or 0)
+	local width = WIDE[mounted and "mount" or form and "form" or "foot"]
+	return race .. ":" .. stance, (PIVOT[race] or 1.8) + (mounted and MOUNTED or 0), width
 end
 
 local function Height(key, guess)
@@ -540,7 +549,9 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 					Aim(yaw + lead, pitch + 0.75 * nod)
 
 					local setting = zoom[1]
-					if right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL then
+					if right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL
+							-- the height is not the standing one while off the ground
+							and not (Navi.Air and Navi.Air.Falling()) then
 						seen.yaw = last.facing
 						local p, height = Solve(PitchAndHeight, pitch, seen.pivot, 0.3, 0.5)
 						if p and height > 0 and height < 8 then
@@ -592,13 +603,13 @@ function Camera.Update(dt)
 	clock = clock + dt
 	local px, py, transform = Position()
 	local facing, setting = GetPlayerFacing(), GetCameraZoom()
-	local key, guess = HeightKey()
+	local key, guess, wide = HeightKey()
 	if not (px and Usable(facing) and Usable(setting) and key and Settings()) then
 		Forget()
 		Camera.status = "nowhere"
 		return false
 	end
-	view.pivot = Height(key, guess)
+	view.pivot, view.wide = Height(key, guess), wide
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
 	local solved = Track(px, py, transform, facing, drawn, dt, key, guess)

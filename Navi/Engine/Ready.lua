@@ -197,6 +197,68 @@ function Engine.Feet(map, x, y)
 	return ns.Floor.Height(map, x, y)
 end
 
+local LEVEL = 2 -- yards between cells of a floor that is level, as fine as the walking map tells heights
+
+local asked = {} -- clusters of the walking map asked for: the job that decodes each
+
+-- the height of the floor in one cell of the walking map nearest near, nil where it has none or the cell is still to
+-- be decoded, which the second value then says, and asks for
+local function Surface(map, st, gx, gy, near)
+	if gx < 0 or gy < 0 or gx >= st.GX or gy >= st.GY then return nil end
+	local C = st.C
+	local k = math.floor(gx / C) * st.ny + math.floor(gy / C)
+	if st.val[k] == nil then
+		-- one job each: decoding waits out combat, and jobs asked for again meanwhile would pile up
+		local key = map * 1e7 + k
+		if not asked[key] or asked[key].done then asked[key] = ns.Path.Decode(map, { k }, Nothing) end
+		return nil, true
+	end
+	if st.val[k] then
+		local node = ns.PathGrid.surface(st, k, (gx % C) * C + gy % C, -1, near)
+		return node and st.z[k][node + 1] or nil
+	end
+end
+
+-- The walking map's floor at (x, y) on map that goes on from the height near: evened out between its cells, which
+-- are 8 yards apart. The cell the spot is in says which floor, and its neighbours count where theirs is the same,
+-- each up to twice within apart, which is as far as a slope goes from one cell to the next. Nil where there is none.
+-- Only cells already decoded are read: the second value is true when some are still to come. The third is what the
+-- floor rises between the cells counted: none on a level floor.
+function Engine.Floor(map, x, y, near, within)
+	local st = ns.PathGrid and ns.PathGrid.State(map)
+	if not st then return nil end
+	local u, v = (x - st.x0) / st.cs - 0.5, (y - st.y0) / st.cs - 0.5
+	local left, low = math.floor(u), math.floor(v)
+	local under, pending = Surface(map, st, math.floor(u + 0.5), math.floor(v + 0.5), near)
+	local about = under and math.abs(under - near) <= 2 * within and under or near
+	local sum, weight, lowest, highest = 0, 0, math.huge, -math.huge
+	-- A floor level on one side of a cell and far off on the other is a step there, the edge of a deck, and not a
+	-- slope to even out: the spot's own cell holds up to it.
+	local cx, cy = math.floor(u + 0.5), math.floor(v + 0.5)
+	local own = under and about == under
+	local function Stepped(px, py, ox, oy)
+		if not own then return false end
+		local partner, coming = Surface(map, st, px, py, about)
+		local opposite, too = Surface(map, st, ox, oy, about)
+		pending = pending or coming or too
+		return partner and opposite and math.abs(partner - about) > within and math.abs(opposite - about) <= LEVEL
+	end
+	local px, py = cx == left and left + 1 or left, cy == low and low + 1 or low
+	local stepX, stepY = Stepped(px, cy, 2 * cx - px, cy), Stepped(cx, py, cx, 2 * cy - py)
+	for gx = left, left + 1 do
+		for gy = low, low + 1 do
+			local z, coming = Surface(map, st, stepX and cx or gx, stepY and cy or gy, about)
+			pending = pending or coming
+			if z and math.abs(z - about) <= 2 * within then
+				local part = (gx == left and 1 - u + left or u - left) * (gy == low and 1 - v + low or v - low)
+				sum, weight = sum + z * part, weight + part
+				lowest, highest = math.min(lowest, z), math.max(highest, z)
+			end
+		end
+	end
+	return weight > 0 and sum / weight or nil, pending or false, weight > 0 and highest - lowest or 0
+end
+
 function Engine.Riding()
 	return ns.CurrentRide()
 end

@@ -67,7 +67,9 @@ Trip.lua
 Prompt.lua
 Flights.lua
 
+Air.lua
 Camera.lua
+Terrain.lua
 Line.lua
 Map.lua
 Core.lua

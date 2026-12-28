@@ -13,6 +13,7 @@ client.camera = { yaw = 1, pitch = 0.4, zoom = 12, pivot = 1.8, collision = nil 
 client.mouse = { left = false, right = false }
 client.tracked, client.quest = false, 0
 client.race, client.mounted, client.form = "Human", false, nil
+client.falling, client.swimming = false, false
 client.combat, client.instance = false, false
 client.instanceID, client.taxi = 0, false
 client.npc = nil -- the GUID of whoever you are talking to
@@ -626,8 +627,9 @@ function TakeTaxiNode(slot) if client.onTake then client.onTake(slot) end end
 function TaxiNodeName() end
 function UnitInVehicle() return false end
 function IsFlying() return false end
-function IsFalling() return false end
-function IsSwimming() return false end
+function IsFalling() return S(client.falling, "falling") end
+function JumpOrAscendStart() end
+function IsSwimming() return client.swimming end
 function IsPlayerMoving() return false end
 function IsShiftKeyDown() return client.keys.shift end
 function IsInGroup() return false end
