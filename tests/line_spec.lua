@@ -1,4 +1,5 @@
 local abs, max, min, sqrt, huge = math.abs, math.max, math.min, math.sqrt, math.huge
+local sin, cos = math.sin, math.cos
 
 local failures = 0
 local function test(name, fn)
@@ -26,9 +27,15 @@ local function world()
 	return { client = client, Camera = ns.Camera, Line = ns.Line }
 end
 
+-- no character to hide the line behind, for the specs that are about where it lies
+local function bare(w)
+	w.Camera.Body = function() return 0, 0 end
+	return w
+end
+
 -- looking straight down at the player's start, north up: quad corners read back as yards
 local function topdown()
-	local w = world()
+	local w = bare(world())
 	w.Camera.View = function(x, y) return Y - y, x - X, 1 end
 	w.Camera.Screen = function(right, up)
 		return w.client.width / 2 + SCALE * right, w.client.height / 2 + SCALE * up
@@ -142,28 +149,28 @@ local function on_the_ground(w, height)
 end
 
 test("slope: corners land within 1 px of the true ground", function()
-	local w = solved()
+	local w = bare(solved())
 	w.Line.SetPath(route({ { 0, 0, 10 }, { 100, 0, 40 } }), 1)
 	w.Line.Draw(X, Y, 10, 0)
 	on_the_ground(w, function(d) return 0.3 * d end)
 end)
 
 test("no feet: the route's height at the player stands in", function()
-	local w = solved()
+	local w = bare(solved())
 	w.Line.SetPath(route({ { -20, 0, 4 }, { 100, 0, 40 } }), 1)
 	w.Line.Draw(X, Y, nil, 0)
 	on_the_ground(w, function(d) return 0.3 * d end)
 end)
 
 test("missing z: interpolated between known neighbours", function()
-	local w = solved()
+	local w = bare(solved())
 	w.Line.SetPath(route({ { 0, 0, 10 }, { 8, 0 }, { 17, 0 }, { 40, 0, 14 }, { 80, 0 } }), 1)
 	w.Line.Draw(X, Y, 10, 0)
 	on_the_ground(w, function(d) return 0.1 * d end)
 end)
 
 test("no z at all: flat at the player's feet", function()
-	local w = solved()
+	local w = bare(solved())
 	w.Line.SetPath(route({ { 0, 0 }, { 30, 0 }, { 80, 0 } }), 1)
 	w.Line.Draw(X, Y, 57, 0)
 	on_the_ground(w, function() return 0 end)
@@ -566,6 +573,148 @@ test("fade out with nothing to call", function()
 	w.Line.FadeOut()
 	w.client.step(60)
 	assert(w.Line.Draw(X, Y, 0, 1) == nil, "not cleared")
+end)
+
+---------------------------------------------------------------- the line and the character
+-- the line runs north from the player's feet; the camera looks `yaw` round from north
+local function facing(pitch, zoom, yaw, mounted)
+	local w = world()
+	local client, Camera = w.client, w.Camera
+	client.mounted = mounted or false
+	client.player.facing, client.camera.yaw = yaw, yaw
+	client.camera.pitch, client.camera.zoom = pitch, zoom
+	client.camera.pivot = mounted and 1.8 + 1.17 or 1.8
+	local driver = CreateFrame("Frame")
+	driver:SetScript("OnUpdate", function(_, dt) w.usable = Camera.Update(dt) end)
+	Camera.Start()
+	client.mouse.right = true
+	client.camera.pitch = 0.35
+	client.step(60)
+	-- tipped down from there, as a player does it
+	for i = 1, 60 do
+		client.camera.pitch = 0.35 + (pitch - 0.35) * i / 60
+		client.step(1)
+	end
+	client.step(60)
+	-- From close overhead no waypoint fits on the screen and the camera cannot be solved (with or without this
+	-- fading), so the true camera stands in: the fading is what is under test.
+	if not w.usable then
+		assert(pitch > 1 and zoom <= 5, string.format("camera not solved at pitch %.2f zoom %d: %s", pitch, zoom, Camera.status))
+		local cy, sy, cp, sp, pivot = cos(yaw), sin(yaw), cos(pitch), sin(pitch), client.camera.pivot
+		Camera.View = function(x, y, z)
+			x, y, z = x - X, y - Y, z - pivot
+			return x * sy - y * cy, x * sp * cy + y * sp * sy + z * cp, x * cp * cy + y * cp * sy - z * sp + zoom
+		end
+		Camera.Origin = function() return X - zoom * cp * cy, Y - zoom * cp * sy, pivot + zoom * sp end
+		local f = 0.98156 * client.height
+		Camera.Screen = function(right, up, depth)
+			return client.width / 2 + f * right / depth, client.height / 2 + f * up / depth
+		end
+	end
+	w.Line.SetPath(route({ { 0, 0, 0 }, { 200, 0, 0 } }), 1)
+	-- where each yard of the line is, to tell which a quad belongs to
+	w.Line.hidden = function(x) w.spots[#w.spots + 1] = x - X end
+	return w
+end
+
+-- the share of its strength each core quad has, with the pixels from the true body's middle line to the quad
+local function strengths(w)
+	w.spots = {}
+	w.Line.Draw(X, Y, 0, 0)
+	local client = w.client
+	local height = client.camera.pivot * 1.15
+	local yaw = client.camera.yaw
+	local sx, sy = client.project(X, Y, 0)
+	local hx, hy = client.project(X, Y, height)
+	local mx, my = client.project(X, Y, height / 2)
+	local ex = client.project(X + 0.5 * sin(yaw), Y - 0.5 * cos(yaw), height / 2)
+	local radius = abs(ex - mx)
+	local all = {}
+	local core = quads(w)
+	for _, q in ipairs(core) do
+		local cx, cy = (q[1][1] + q[2][1] + q[3][1] + q[4][1]) / 4, (q[1][2] + q[2][2] + q[3][2] + q[4][2]) / 4
+		local mid, best = nil, huge
+		for _, at in ipairs(w.spots) do
+			local tx, ty, depth = client.project(X + at, Y, 0)
+			local d = depth > 0.5 and (tx - cx) ^ 2 + (ty - cy) ^ 2 or huge
+			if d < best then mid, best = at, d end
+		end
+		local full = 0.85 * min(1, (150 - mid) / 12) * min(1, (mid - 1.5) / 3)
+		local span = (hx - sx) ^ 2 + (hy - sy) ^ 2
+		local t = span > 0 and max(0, min(1, ((cx - sx) * (hx - sx) + (cy - sy) * (hy - sy)) / span)) or 0
+		local off = sqrt((cx - sx - t * (hx - sx)) ^ 2 + (cy - sy - t * (hy - sy)) ^ 2)
+		if full > 0.02 then all[#all + 1] = { share = q.color[4] / full, off = off, mid = mid } end
+	end
+	return all, radius
+end
+
+test("the line beyond the character fades behind their body, and only there", function()
+	for _, pitch in ipairs({ 0.1, 0.35, 0.8, 1.3 }) do
+		for _, zoom in ipairs({ 5, 15, 30 }) do
+			local hidden, clear = 0, 0
+			-- straight behind, and turned so that the line leaves the body to one side
+			for _, yaw in ipairs({ 0, 0.5 }) do
+			local all, radius = strengths(facing(pitch, zoom, yaw))
+			for _, q in ipairs(all) do
+				local where = string.format("pitch %.2f zoom %d, %.1f yd on, %.0f px off the body", pitch, zoom, q.mid, q.off)
+				if q.off <= radius * 0.4 then
+					assert(q.share <= 0.15, where .. ": strength " .. q.share)
+					hidden = hidden + 1
+				elseif q.off >= radius * 1.7 + 6 then
+					assert(q.share >= 0.95, where .. ": strength " .. q.share)
+					clear = clear + 1
+				end
+			end
+			end
+			-- from steeply above, the body is in front of nothing the line reaches
+			assert(hidden > 0 or pitch > 1, "nothing behind the body at pitch " .. pitch .. " zoom " .. zoom)
+			assert(clear > 0, "nothing clear of the body at pitch " .. pitch .. " zoom " .. zoom)
+		end
+	end
+end)
+
+test("the line between the camera and the character stays", function()
+	for _, pitch in ipairs({ 0.1, 0.35, 0.8, 1.3 }) do
+		for _, zoom in ipairs({ 5, 15, 30 }) do
+			-- looking south, the route comes towards the camera
+			for _, q in ipairs(strengths(facing(pitch, zoom, math.pi))) do
+				assert(q.share >= 0.95, "pitch " .. pitch .. " zoom " .. zoom .. ", " .. q.mid .. " yd: " .. q.share)
+			end
+		end
+	end
+end)
+
+test("a mounted character hides more of the line", function()
+	local function faded(mounted)
+		local n = 0
+		for _, q in ipairs(strengths(facing(0.35, 15, 0.12, mounted))) do
+			if q.share < 0.5 then n = n + 1 end
+		end
+		return n
+	end
+	local on_foot, riding = faded(false), faded(true)
+	assert(riding > on_foot, on_foot .. " quads on foot, " .. riding .. " mounted")
+end)
+
+test("turning the camera past the body neither flickers nor cuts a hard edge", function()
+	local w = facing(0.2, 12, -0.3)
+	local client = w.client
+	local last, worst, least = {}, 0, 1
+	for frame = 0, 120 do
+		client.camera.yaw = -0.3 + frame * 0.005
+		client.player.facing = client.camera.yaw
+		client.step(1)
+		for _, q in ipairs((strengths(w))) do
+			-- quads are told apart by the quarter yard of line they are on
+			local key = math.floor(q.mid * 4)
+			if last[key] and last[key].frame == frame - 1 then worst = max(worst, abs(q.share - last[key].share)) end
+			last[key] = { share = q.share, frame = frame }
+			least = min(least, q.share)
+		end
+	end
+	print(string.format("     most change in a frame %.2f, faintest %.2f", worst, least))
+	assert(least < 0.1, "the body never covered the line")
+	assert(worst <= 0.25, "a change of " .. worst .. " in one frame")
 end)
 
 os.exit(failures == 0 and 0 or 1)

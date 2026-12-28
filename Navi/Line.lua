@@ -14,6 +14,9 @@ local SEARCH_EVERY = 1 -- seconds
 local TIE = 1 -- yards within which two places count as equally near
 local NEAR = 0.6 -- yards in front of the camera where quads are cut off
 local FADE = 0.6
+local SOFT, SOFT_PX = 0.35, 4 -- the body's edge: how much of its half width, and at least how many pixels
+local BESIDE = 0.8 -- yards over which a spot goes from nearer than the character to beyond them
+local PIECES = 4 -- a yard of line near the body is drawn in this many
 local RECHECK = 0.5 -- seconds between asking which continent we are on
 
 local Line = { BLUE = { 0.10, 0.65, 1 } } -- the glow's colour, which the map's route shares
@@ -319,6 +322,46 @@ local function Strip(layer, half, r, g, b, a)
 	Quad(layer, r, g, b, a, x1, y1, x2, y2, x3, y3, x4, y4)
 end
 
+---------------------------------------------------------------- the character
+-- The line is drawn over everything, so what lies beyond the character and behind their body on screen is faded out.
+local body = { on = false } -- the body on screen: from the feet to the head, and half its width
+
+local function Stand(x, y)
+	body.on = false
+	local height, wide = Camera.Body()
+	if wide <= 0 then return end
+	local r, u, d = Camera.View(x, y, 0)
+	local hr, hu, hd = Camera.View(x, y, height)
+	local ox, oy = Camera.Origin()
+	local away = sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
+	if d < NEAR or hd < NEAR or away < 1e-6 then return end
+	body.x, body.y = Camera.Screen(r, u, d)
+	local headX, headY = Camera.Screen(hr, hu, hd)
+	body.dx, body.dy = headX - body.x, headY - body.y
+	body.radius = abs(Camera.Screen((r + hr) / 2 + wide / 2, (u + hu) / 2, (d + hd) / 2)
+		- Camera.Screen((r + hr) / 2, (u + hu) / 2, (d + hd) / 2))
+	body.soft = max(SOFT_PX, body.radius * SOFT)
+	body.playerX, body.playerY = x, y
+	body.alongX, body.alongY = (x - ox) / away, (y - oy) / away -- away from the camera, level
+	body.on = true
+end
+
+-- pixels from the body's middle line
+local function Off_body(sx, sy)
+	local span = body.dx * body.dx + body.dy * body.dy
+	local t = span > 0 and max(0, min(1, ((sx - body.x) * body.dx + (sy - body.y) * body.dy) / span)) or 0
+	return sqrt((sx - body.x - t * body.dx) ^ 2 + (sy - body.y - t * body.dy) ^ 2)
+end
+
+-- the part of the line's strength left at a spot: on screen at sx, sy, on the ground at x, y
+local function Clear_of_body(sx, sy, x, y)
+	local ahead = (x - body.playerX) * body.alongX + (y - body.playerY) * body.alongY
+	local beyond = max(0, min(1, 0.5 + ahead / BESIDE))
+	if beyond == 0 then return 1 end
+	local inside = max(0, min(1, (body.radius + body.soft - Off_body(sx, sy)) / (2 * body.soft)))
+	return 1 - beyond * inside * inside * (3 - 2 * inside)
+end
+
 ---------------------------------------------------------------- drawing
 local function Continent(now)
 	if not checked or now - checked >= RECHECK or now < checked then
@@ -418,6 +461,34 @@ local function Nearest(i, x, y)
 	return segment, fraction, distance
 end
 
+local function Near_body()
+	if nearer[3] < NEAR or farther[3] < NEAR then return false end
+	local x1, y1 = Camera.Screen(nearer[1], nearer[2], nearer[3])
+	local x2, y2 = Camera.Screen(farther[1], farther[2], farther[3])
+	local reach = body.radius + body.soft + sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / 2
+	return Off_body((x1 + x2) / 2, (y1 + y2) / 2) <= reach
+end
+
+-- the two strips between the sections, which lie about t of the way from sample i to the next, mid yards along
+local function Paint(i, t, mid, from, to, feet, now)
+	local heights = path.ground or path.z
+	local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
+	local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
+	local z = heights[i] and heights[i] + (heights[i + 1] - heights[i]) * t or feet
+	-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
+	local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
+	if twisted or Line.hidden(x, y, z) then return end
+	local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
+	local depth = (nearer[3] + farther[3]) / 2
+	if body.on and depth >= NEAR then
+		local sx, sy = Camera.Screen((nearer[1] + farther[1]) / 2, (nearer[2] + farther[2]) / 2, depth)
+		fade = fade * Clear_of_body(sx, sy, x, y)
+	end
+	local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
+	Strip(1, GLOW, BLUE[1], BLUE[2], BLUE[3], 0.30 * fade)
+	Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
+end
+
 local function Ribbon(segment, fraction, feet, now)
 	Line.feet = feet -- the height the line is drawn from
 	local arc, last = path.arc, path.stop[segment]
@@ -443,17 +514,16 @@ local function Ribbon(segment, fraction, feet, now)
 			Section(farther, i, tb, feet)
 			joined = true
 
-			local mid, t = (a + b) / 2, (ta + tb) / 2
-			local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
-			local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
-			local z = heights[i] and heights[i] + (heights[i + 1] - heights[i]) * t or feet
-			-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
-			local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
-			if not twisted and not Line.hidden(x, y, z) then
-				local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
-				local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
-				Strip(1, GLOW, BLUE[1], BLUE[2], BLUE[3], 0.30 * fade)
-				Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
+			-- near the body a yard is too coarse: its edge would show as steps along the line
+			local pieces = body.on and Near_body() and PIECES or 1
+			for k = 1, pieces do
+				local t = ta + (tb - ta) * k / pieces
+				if pieces > 1 then
+					if k > 1 then nearer, farther = farther, nearer end
+					Section(farther, i, t, feet)
+				end
+				local half = (tb - ta) / pieces / 2
+				Paint(i, t - half, a + (b - a) * (k - 0.5) / pieces, from, to, feet, now)
 			end
 		else
 			joined = false
@@ -485,7 +555,9 @@ function Line.Draw(x, y, feet, now)
 				if not path.ground then path.ground, path.on, path.terrain, path.across = {}, {}, {}, {} end
 				Prepare(segment, map)
 			end
-			Ribbon(segment, fraction, Feet(map, x, y, feet, segment, fraction, distance, now), now)
+			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
+			Stand(x, y)
+			Ribbon(segment, fraction, standing, now)
 		end
 	end
 	HideFrom(used + 1)

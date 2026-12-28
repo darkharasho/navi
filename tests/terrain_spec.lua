@@ -141,6 +141,7 @@ local function stroll(name, side, each)
 		return route, false
 	end
 
+	Camera.Body = function() return 0, 0 end -- the sections of the ground alone are recorded
 	local state = { points = {}, ground = ground }
 	local View = Camera.View
 	local drawing = false
@@ -259,6 +260,7 @@ local function synthetic()
 	}
 	client.ns.Terrain = t.Terrain
 	client.load("Navi/Camera.lua")
+	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Line.lua")
 	return client.ns.Line, client.ns.Camera
 end
