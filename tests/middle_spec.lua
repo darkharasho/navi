@@ -245,6 +245,25 @@ for _, from in ipairs({ { 10080, 2250 }, { 9966, 2205 }, { 9950, 2290 }, { 10150
 	end
 end
 
+-- The way in at the top of the temple's steps and both ends of the bridge, by the same models: at x 9690 to 9698, 9786 to
+-- 9795 and 9882 to 9895 nothing is under a line east of y 2521. A place given without a height at the top once counted
+-- as standing on the ground 10 yd below or on the next cell's floor, never on its own.
+for _, spot in ipairs({ { 9960, 2600 }, { 10080, 2250 }, { 9943, 2614 }, { 9966, 2205 }, { 9950, 2290 }, { 10150, 2430 } }) do
+	for _, way in ipairs({ { spot, { 9680, 2525 } }, { { 9680, 2525 }, spot } }) do
+		local a, b = { map = 1, x = way[1][1], y = way[1][2] }, { map = 1, x = way[2][1], y = way[2][2] }
+		ns.db.followRoads = true
+		local beside, passed = 0, 0
+		for _, p in ipairs(along(ns.Path.FindSync(1, a, b, nil, ns.Hazards.Profile(a, b)))) do
+			if p.x > 9690 and p.x < 9698 or p.x > 9786 and p.x < 9795 or p.x > 9882 and p.x < 9895 then
+				passed = passed + 1
+				if p.y < 2521 then beside = beside + 1 end
+			end
+		end
+		expect(passed >= 10 and beside == 0, ("temple's ends, %d,%d to %d,%d: %d of %d samples beside the floor"):format(a.x, a.y,
+			b.x, b.y, beside, passed))
+	end
+end
+
 table.sort(all)
 table.sort(decks)
 print(("middle: all walks, median/95%% in yards: %d narrow samples %.1f/%.1f, %d on a deck %.1f/%.1f"):format(#all,

@@ -668,7 +668,7 @@ local function surfaces(st, k, node, point)
 				return
 			end
 			for index, m in ipairs(taken) do
-				if abs(z[n + 1] - z[m + 1]) <= ZTOL then
+				if abs(z[n + 1] - z[m + 1]) <= ZTOL and (r > 0 or candidate.wet) then
 					if not candidate.wet and val[m + 1] == 2 then
 						taken[index] = n
 					end

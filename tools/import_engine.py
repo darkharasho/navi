@@ -101,6 +101,10 @@ local RETRIES = 8 -- other cells"""),
 \t\tend
 \t\tlocal gv = gu + choice
 """),
+        # Each floor at a point's own spot is a place it may stand: the temple's was dropped for the ground 10 yd below.
+        ("""\t\t\t\tif abs(z[n + 1] - z[m + 1]) <= ZTOL then
+\t\t\t\t\tif not candidate.wet""", """\t\t\t\tif abs(z[n + 1] - z[m + 1]) <= ZTOL and (r > 0 or candidate.wet) then
+\t\t\t\t\tif not candidate.wet"""),
         # The baked edges between entrances do not say which of them drop, so that is learned from the walks drawn: an
         # edge found to is remembered at its price and the walk searched again. Only where the ends are near enough for an
         # exact search: a walk across a zone would be searched a dozen times over for drops on open hillsides.
