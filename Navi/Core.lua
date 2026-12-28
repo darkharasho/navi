@@ -2,7 +2,7 @@
 local _, Navi = ...
 
 local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
-local Flights = Navi.Flights
+local Flights, Marker = Navi.Flights, Navi.Marker
 
 local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
 local NOT_STARTED = "Navi couldn't start. Type /reload to try again."
@@ -73,6 +73,7 @@ local function Stop(result)
 	running, fading, paused, goal, applied = false, false, false, nil, nil
 	driver:SetScript("OnUpdate", nil)
 	Try("line", Line.SetPath)
+	Try("marker", Marker.Hide)
 	Try("camera", Camera.Stop)
 	CopyEngineErrors()
 end
@@ -99,9 +100,15 @@ local function DrawLine(s, usable)
 	end
 	if usable then
 		local map, x, y = Camera.Player()
-		if x then return Line.Draw(x, y, Engine.Feet(map, x, y), GetTime()) end
+		if x then
+			local walk = Engine.Feet(map, x, y)
+			local off = Line.Draw(x, y, walk, GetTime())
+			Marker.Draw(map, x, y, walk, off ~= nil, fading)
+			return off
+		end
 	end
 	Line.Hide()
+	Marker.Hide()
 end
 
 local function Watch(s, dt, off)
@@ -169,6 +176,7 @@ local function Begin(to)
 		fading = false
 		Line.SetPath()
 	end
+	Marker.Hide()
 	goal, applied, paused = to, nil, false
 	undrawn, said, strayed, replanned = 0, false, 0, nil
 	began, frames, solved, planned, settled = GetTime(), 0, 0, Engine.PlanningTime(), false
@@ -185,6 +193,7 @@ local function Pause()
 	paused = true
 	driver:SetScript("OnUpdate", nil)
 	Line.SetPath()
+	Marker.Hide()
 	Camera.Stop()
 end
 

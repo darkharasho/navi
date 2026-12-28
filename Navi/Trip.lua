@@ -153,6 +153,8 @@ local function Wait(seconds)
 	return ("leaves in about %d min"):format(math.floor(seconds / 60 + 0.5))
 end
 
+Trip.Wait = Wait
+
 -- what to do to get onto a leg that is not walked
 local function Instruction(leg)
 	local mode = leg.mode

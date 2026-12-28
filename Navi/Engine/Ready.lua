@@ -445,6 +445,15 @@ function Engine.PlaceName(leg)
 	return name:match("^[^,]*")
 end
 
+-- the zone a leg ends in, where the engine has one
+function Engine.ZoneName(leg)
+	local to = leg.to
+	if to.kind == "dock" then return ns.DockZone(to.id) end
+	if to.kind == "taxi" then return ns.TaxiNodes[to.id].name:match(", (.+)$") end
+	local location = ns.Locate(to)
+	return location and location.zone
+end
+
 -- for this long after a departure the next one is not news: you are likely aboard the one that left
 local JUST_LEFT = 20000
 
