@@ -849,10 +849,26 @@ end
 -- How far in yards the drawn height may leave the ground. Base heights are stored in steps of 2.
 local GRADE = 2
 
+-- The same hazards without the road preference, for what only asks what a walk costs.
+local function Unroaded(hz)
+	if not (hz and hz.roads) then
+		return hz
+	end
+	hz.unroaded = hz.unroaded
+		or setmetatable({ roads = false, roadFactor = false, key = (hz.key:gsub(":roads:[^:]*", "")) }, { __index = hz })
+	return hz.unroaded
+end
+Path.Unroaded = Unroaded
+-- How many times the plain walk's length a walk along roads may be.
+local ROAD_STRETCH = 1.6
+
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
 local function run(map, from, to, waterCost, costOnly, hz, job)
 	if hz and hz.ConnectorWalk and hz.ConnectorWalk(from, to) then
 		hz = nil
+	end
+	if costOnly then
+		hz = Unroaded(hz)
 	end
 	local st = State(map)
 	if not st then
@@ -961,7 +977,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			local x, y = nodeXY(st, id)
 			local dx, dy = abs(x - goalX), abs(y - goalY)
 			local gap = dx > dy and dx + (SQRT2 - 1) * dy or dy + (SQRT2 - 1) * dx
-			return max(0, gap - margin) * lower
+			return max(0, gap - margin) * lower * (roadsOn and 2.5 or 1)
 		end
 		agen = agen + 1
 		local gen = agen
@@ -969,7 +985,11 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
 		-- Encoded drops can cost less than their horizontal span. Settle the shared frontier by cost
 		-- so a cheaper approach can reach a landing before it closes.
+		local cap = job and job.cap
 		local function relax(v, gv, rv, fromNode)
+			if cap and rv + (v ~= GOAL and h(v) / 2.5 or 0) > cap then
+				return
+			end
 			if stamp[v] ~= gen or gv < g[v] then
 				g[v], distances[v], parent[v], stamp[v] = gv, rv, fromNode, gen
 				push(gv + (v == GOAL and 0 or h(v)), v)
@@ -1495,6 +1515,7 @@ end
 -- Lazy terminal-node connections let nearby targets settle without first searching every faraway endpoint.
 -- One sliced Dijkstra owns the heap swap and frontier locals across endpoint searches
 local function runMany(map, from, targets, waterCost, reverse, job, hz)
+	hz = Unroaded(hz)
 	local costs = job and job.costs or {}
 	local function failed(reason)
 		for i = 1, #targets do
@@ -2305,6 +2326,41 @@ local function findCoarse(map, from, to, waterCost, hz)
 	return nil, "unreachable"
 end
 
+-- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of.
+local function Strays(hz, road, plain)
+	local function met(points)
+		local at = { from = points[1], to = points[1] }
+		return ns.Hazards and ns.Hazards.Notes(hz, at, points) or {}
+	end
+	local allowed = {}
+	for _, note in ipairs(met(plain)) do
+		allowed[note] = true
+	end
+	for _, note in ipairs(met(road)) do
+		if not allowed[note] then
+			return true
+		end
+	end
+	return false
+end
+
+-- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
+-- does not.
+local function AlongRoads(job)
+	local hz = job.hazards
+	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	if not plain then
+		return plain, plainCost
+	end
+	job.cap = plainCost * ROAD_STRETCH
+	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+	job.cap = nil
+	if road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
+		return road, cost
+	end
+	return plain, plainCost
+end
+
 local function start(job)
 	if job.notify then
 		local owner = job.owner
@@ -2319,6 +2375,9 @@ local function start(job)
 	end
 	if job.targets then
 		return runMany(job.map, job.from, job.targets, job.waterCost, job.reverse, job, job.hazards)
+	end
+	if not job.costOnly and job.hazards and job.hazards.roads then
+		return AlongRoads(job)
 	end
 	return run(job.map, job.from, job.to, job.waterCost, job.costOnly, job.hazards, job)
 end

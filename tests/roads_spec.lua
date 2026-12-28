@@ -21,7 +21,8 @@ local function settle()
 	for frame = 1, 7200 do
 		client.step(1)
 		local plan = Engine.Plan()
-		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus() then
+		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus()
+			and not ns.JourneySearch.Walks.Upgrading() then
 			check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
 			return plan
 		end
@@ -29,13 +30,27 @@ local function settle()
 	error("still planning")
 end
 
-local function go(trip)
+local function begin(trip)
 	Engine.Clear()
 	client.step(5)
 	local p = client.player
 	p.map, p.x, p.y = trip.map, trip.from[1], trip.from[2]
 	Engine.Go({ map = trip.map, x = trip.to[1], y = trip.to[2] })
+end
+
+local function go(trip)
+	begin(trip)
 	return settle()
+end
+
+-- runs until the first route has a measured walk
+local function firstRoute()
+	for _ = 1, 7200 do
+		client.step(1)
+		local plan = Engine.Plan()
+		if plan and plan.legs[1].measured then return plan end
+	end
+	error("no route")
 end
 
 local DIGIT = {}
@@ -137,6 +152,86 @@ for _, trip in ipairs(TRIPS) do
 	local yards = measure(go(trip))
 	expect(math.abs(yards / trip.short - 1) <= 0.02, trip.name .. " with roads off: " .. yards .. " yd")
 end
+
+---------------------------------------------------------------- never where the plain walk keeps away from
+-- the hostile towns and high zones the drawn walks go through
+local function met(plan)
+	local set = {}
+	for _, leg in ipairs(plan.legs) do
+		for _, note in ipairs(leg.hazardNotes or {}) do
+			if not note:find("^Avoids") then set[note] = true end
+		end
+	end
+	return set
+end
+
+-- along the road these went past Chillwind Camp, or into a zone far above a level 20
+for _, case in ipairs({
+	{ name = "Tarren Mill to Undercity", faction = "Horde", level = 60, from = { 0, -860 }, to = { 1568, 268 } },
+	{ name = "Lakeshire to Nethergarde", faction = "Alliance", level = 20, from = { -9429, -2231 }, to = { -11112, -3436 } },
+}) do
+	start()
+	client.faction, client.level = case.faction, case.level
+	local trip = { map = 0, from = case.from, to = case.to }
+	ns.db.followRoads = false
+	local plain = go(trip)
+	local short, allowed = measure(plain), met(plain)
+	ns.db.followRoads = true
+	local road = go(trip)
+	for note in pairs(met(road)) do expect(allowed[note], case.name .. " along roads: " .. note) end
+	local yards = measure(road)
+	expect(yards <= 1.6 * short, case.name .. " along roads: " .. yards .. " yd against " .. short)
+end
+
+---------------------------------------------------------------- the first route, then the road
+start()
+local changes = 0
+Engine.OnChange(function(reason) if reason == "route" then changes = changes + 1 end end)
+begin(owner)
+local first = measure(firstRoute())
+expect(math.abs(first / owner.short - 1) <= 0.02, "the first route is not the plain walk: " .. first .. " yd")
+check(ns.JourneySearch.Walks.Upgrading(), "no road walk on the way")
+local reported = changes
+local road = measure(settle())
+expect(math.abs(road / on - 1) <= 0.02, "the first route never took to the road: " .. road .. " yd")
+check(changes > reported, "the road walk was not reported")
+
+-- a replan stops the walks it waits for, not the road walk on its way
+begin(owner)
+firstRoute()
+ns.JourneySearch.Walks.Cancel()
+expect(math.abs(measure(settle()) / on - 1) <= 0.02, "a replan lost the road walk")
+
+-- switched off before the road walk lands, it never does
+begin(owner)
+firstRoute()
+Engine.PreferRoads(false)
+expect(math.abs(measure(settle()) / owner.short - 1) <= 0.02, "the road walk landed after being switched off")
+
+---------------------------------------------------------------- Desolace keeps upstream's paint
+start()
+local DESOLACE = 1443
+local partial, elsewhere = 0, 0
+for map, records in pairs(ns.RoadCells) do
+	local st = ns.PathGrid.State(map)
+	for k1, runs in pairs(st and records or {}) do
+		local k, C, cell = k1 - 1, st.C, 0
+		for i = 1, #runs, 3 do
+			local n = DIGIT[runs:byte(i)] * 64 + DIGIT[runs:byte(i + 1)]
+			local level = DIGIT[runs:byte(i + 2)]
+			if level > 0 and level < 63 then
+				for at = cell, cell + n - 1 do
+					local x = st.x0 + (math.floor(k / st.ny) * C + math.floor(at / C) + 0.5) * st.cs
+					local y = st.y0 + (k % st.ny * C + at % C + 0.5) * st.cs
+					if ns.Hazards.ZoneAt(map, x, y) == DESOLACE then partial = partial + 1 else elsewhere = elsewhere + 1 end
+				end
+			end
+			cell = cell + n
+		end
+	end
+end
+check(elsewhere == 0, elsewhere .. " cells outside Desolace are only partly road")
+check(partial > 1000, "Desolace's paint was made solid: " .. partial .. " partial cells")
 
 ---------------------------------------------------------------- what an earlier session saved
 start({ followRoads = true, roadDetour = 50 })

@@ -78,6 +78,34 @@ local function CacheWalk(key, entry)
 	walkCache[key] = entry
 end
 
+-- The road walks still being searched for legs first drawn without the preference. A replan leaves them running.
+local upgrades = {}
+-- Yards between a walk's ends over which the road walk takes long enough not to be waited for.
+local DRAFT_OVER = 1000
+
+local function Upgrade(key, from, to, water)
+	if upgrades[key] then
+		ns.Path.Cancel(upgrades[key])
+	end
+	local job = ns.Path.Find(from.map, from, to, function(points, cost, finished)
+		if upgrades[key] ~= finished then
+			return
+		end
+		upgrades[key] = nil
+		if points then
+			local notes = hazards and ns.Hazards.Notes(hazards, { from = from, to = to }, points) or nil
+			local entry = { points = points, cost = cost, notes = notes }
+			CacheWalk(key, entry)
+			ns.JourneySearch.Redraw(key, entry, WalkKey)
+		end
+	end, water, hazards, to.z == nil and "blocked" or nil)
+	upgrades[key], job.onError = job, ns.JourneySearch.JobFailed
+end
+
+function Walks.Upgrading()
+	return next(upgrades) ~= nil
+end
+
 local function FindWalk(planned, leg, key, water, done)
 	local version, previous = pathVersion, leg.walkPoints
 	-- A straight placeholder is not a drawn walk: only points an earlier search measured are kept through this one.
@@ -109,6 +137,8 @@ local function FindWalk(planned, leg, key, water, done)
 	local waiting = { { plan = planned, apply = apply, done = done } }
 	walkPending[key] = waiting
 	pendingWalks = pendingWalks + 1
+	local draft = hazards and hazards.roads and not ns.JourneyPlan()
+		and (leg.to.x - leg.from.x) ^ 2 + (leg.to.y - leg.from.y) ^ 2 > DRAFT_OVER ^ 2
 	local job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
 		pathJobs[finished] = nil
 		if version ~= pathVersion or finished.cancelled then
@@ -126,6 +156,9 @@ local function FindWalk(planned, leg, key, water, done)
 			cost = points and cost,
 			notes = points and leg.hazardNotes,
 		})
+		if draft and points then
+			Upgrade(key, leg.from, leg.to, water)
+		end
 		if ns.db.debug and ns.Planner.WalkContradicts(leg, points and cost) then
 			ns.Print(string.format("walking cost mismatch: planned %.1f, found %s", leg.yards, tostring(cost)))
 		end
@@ -137,7 +170,7 @@ local function FindWalk(planned, leg, key, water, done)
 				entry.done()
 			end
 		end
-	end, water, hazards, leg.to.z == nil and "blocked" or nil)
+	end, water, draft and ns.Path.Unroaded(hazards) or hazards, leg.to.z == nil and "blocked" or nil)
 	pathJobs[job], walkJobs[key], job.onError = true, job, ns.JourneySearch.JobFailed
 end
 
@@ -350,6 +383,10 @@ end
 
 -- Measured at another water cost, or for a journey that is over.
 function Walks.Clear()
+	for _, job in pairs(upgrades) do
+		ns.Path.Cancel(job)
+	end
+	upgrades = {}
 	walkCache, walkOrder = {}, {}
 end
 

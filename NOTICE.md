@@ -15,8 +15,16 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
 - `ForeverCore` becomes `NaviHost`.
 - Each file takes the engine's table from `NaviPathData.ns` instead of from the game's addon arguments.
 - The road data is changed (2026-12-27), so that thin dirt roads are preferred too. In `Data/RoadCells.lua` a walking
-  cell at least 0.12 painted counts as road in full, and a fainter one as not road at all. `Navi_Maps/RoadEdges.lua`
-  is not upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
+  cell at least 0.12 painted counts as road in full, and a fainter one as not road at all. Cells in Desolace keep
+  upstream's paint, as its cracked ground is painted with its road texture. `Navi_Maps/RoadEdges.lua` is not
+  upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
+- The planner is changed (2026-12-27), so that preferring roads does not slow it or change how you travel:
+  - `Routing/Path.lua`: what a walk costs is searched without the road preference, and the search for a walk along
+    roads weights its estimate of the way left by 2.5. A walk along roads is drawn only if it is
+    at most 1.6 times as long as the plain walk and meets no hostile town or high zone that one keeps out of;
+    otherwise the plain walk is drawn.
+  - `Journey/JourneyWalks.lua` and `Journey/JourneySearch.lua`: a journey's first route draws a long walk as found
+    without the preference, and redraws it along the road once that walk is found.
 
 `Navi/Engine/Host.lua` and `Navi/Engine/Ready.lua` are Navi's own. They stand in for what was left out and change
 some of the engine's settings.

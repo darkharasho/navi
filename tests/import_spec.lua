@@ -2,8 +2,8 @@
 local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
 -- The road data as tools/import_engine.py writes it from PIN. Baking the edges takes a minute, so that is not done
 -- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
-local ROAD_CELLS = "a42a84bcb2c08abf327584994956f101092bc4e077aee4463c00c8d8a3eb328d"
-local ROAD_EDGES = "0f813ff110db921bad6d5feff1b2ced1fc3269801c024d6e81b3912d99f3f34f"
+local ROAD_CELLS = "f7978bdf86ef827313a7f9557dfec908a614f1a2a4b96d6a937f70cca9510389"
+local ROAD_EDGES = "adf4faa8b6a179144465a5c589d3f701a775089ff91f4524feff809912ece2e4"
 local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
 
 local function check(ok, message)
@@ -52,17 +52,6 @@ local function sha(path) return output("sha256sum < " .. quote(path)):match("^%x
 local cells, edges = sha("Navi/Engine/spf/Data/RoadCells.lua"), sha("Navi_Maps/RoadEdges.lua")
 check(cells == ROAD_CELLS, "RoadCells.lua is " .. cells .. ": rebake RoadEdges.lua and record both")
 check(edges == ROAD_EDGES, "RoadEdges.lua is " .. edges .. ", not the recorded bake")
-
--- every painted cell is road in full or not at all
-local painted = 0
-for runs in read("Navi/Engine/spf/Data/RoadCells.lua"):gmatch('%] = "([^"]*)"') do
-	for i = 3, #runs, 3 do
-		local v = runs:sub(i, i)
-		check(v == "A" or v == "/", "a road cell is only partly road: " .. v)
-		if v == "/" then painted = painted + 1 end
-	end
-end
-check(painted > 0, "no road cells")
 
 ---------------------------------------------------------------- the upstream names are gone
 local engine = lines(output("find Navi/Engine -name '*.lua' | sort"))
