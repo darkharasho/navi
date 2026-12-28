@@ -174,8 +174,8 @@ local HELD = {
 	["Ratchet pier, back"] = { median = 1.8, high = 3.8 },
 	["Stormwind causeway, out"] = { median = 3.8, high = 9.5, zigzags = 4 },
 	["Stormwind causeway, back"] = { median = 4, high = 10.8, zigzags = 2 },
-	["Darnassus bridge, out"] = { median = 4.2, high = 7.5, outside = 6 },
-	["Darnassus bridge, back"] = { high = 7.2 },
+	["Darnassus bridge, out"] = { high = 4.2 },
+	["Darnassus bridge, back"] = { high = 7 },
 	["bridge at 68, 322, out"] = { median = 3, high = 8, zigzags = 3 },
 	["bridge at 68, 322, back"] = { median = 2.2, high = 8.2 },
 }
@@ -227,6 +227,23 @@ for _, w in ipairs(WALKS) do
 		else expect(zigzags <= yards / 200, name .. ": weaves") end
 	end
 end
+-- The bridge to Darnassus' temple. By the game's models its deck is y 2522 to 2537, while the cells that hold it reach
+-- from 2515 to 2539: a line along the outer cells hangs in the air beside it. A yard or two are where a line steps on.
+for _, from in ipairs({ { 10080, 2250 }, { 9966, 2205 }, { 9950, 2290 }, { 10150, 2430 }, { 9986, 2392 }, { 10077, 2381 } }) do
+	for _, way in ipairs({ { from, { 9675, 2527 } }, { { 9675, 2527 }, from } }) do
+		local a, b = { map = 1, x = way[1][1], y = way[1][2] }, { map = 1, x = way[2][1], y = way[2][2] }
+		ns.db.followRoads = true
+		local beside, on = 0, 0
+		for _, p in ipairs(along(ns.Path.FindSync(1, a, b, nil, ns.Hazards.Profile(a, b)))) do
+			if p.x > 9775 and p.x < 9885 then
+				if p.y > 2521 and p.y < 2537 then on = on + 1 else beside = beside + 1 end
+			end
+		end
+		expect(on > 40 and beside == 0, ("temple bridge, %d,%d to %d,%d: %d samples beside the deck, %d on it"):format(a.x,
+			a.y, b.x, b.y, beside, on))
+	end
+end
+
 table.sort(all)
 table.sort(decks)
 print(("middle: all walks, median/95%% in yards: %d narrow samples %.1f/%.1f, %d on a deck %.1f/%.1f"):format(#all,

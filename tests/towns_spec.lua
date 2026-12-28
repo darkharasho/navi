@@ -73,6 +73,22 @@ for _, w in ipairs(WALKS) do
 	check(share >= w[7], w[1], ("%.0f%% on the street, wanted %.0f%%"):format(100 * share, 100 * w[7]))
 end
 
+-- nor is the street taken however long it is
+local function yards(on, map, ax, ay, bx, by)
+	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
+	ns.db.followRoads = on
+	local points, total = ns.Path.FindSync(map, from, to, nil, ns.Hazards.Profile(from, to)), 0
+	for i = 2, #points do
+		total = total + math.sqrt((points[i].x - points[i - 1].x) ^ 2 + (points[i].y - points[i - 1].y) ^ 2)
+	end
+	return total
+end
+for _, w in ipairs({ { -8545, 825, -8568, 1045 }, { -8469, 793, -8796, 840 }, { -8508, 1057, -8425, 399 } }) do
+	local road, plain = yards(true, 0, w[1], w[2], w[3], w[4]), yards(false, 0, w[1], w[2], w[3], w[4])
+	check(road <= 1.65 * plain, ("Stormwind: %d,%d to %d,%d is not twice as long by the street"):format(unpack(w)),
+		("%.0f yd, %.0f without roads"):format(road, plain))
+end
+
 -- Darnassus: no water counts as road, and a deck over water is road in full
 local st, water, decks, short = Grid.State(1), 0, 0, 0
 for x = 9700, 10100, st.cs do

@@ -54,3 +54,19 @@ for _, trip in ipairs(TRIPS) do
 	check(cpu <= trip.cpu, trip.name .. ": " .. cpu .. " ms of planning")
 	check(first <= trip.first, trip.name .. ": first route after " .. first .. " s")
 end
+
+-- The frames a road walk lands in. Its line is moved to the middle of what it walks on there, long work done in slices.
+do
+	local client, Engine = start(true)
+	client.step(5)
+	local p = client.player
+	p.map, p.x, p.y = 1, -6110, -1140
+	Engine.Go({ map = 1, x = -4517, y = -780 })
+	local worst, last = 0, Engine.PlanningTime()
+	for _ = 1, 600 do
+		client.step(1)
+		worst, last = math.max(worst, Engine.PlanningTime() - last), Engine.PlanningTime()
+	end
+	print(string.format("planning: Marshal's Refuge to Thalanaar: longest frame %.1f ms", worst))
+	check(worst < 4, "a frame of " .. worst .. " ms")
+end

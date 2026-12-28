@@ -19,11 +19,11 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   upstream's paint, as its cracked ground is painted with its road texture. `Navi_Maps/RoadEdges.lua` is not
   upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
 - Town streets are changed (2026-12-28). The bake patches upstream's `tools/bake_road_coverage.lua` so that, inside the
-  boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as road in full (but keeps its recorded trail's level outside Darnassus and Thunder
-  Bluff), water never counts as road,
-  and in Darnassus and Thunder Bluff (whose paving is painted) a recorded trail off the paint counts a third. The boxes
-  are also written to `Navi_Maps/RoadEdges.lua`, and between two places in one town `Routing/Path.lua` draws a walk
-  along streets up to 2.5 times the plain walk's cost, not 1.6.
+  boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as road
+  in full (but keeps its recorded trail's level outside Darnassus and Thunder Bluff), water never counts as road, and
+  in Darnassus and Thunder Bluff (whose paving is painted) a recorded trail off the paint counts a third. The boxes are
+  also written to `Navi_Maps/RoadEdges.lua`, some with how many times the plain walk's cost the way along their streets
+  may be where that is more than elsewhere (Goldshire, 1.75).
 - With long swims asked for, a road walk does not replace a plain walk that swims over 100 yd more.
 - The planner is changed (2026-12-27), so that preferring roads does not slow it or change how you travel:
   - `Routing/Path.lua`: what a walk costs is searched without the road preference, and the search for a walk along

@@ -105,8 +105,7 @@ end
 Path.Unroaded = Unroaded
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
--- In a town (ns.Towns, baked beside the road edges) the streets are taken further out of the way.
-local TOWN_STRETCH = 2.5
+-- ns.Towns, baked beside the road edges, has the towns whose streets are taken further out of the way.
 
 local function Stretch(map, from, to)
 \tlocal function within(t, p)
@@ -114,7 +113,7 @@ local function Stretch(map, from, to)
 \tend
 \tfor _, t in ipairs(ns.Towns or {}) do
 \t\tif within(t, from) and within(t, to) then
-\t\t\treturn TOWN_STRETCH
+\t\t\treturn t.stretch or ROAD_STRETCH
 \t\tend
 \tend
 \treturn ROAD_STRETCH
@@ -443,6 +442,7 @@ local function centre(st, P, run, mask)
 		-- the ground's own height, so simplifying pass after pass cannot drift off it
 		at.z = floorAt(st, at.x, at.y, at.z, at.wet) or at.z
 		at.hx, at.hy = at.x, at.y
+		slice()
 	end
 	-- the point of the line so many yards from its start
 	local function spotAt(where, from)
@@ -467,7 +467,7 @@ local function centre(st, P, run, mask)
 			sample.dx, sample.dy = dx / length, dy / length
 			sample.off = sideways(st, sample, sample.dx, sample.dy)
 		end
-		tick()
+		slice() -- one sample looks across many cells
 	end
 	-- averaged along the walk, so a staircase of cells does not swing the line; the ends stay where they are
 	for i = 1, n do
@@ -483,6 +483,7 @@ local function centre(st, P, run, mask)
 		local ramp = min(sample.at, samples[n].at - sample.at)
 		sample.shift = sample.dx and max(-ramp, min(ramp, sum / weight)) or 0
 		sample.hz = sample.z
+		slice()
 	end
 	-- nor at all near where centring was found to do harm
 	for i = 1, n do
@@ -515,6 +516,7 @@ local function centre(st, P, run, mask)
 	end
 	for i = 1, n do
 		place(samples[i])
+		slice()
 	end
 	-- Where a moved segment cannot be walked, the whole stretch round it gives up half its shift, and in the end all of
 	-- it: putting single samples back would leave the line stepping sideways and back.
@@ -526,6 +528,7 @@ local function centre(st, P, run, mask)
 			if (a.moved or b.moved) and not straight(st, P, a, b) then
 				failed[#failed + 1] = i
 			end
+			slice()
 		end
 		if #failed == 0 then
 			break
@@ -584,6 +587,7 @@ local function centre(st, P, run, mask)
 				break
 			end
 			j = j + 1
+			slice()
 		end
 		local sample = samples[j]
 		if j == n or not sample.moved and sample.point then
@@ -683,8 +687,39 @@ local function centred(st, P, points, mask)
 	return moved and tidy(st, P, out) or nil
 end
 
+-- Yards of a drawn line along the very edge of a walkway. A cell counts as floor if any part of it is, so a walkway's
+-- outer yards may be in the air beside it.
+local EDGE = 6
+-- How sharp a joint may be that takes a line off an edge.
+local TURNED = math.rad(60)
+local function brink(st, points)
+	local yards = 0
+	for i = 2, #points do
+		local a, b = points[i - 1], points[i]
+		local az, bz = a.z or a.ground, b.z or b.ground
+		local dx, dy = b.x - a.x, b.y - a.y
+		local length = sqrt(dx * dx + dy * dy)
+		if az and bz and length > 0.1 and not (a.jump or a.depth) then
+			dx, dy = dx / length, dy / length
+			local n = math.ceil(length / SPACING)
+			for j = 1, n do
+				local d = (j - 0.5) / n
+				local x, y = a.x + dx * length * d, a.y + dy * length * d
+				local h = floorAt(st, x, y, az + (bz - az) * d)
+				local left = h and reach(st, x, y, h, false, -dy, dx)
+				local right = left and reach(st, x, y, h, false, dy, -dx)
+				if right and left + right <= WIDE and min(left, right) < min(EDGE, (left + right) / 2 - 1) then
+					yards = yards + length / n
+				end
+				slice()
+			end
+		end
+	end
+	return yards
+end
+
 -- Centring is kept only where it leaves the line no more crooked, no wetter and no further off the floor than it was:
--- a smooth line matters more than the exact middle.
+-- a smooth line matters more than the exact middle. But a line along the very edge may turn more to get off it.
 local ZIG, ON, SAME = math.rad(20), 0.35, math.rad(1.5)
 
 -- How crooked a drawn line is: what it turns, turns back and forth, joints over a rounded one's, and the sharpest.
@@ -745,24 +780,36 @@ local function astray(st, points, spots)
 	return wet, off
 end
 
--- Whether the stretch new is as smooth and as well placed as old. Where it is not, the places at fault go into spots.
+-- Whether the stretch new is as smooth and as well placed as old, and how much more it turns to get off an edge. Where
+-- it is not, the places at fault go into spots.
 local function noWorse(st, old, new, spots)
 	local turn, zigzags, joints, worst = crooked(old)
 	local t, z, j, w = crooked(new)
-	local smooth = t <= turn + 0.001 and z <= zigzags and j <= joints and w <= worst + SAME
-	if not smooth then
-		crooked(new, max(worst + SAME, ROUND_JOINT + 0.0002), spots)
-	end
+	local smooth = z <= zigzags and j <= joints and w <= worst + SAME
 	local wet, off = astray(st, old)
 	local found = {}
 	local newWet, newOff = astray(st, new, found)
-	if newWet <= wet and newOff <= off then
-		return smooth
+	local placed = newWet <= wet and newOff <= off
+	if smooth and placed and t <= turn + 0.001 then
+		return true, 0
 	end
-	for _, spot in ipairs(found) do
-		spots[#spots + 1] = spot
+	-- a joint more is fair for a turn back and forth less
+	if z <= zigzags and z + j <= zigzags + joints and w <= max(worst + SAME, TURNED) then
+		-- off the edge at last; a step in the maps' heights on the way may read as a few yards with no floor
+		local gain = brink(st, old) - brink(st, new)
+		if gain >= 2 * SPACING and newWet + newOff <= wet + off + min(4, gain / 10) then
+			return true, max(0, t - turn)
+		end
 	end
-	return false
+	if not smooth or t > turn + 0.001 then
+		crooked(new, max(worst + SAME, ROUND_JOINT + 0.0002), spots)
+	end
+	if not placed then
+		for _, spot in ipairs(found) do
+			spots[#spots + 1] = spot
+		end
+	end
+	return false, 0
 end
 
 -- How far along the line (x, y, z) lies on it, searching from segment i and no further than so many yards from the
@@ -827,7 +874,7 @@ local function choose(st, old, new, again)
 		tick()
 	end
 	at[#new] = at[#new] or along[#old]
-	local out, k, next_ = { new[1] }, 1, 1
+	local out, k, next_, allowed = { new[1] }, 1, 1, 0.001
 	while k < #new do
 		if shared[k] then
 			out[#out + 1], k = new[k + 1], k + 1
@@ -855,7 +902,8 @@ local function choose(st, old, new, again)
 			was[#was + 1], is[#is + 1] = new[e + 1], new[e + 1]
 			local last, spots = new[e + 1] and #was - 1 or #was, {}
 			local keep, stop = is, e - k + first
-			if not noWorse(st, was, is, spots) then
+			local fine, extra = noWorse(st, was, is, spots)
+			if not fine then
 				keep, stop = was, last
 				-- centred once more on its own, leaving alone where it did harm: one bad spot need not cost a whole pier
 				-- its middle
@@ -872,12 +920,14 @@ local function choose(st, old, new, again)
 					local past = #try
 					try[#try + 1] = new[e + 1]
 					spots = {}
-					if noWorse(st, was, try, spots) then
+					fine, extra = noWorse(st, was, try, spots)
+					if fine then
 						keep, stop = try, past
 						break
 					end
 				end
 			end
+			allowed = allowed + (fine and extra or 0)
 			for i = first + 1, stop do
 				out[#out + 1] = keep[i]
 			end
@@ -886,7 +936,7 @@ local function choose(st, old, new, again)
 	end
 	local turn, zigzags, joints = crooked(old)
 	local t, z, j = crooked(out)
-	if t > turn + 0.001 or z > zigzags or j > joints then
+	if t > turn + allowed or z > zigzags or z + j > zigzags + joints then
 		return old
 	end
 	return out
@@ -1302,8 +1352,10 @@ def solid_roads(cells, zone_cells, nav):
 
 
 # The towns' streets. The road data changes in the towns marked decks (not Auberdine, where it moved the line nearer a
-# pier's edge); every town here takes its streets further out of the way (TOWN_STRETCH). Upstream knows a capital's only from the trails players were recorded walking, which count a third,
-# two thirds or whole by how many walked there, so the line wove between them. In town:
+# pier's edge). Streets are followed over at most ROAD_STRETCH times the plain walk, or the town's own stretch: from
+# Goldshire's east side to its west the street is 1.69 times as long. Upstream knows a capital's only from the trails
+# players were recorded walking, which count a third, two thirds or whole by how many walked there, so the line wove
+# between them. In town:
 #   - where the terrain itself has the paving painted (paved), the paint is the street and a trail beside it, over
 #     grass, counts a third. Elsewhere the trails are the streets and keep their levels, which holds a line to the middle
 #   - a deck over water (bridge, pier, canal walk) is whole road, unless its recorded trail already says how much
@@ -1316,7 +1368,7 @@ TOWNS = """
 	{ "Orgrimmar", 1, 1350, -4850, 2100, -4100, decks = true },
 	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true, decks = true },
 	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true, decks = true },
-	{ "Goldshire", 0, -9720, -220, -9200, 300 },
+	{ "Goldshire", 0, -9720, -220, -9200, 300, stretch = 1.75 },
 	{ "Lakeshire", 0, -9560, -2510, -9040, -1990, decks = true },
 	{ "Astranaar", 1, 2530, -610, 3050, -90, decks = true },
 	{ "Auberdine", 1, 6130, 260, 6650, 780 },

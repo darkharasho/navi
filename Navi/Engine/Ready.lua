@@ -428,7 +428,6 @@ function Engine.LongSwims(on)
 	ns.TravelPolicyChanged()
 end
 
-
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 Engine.Usable = Usable
 

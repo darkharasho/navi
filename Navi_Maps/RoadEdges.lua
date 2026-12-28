@@ -1123,7 +1123,7 @@ ns.Towns = {
 	{ "Orgrimmar", 1, 1350, -4850, 2100, -4100, decks = true },
 	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true, decks = true },
 	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true, decks = true },
-	{ "Goldshire", 0, -9720, -220, -9200, 300 },
+	{ "Goldshire", 0, -9720, -220, -9200, 300, stretch = 1.75 },
 	{ "Lakeshire", 0, -9560, -2510, -9040, -1990, decks = true },
 	{ "Astranaar", 1, 2530, -610, 3050, -90, decks = true },
 	{ "Auberdine", 1, 6130, 260, 6650, 780 },
