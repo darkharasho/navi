@@ -39,6 +39,8 @@ local FLOOR = 4 -- yards the terrain may be from the walking height and still be
 local STEEP = 1.5 -- yards a yard, more than can be walked up or down
 local CLIFF = 2 -- yards a yard, more than the terrain or the line under the player rises without a cliff
 local HALF = 4 -- yards, half a cell of the walking map
+local DIP = 12 -- yards along the path that a dip between its cells may be long
+local ASLANT = 0.75 -- yards a yard the ground may fall to a side in one
 local APART = 2 -- yards: where the terrain leaves the walking floor, it is left until this near it again
 local DECODE = 0.5 -- seconds the line waits for the walking map to be decoded
 local ARRIVE = 0.5 -- seconds the line takes to reach the heights of a walking map that came late
@@ -55,6 +57,7 @@ local LEAD = 30 -- yards past the end of the line that heights are kept ready
 local KEEP = 5 -- samples behind the player that heights start from
 local SIDE = 0.55 -- yards either side of the middle where the ground's slope across the line is taken
 local BY = 8 -- yards off the line within which the feet go by what it does there
+local ON = 1 -- yards off it within which the player is on the line
 local MOST, EASE = 0.15, 4 -- yards the feet move in a frame at most, and a second while settling on a new height
 local LEFT = 10 -- yards between frames that are a jump, not a walk
 local AWAY = 0.5 -- seconds without a frame after which the feet start over
@@ -216,7 +219,7 @@ end
 local function Meet(leg, map, followed)
 	local floors, z = path.floors, path.z
 	if not (Engine and Engine.Floor and leg.toZ and leg.fromZ) then return end
-	if not followed or abs(followed - leg.toZ) <= FLOOR then return end
+	if not followed or abs(followed - leg.toZ) <= APART then return end
 	local from = leg.toZ
 	for i = leg.last, leg.first, -1 do
 		local height, pending = Engine.Floor(map, path.x[i], path.y[i], from, FLOOR)
@@ -235,16 +238,63 @@ local function Parted(i, beside)
 	if not (t and height) then return false end
 	local gap = abs(t - height)
 	if beside and gap > APART then return true end
-	local before = i > path.stretch[i].start and path.terrain[i - 1]
-	local slope = min(1, max(abs(path.across[i] or 0), before and abs(t - before) or 0))
 	if gap <= FLOOR then return false end
-	-- what the floor changes by here: between the cells around the spot, and along the path for half a cell either way
-	local change = path.rise[i] or 0
-	for k = max(path.lo, path.stretch[i].start, i - HALF), min(path.filled, path.stretch[i].stop, i + HALF) do
-		local other = path.floors[k]
-		if other then change = max(change, abs(other - height)) end
+	-- what the floor changes by here, between the cells around the spot, and the steepest the ground is, both along the
+	-- path for half a cell either way
+	local start, change, slope = path.stretch[i].start, path.rise[i] or 0, 0
+	for k = max(path.lo, start, i - HALF), min(path.filled, path.stretch[i].stop, i + HALF) do
+		local floored, here, before = path.floors[k], path.terrain[k], k > start and path.terrain[k - 1]
+		if floored then change = max(change, abs(floored - height)) end
+		slope = max(slope, abs(path.across[k] or 0), here and before and abs(here - before) or 0)
 	end
-	return gap > FLOOR + min(HALF * slope, change / 2)
+	return gap > FLOOR + min(HALF * min(STEEP, slope), change)
+end
+
+-- A dip in the ground too short for the walking map's cells to show: the terrain leaves the floor and is back at it
+-- within a cell and a half, and can be walked all the way. Not where it falls away to a side as well: there the walk
+-- may be along the edge. Gives the first sample changed.
+local function Dips(leg)
+	local far, t, arc, from = path.far, path.terrain, path.arc, leg.first
+	local start = max(path.lo, path.stretch[leg.first].start)
+	local first = leg.first
+	while first > start and far[first - 1] do first = first - 1 end
+	while first <= leg.last do
+		local last = first
+		if far[first] then
+			while last < leg.last and far[last + 1] do last = last + 1 end
+			if first > start and last < leg.last and arc[last + 1] - arc[first] <= DIP then
+				local walked = true
+				for k = max(start + 1, first - HALF), min(leg.last, last + HALF) do
+					walked = walked and t[k] and t[k - 1] and abs(t[k] - t[k - 1]) <= STEEP
+						and (not far[k] or abs(path.across[k]) <= ASLANT)
+				end
+				if walked then
+					for k = first, last do far[k] = false end
+					from = min(from, first)
+				end
+			end
+		end
+		first = last + 1
+	end
+	return from
+end
+
+-- The other way round: terrain that is at the floor's height for a few yards only, on its way past it too steeply to
+-- be walked, as over the mouth of a cave. Gives the first sample changed.
+local function Passes(leg)
+	local far, t, from, first, steep = path.far, path.terrain, leg.first, nil, false
+	for k = max(path.lo, path.stretch[leg.first].start, leg.first - HALF), leg.last do
+		if far[k] then
+			if first and steep and k - first <= HALF then
+				for j = first, k - 1 do far[j] = true end
+				from = min(from, first)
+			end
+			first, steep = k + 1, false
+		elseif first and t[k] and t[k - 1] and abs(t[k] - t[k - 1]) > STEEP then
+			steep = true
+		end
+	end
+	return from
 end
 
 -- the height drawn at off the terrain: the straight line between the route's points, and the walking floor where
@@ -273,6 +323,8 @@ local function Level(leg)
 			break
 		end
 	end
+	from = min(from, Dips(leg))
+	from = min(from, Passes(leg))
 	local walked = not parted and Walked(leg, map)
 	for i = from, leg.last do
 		local before = i > path.lo and i > path.stretch[i].start and ground[i - 1] or nil
@@ -432,14 +484,16 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 			and abs(terrain - line) <= FLOOR + distance -- a slope may part them, a bridge more than that
 			-- a walk far from the terrain is another floor, unless the walking map says the same under the line itself:
 			-- on a steep slope its cells are that far out
-			and (not walk or Near(terrain, walk)
+			and (not walk or abs(terrain - walk) <= SLACK
 				or (path.floors[segment] and abs(walk - path.floors[segment]) <= FLOOR))
 		-- the line is off the terrain here, on a floor the player may well be on: the feet stay with it
 		deck = path.ground and b and distance <= BY and path.terrain[segment]
 			and not (path.on[segment] and path.on[segment + 1])
 			-- where the walk has the floor the line is leaving, the feet leave it with the line
 			and (not walk or abs(line - walk) <= FLOOR
-				or (path.floors[segment] and abs(walk - path.floors[segment]) <= FLOOR))
+				or (path.floors[segment] and abs(walk - path.floors[segment]) <= FLOOR)
+				-- the walking map's step down from a floor the feet are on with the line, where the line has none
+				or (feetSource == "line" and distance <= ON and line > walk and line - walk <= 2 * FLOOR))
 	else
 		-- the line is not worked out this far yet: the route's own height says which floor
 		local a = path.z[segment]

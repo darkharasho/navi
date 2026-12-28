@@ -52,7 +52,9 @@ local ROUTES = {
 	south = { 1, { 6402, 490 }, { 5900, 480 }, open = true }, -- Auberdine, down the coast
 	-- Auberdine, over the river bridge and the hills
 	north = { 1, { 6402, 490 }, { 6900, 300 }, open = true, bridge = { 6425, 6450, 420, 446 } },
-	elwynn = { 0, { -8833, 628 }, { -9464, 62 } }, -- out of Stormwind, over its bridge, to Goldshire
+	-- out of Stormwind, over its bridge, to Goldshire. The outer end of the bridge is a level deck at 93.1 (measured in
+	-- the game's own model of it), and the terrain just under it is not what one stands on there.
+	elwynn = { 0, { -8833, 628 }, { -9464, 62 }, bridge = { -9076, -9031, 400, 470, deck = 93.1 } },
 }
 local paths
 
@@ -130,11 +132,12 @@ local function stroll(name, side, each)
 	client.mouse.right = true
 	client.camera.pitch, client.camera.zoom, client.camera.pivot = 0.35, 12, 1.8
 
-	-- the ground truly under a spot, and whether it is terrain
+	-- the ground truly under a spot, and whether it is terrain (or a deck of known height)
 	local bridge = ROUTES[name].bridge
 	local function ground(x, y)
 		local terrain = Terrain.Height(map, x, y)
 		local over = bridge and x > bridge[1] and x < bridge[2] and y > bridge[3] and y < bridge[4]
+		if over and bridge.deck then return bridge.deck, "deck" end
 		if open and not over then return terrain, true end
 		local route = routeHeight(path, x, y)
 		if terrain and abs(terrain - route) <= 4 then return terrain, true end
@@ -154,7 +157,7 @@ local function stroll(name, side, each)
 	end
 	state.View = View
 
-	local truth
+	local truth, kind
 	local driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", function(_, dt)
 		local usable = Camera.Update(dt)
@@ -164,7 +167,7 @@ local function stroll(name, side, each)
 		Line.Draw(p.x, p.y, walk, GetTime())
 		drawing = false
 		if usable and truth then
-			state.truth, state.walk = truth, walk
+			state.truth, state.kind, state.walk = truth, kind, walk
 			each(state)
 		end
 	end)
@@ -185,7 +188,7 @@ local function stroll(name, side, each)
 			heading = heading + max(-0.05, min(0.05, (want - heading + math.pi) % (2 * math.pi) - math.pi))
 			p.facing, client.camera.yaw = heading, heading
 			p.x, p.y = north - math.sin(heading) * side, west + math.cos(heading) * side
-			truth = ground(p.x, p.y)
+			truth, kind = ground(p.x, p.y)
 			client.step(1)
 		end
 	end
@@ -197,8 +200,9 @@ for _, name in ipairs({ "south", "north", "elwynn" }) do
 		local last, lastTruth
 		stroll(name, 0, function(state)
 			local truth, feet, walk = state.truth, Line.feet, state.walk
-			-- open ground: the walking map agrees that this is the floor
-			if walk and abs(walk - truth) <= 4 then off[#off + 1] = abs(feet - truth) end
+			-- open ground: the walking map agrees that this is the floor. A deck's height the feet know only as well as
+			-- the walking map does, which the specs on decks below hold them to.
+			if state.kind ~= "deck" and walk and abs(walk - truth) <= 4 then off[#off + 1] = abs(feet - truth) end
 			-- on a real cliff the ground itself moves faster than the limit
 if last and abs(truth - lastTruth) <= 0.15 then worst = max(worst, abs(feet - last)) end
 			last, lastTruth = feet, truth
@@ -534,6 +538,31 @@ for _, case in ipairs({
 	end)
 end
 
+for _, case in ipairs({
+	-- open ground, but a dip ten yards wide that the walking map's cells of 8 yd run level over
+	{ "through a dip in the ground", function(ahead) return -max(0, 6.5 - 1.3 * abs(ahead - 100)) end, nil },
+	-- the terrain comes up from 8 yd under a floor and goes on up over it, as at the mouth of a cave
+	{ "into the mouth of a cave", function(ahead) return max(-8, min(30, 2.5 * (ahead - 100))) end, 0,
+		function(ahead) return ahead > 92 and ahead < 108 and 2 or 0 end }, -- as near as the walking map has it
+}) do
+	test(case[1] .. " the line keeps to the ground walked on", function()
+		local line, seen = made(case[2], case[4] or function() return 0 end)
+		line.SetPath(straight({ { 0, 0 }, { 200, 0 } }), 1)
+		local worst = 0
+		for frame = 1, 60 do
+			for i = #seen, 1, -1 do seen[i] = nil end
+			line.Draw(-9000 + 60 + frame / 60, 100, 0, frame / 60)
+			if frame > 30 then
+				for i = 1, #seen, 2 do
+					worst = max(worst, abs(seen[i][2] + line.feet - (case[3] or case[2](seen[i][1]))))
+				end
+			end
+		end
+		print(string.format("     worst %.2f yd", worst))
+		assert(worst <= 1, "line " .. worst .. " yd off the ground")
+	end)
+end
+
 -- yards from a height to the nearest floor the walking map has in the four cells round a spot
 local function offFloor(map, x, y, h)
 	local st = ns.PathGrid.State(map)
@@ -791,7 +820,6 @@ end
 -- a level floor over sloping ground, where the line used to go under it
 for _, r in ipairs({
 	{ "Talondeep", 1, { 1985, -522 }, { 2071, -436 }, { 2028, -479 }, deck = 110, within = 4 },
-	{ "a Redridge bridge", 0, { -9274, -2994 }, { -9194, -3074 }, { -9234, -3034 }, deck = 110, within = 6 },
 	-- along the top of the Loch dam: the planner does not start a walk up there
 	{ "the Loch dam", 0, { -4798, -3110 }, { -4846, -3140 }, { -4824, -3144 }, deck = 310, within = 0.5,
 		path = { { map = 0, x = -4806, y = -3144, z = 310 }, { map = 0, x = -4846, y = -3144, z = 310 } } },
@@ -804,6 +832,24 @@ for _, r in ipairs({
 		assert(least >= r.deck - 4, "line at " .. least .. " under a deck at " .. r.deck)
 	end)
 end
+
+-- A hillside in Redridge, 110 yd high at its top and 100 at its foot 12 yd on, which the walking map has as two levels.
+-- It was taken for a deck here, and the line held to 106 or more; the game's models have nothing there but the terrain.
+-- The planner takes the road round it now: the way over it is the one it gave before roads were preferred.
+test("the line keeps to the ground down a Redridge hillside", function()
+	local path = {}
+	for i, q in ipairs({ { -9274, -2994, 118 }, { -9277.6, -2997, 118 }, { -9253.7, -3020.9, 112 },
+		{ -9237.8, -3036.8, 110 }, { -9229.9, -3044.8, 102 }, { -9221.9, -3052.7, 102 }, { -9210.3, -3060.6, 102 },
+		{ -9206, -3060.7, 100 }, { -9198, -3068.7, 98 }, { -9190, -3076.6, 98 }, { -9194, -3074, 98 } }) do
+		path[i] = { map = 0, x = q[1], y = q[2], z = q[3] }
+	end
+	local worst = 0
+	for _, q in ipairs(near_spot(0, path, { -9194, -3074 }, -9234, -3034, 12)) do
+		worst = max(worst, abs(q.h - Terrain.Height(0, q.x, q.y)))
+	end
+	print(string.format("     %.2f yd from the ground at most", worst))
+	assert(worst <= 0.5, "line " .. worst .. " yd from the ground")
+end)
 
 -- a bridge over flat ground, with a walking map that is not decoded until some seconds in
 for _, late in ipairs({ 0.3, 3, 10 }) do
@@ -926,8 +972,9 @@ end)
 
 ---------------------------------------------------------------- underground
 -- Walks a route indoors on foot, its height the player's floor, and gives the most the line is drawn above and below
--- the route, and the most the feet are from it.
-local function indoors(map, path)
+-- the route, and the most the feet are from it. Where x is under outside, it is the terrain they are measured from.
+local function indoors(map, path, outside)
+	local function under(x, y, z) return outside and x < outside and Terrain.Height(map, x, y) or z end
 	start()
 	local p = client.player
 	p.map, p.x, p.y = map, path[1].x, path[1].y
@@ -956,11 +1003,12 @@ local function indoors(map, path)
 		seen = {}
 		Line.Draw(x, y, Engine.Feet(map, x, y), GetTime())
 		if #seen > 0 then
-			feet = max(feet, abs(Line.feet - z))
+			feet = max(feet, abs(Line.feet - under(x, y, z)))
 			if frame % 15 == 0 then
 				-- each section is its middle, then a yard to its left
 				for i = 1, #seen, 2 do
-					local by = seen[i][3] + Line.feet - routeHeight(path, seen[i][1], seen[i][2])
+					local sx, sy = seen[i][1], seen[i][2]
+					local by = seen[i][3] + Line.feet - under(sx, sy, routeHeight(path, sx, sy))
 					above, below = max(above, by), max(below, -by)
 				end
 			end
@@ -1013,14 +1061,16 @@ end)
 local INDOORS = {
 	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 6, feet = 6 },
 	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 11, feet = 23 },
-	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, feet = 6 },
+	-- West of x 1420 it is out of the tunnel, over knolls 4 to 6 yd high that the walking map, and so the route, runs
+	-- level through. The game's models have no floor there but the terrain: that is what the line has to be on.
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, feet = 6, outside = 1420 },
 	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 2, feet = 6 },
 	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 5, feet = 7 },
 }
 for _, r in ipairs(INDOORS) do
 	test("the line and feet stay on the player's floor in " .. r[1], function()
 		swimming()
-		local above, below, feet = indoors(r[2], walking(r[2], r[3], r[4]))
+		local above, below, feet = indoors(r[2], walking(r[2], r[3], r[4]), r.outside)
 		print(string.format("     line %.1f above and %.1f below the route at most, feet %.1f from it", above, below, feet))
 		assert(above <= r.above, "line " .. above .. " yd above the route")
 		assert(feet <= r.feet, "feet " .. feet .. " yd from the route")
