@@ -36,6 +36,7 @@ local swimCost, longSwims = ns.PlanContext.SwimCost, false
 function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
 
 ns.Init(function()
+	if type(NaviDB) ~= "table" then NaviDB = nil end -- a damaged save: everything falls back to its default
 	ns.db.followRoads = not (NaviDB and NaviDB.preferRoads == false)
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value

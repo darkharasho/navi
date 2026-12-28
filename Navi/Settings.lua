@@ -3,6 +3,8 @@ local _, Navi = ...
 
 local Engine, Line, Camera, Map = Navi.Engine, Navi.Line, Navi.Camera, Navi.Map
 
+local ASIDE = 200 -- how far right of the middle the panel opens, clear of the line ahead of the character
+
 local DEFAULTS = {
 	preferRoads = true, -- saved as NaviDB.preferRoads, which the engine reads; the rest in NaviDB.settings
 	lineColor = { Line.BLUE[1], Line.BLUE[2], Line.BLUE[3] },
@@ -119,6 +121,25 @@ local function Checkbox(key, words, tip, y)
 	controls[key] = function() box:SetChecked(Settings.Get(key)) end
 end
 
+local pickerHooked, pickerMoved
+
+-- The game's picker opens in the middle, over the line it is colouring: it goes under the panel, and back to its own
+-- place when it closes.
+local function MovePicker()
+	if not pickerHooked then
+		pickerHooked = true
+		ColorPickerFrame:HookScript("OnHide", function(self)
+			if not pickerMoved then return end
+			pickerMoved = false
+			self:ClearAllPoints()
+			self:SetPoint("CENTER")
+		end)
+	end
+	pickerMoved = true
+	ColorPickerFrame:ClearAllPoints()
+	ColorPickerFrame:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
+end
+
 local function PickColour()
 	local before = Settings.Get("lineColor")
 	ColorPickerFrame:SetupColorPickerAndShow({
@@ -129,6 +150,7 @@ local function PickColour()
 		end,
 		cancelFunc = function() Settings.Set("lineColor", before) end,
 	})
+	MovePicker()
 end
 
 local function Swatch(y)
@@ -188,7 +210,7 @@ local function Restore()
 		if ok then return end
 	end
 	panel:ClearAllPoints()
-	panel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	panel:SetPoint("LEFT", UIParent, "CENTER", ASIDE, 0)
 end
 
 local function Build()
@@ -235,17 +257,28 @@ function Settings.Toggle()
 end
 
 ---------------------------------------------------------------- the game
+-- at login lockdown may not yet be in force after a reload in a fight
+local function Fighting()
+	if InCombatLockdown() then return true end
+	local fights = UnitAffectingCombat("player")
+	return Usable(fights) and fights and true or false
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", function(_, event)
-	if event ~= "PLAYER_LOGIN" then
+	if event == "PLAYER_ENTERING_WORLD" then
+		fighting = Fighting()
+		return Combat()
+	elseif event ~= "PLAYER_LOGIN" then
 		-- lockdown does not yet say so when the event does
 		fighting = event == "PLAYER_REGEN_DISABLED"
 		return Combat()
 	end
-	fighting = InCombatLockdown() and true or false
+	fighting = Fighting()
 	for _, key in ipairs(ORDER) do
 		if APPLY[key] then
 			local ok, problem = pcall(APPLY[key])
