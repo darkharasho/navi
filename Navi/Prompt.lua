@@ -11,7 +11,7 @@ local PULSE = 0.8 -- seconds the glow lasts
 local LOOK = 0.2 -- seconds between looks at how far off the stop is
 local TOP = -48 -- above the game's red errors (from -122) and the name of a new zone (from about -170)
 local LEAST, MOST = 300, 560 -- the card's width
-local ACCENT, PAD, GAP, ICON, FAR = 4, 12, 12, 40, 80 -- FAR: the width kept for the distance
+local ACCENT, PAD, GAP, ICON, FAR = 4, 12, 12, 40, 112 -- FAR: the width kept for the distance
 local NEAR = 8 -- yards within which the distance says nothing
 local TRAM = 369 -- no distances in the Deeprun Tram, which has no map
 local CALM, ALARM = { 0.04, 0.05, 0.07, 0.82 }, { 0.3, 0.13, 0.02, 0.88 } -- the panel
@@ -53,6 +53,7 @@ detail:SetTextColor(0.8, 0.82, 0.86)
 local distance = Text("GameFontNormalLarge", 20, "RIGHT")
 distance:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
 distance:SetWidth(FAR)
+distance:SetWordWrap(false)
 distance:SetTextColor(1, 1, 1)
 distance:Hide()
 
