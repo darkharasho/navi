@@ -9,10 +9,12 @@ local DEFAULTS = {
 	opacity = 100, -- percent
 	thickness = 100, -- percent
 	hideInCombat = false,
+	minimap = true,
 	friendOfFishes = false,
 }
 local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
-local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "friendOfFishes" }
+local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
+	"friendOfFishes" }
 
 local Settings = {}
 Navi.Settings = Settings
@@ -66,6 +68,7 @@ local APPLY = {
 	opacity = function() Line.opacity = Settings.Get("opacity") / 100 end,
 	thickness = function() Line.thickness = Settings.Get("thickness") / 100 end,
 	hideInCombat = Combat,
+	minimap = function() Navi.Minimap.Refresh() end,
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
 }
 
@@ -194,7 +197,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 296)
+	panel:SetSize(240, 324)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -210,11 +213,12 @@ local function Build()
 	Slider("opacity", "Opacity", -112)
 	Slider("thickness", "Thickness", -156)
 	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
-	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -214)
+	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -256)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -284)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

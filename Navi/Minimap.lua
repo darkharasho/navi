@@ -25,8 +25,9 @@ Small.frame = frame
 
 local edges, cores, used, shown = {}, {}, 0, 0
 local since = 0
--- yards along the path to each of its points, as the ground line counts them
-local measured, along = nil, {}
+-- yards along the path to each of its points, as the ground line counts them, and the last point of each one's
+-- unbroken run on a continent
+local measured, along, ends = nil, {}, {}
 -- what the drawing was made from
 local drawn = {}
 -- this drawing: the player, the turn, pixels a yard, and the half size of the face and whether it is square
@@ -145,14 +146,31 @@ local function Measure(path)
 		if q and q.map == p.map then length = length + sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2) end
 		along[i] = length
 	end
+	for i = #path, 1, -1 do
+		local q = path[i + 1]
+		ends[i] = q and q.map == path[i].map and ends[i + 1] or i
+	end
+end
+
+-- The next segment (by its far point) that may be in view after one ending `far` yards out of reach: the walk cannot
+-- get back within it in fewer yards.
+local function Onward(i, far)
+	local low, high, limit = i + 1, ends[i] + 1, along[i] + far
+	while low < high do
+		local middle = math.floor((low + high) / 2)
+		if along[middle] < limit then low = middle + 1 else high = middle end
+	end
+	return low
 end
 
 -- the walk from `at` yards along it, the first piece starting at the player
 local function Walk(path, map, at, reach)
 	local started = false
 	local xLow, xHigh, yLow, yHigh = px - reach, px + reach, py - reach, py + reach
-	for i = 2, #path do
+	local i = 2
+	while i <= #path do
 		local p, q = path[i - 1], path[i]
+		local after = i + 1
 		if p.map == map and q.map == map and along[i] > at then
 			local x, y = p.x, p.y
 			if along[i - 1] < at then
@@ -168,7 +186,10 @@ local function Walk(path, map, at, reach)
 				local x1, y1 = Place(x, y)
 				Segment(x1, y1, Place(q.x, q.y))
 			end
+			local far = max(abs(q.x - px), abs(q.y - py)) - reach
+			if far > 0 then after = Onward(i, far) end
 		end
+		i = after
 	end
 end
 
@@ -255,13 +276,9 @@ local function OnUpdate(_, elapsed)
 	if not ok then Navi.Fail("minimap", problem) end
 end
 
-local function On()
-	local settings = NaviDB and NaviDB.settings
-	return not settings or settings.minimap ~= false
-end
-
-local function Refresh()
-	if On() and DRAWN[Trip.Snapshot().state] then
+-- takes the drawing up or down with the trip and the player's switch
+function Small.Refresh()
+	if Navi.Settings.Get("minimap") and DRAWN[Trip.Snapshot().state] then
 		since = EVERY -- drawn on the next frame
 		frame:SetScript("OnUpdate", OnUpdate)
 	else
@@ -270,11 +287,4 @@ local function Refresh()
 	end
 end
 
-function Small.Show(on)
-	NaviDB = NaviDB or {}
-	NaviDB.settings = NaviDB.settings or {}
-	NaviDB.settings.minimap = on and true or false
-	Refresh()
-end
-
-Trip.OnChange(Refresh)
+Trip.OnChange(Small.Refresh)

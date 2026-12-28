@@ -228,6 +228,11 @@ function Region:SetFrameStrata(strata) self.strata = strata end
 function Region:EnableMouse(on) self.mouse = on end
 function Region:SetText(text) self.text = text end
 function Region:GetText() return self.text end
+-- what a minimap button is set up with
+function Region:RegisterForClicks() end
+function Region:RegisterForDrag() end
+function Region:SetHighlightTexture() end
+function Region:SetTexCoord() end
 
 local function New(parent)
 	return setmetatable({ parent = parent, scripts = {}, events = {}, shown = true, alpha = 1 }, Region)

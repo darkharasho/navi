@@ -171,6 +171,23 @@ case("the walk lies where it is at every zoom, turned and not, round and square"
 	end
 end)
 
+-- the far parts of a path are passed over in one go, which must not lose where it comes back
+case("a path of many points that leaves and comes back is all there", function()
+	local list = { { 0, 0 } }
+	for i = 2, #LONG do
+		local a, b = LONG[i - 1], LONG[i]
+		local n = math.ceil(sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2) / 7)
+		for k = 1, n do list[#list + 1] = { a[1] + (b[1] - a[1]) * k / n, a[2] + (b[2] - a[2]) * k / n } end
+	end
+	local leg = walk(list)
+	go({ leg })
+	for _, radius in ipairs({ 33, 100, 233 }) do
+		client.viewRadius = radius
+		run(0.1)
+		matches(leg.walkPoints, "radius " .. radius)
+	end
+end)
+
 case("a square face is filled into its corners, a round one is not", function()
 	go({ walk({ { 0, 0 }, { 500, -500 } }) })
 	local function farthest()
@@ -340,13 +357,13 @@ end)
 case("the switch is on unless turned off, and is saved", function()
 	go({ walk({ { 0, 0 }, { 50, 0 } }) })
 	here("default")
-	Small.Show(false)
+	Navi.Settings.Set("minimap", false)
 	gone("off")
 	assert(NaviDB.settings.minimap == false, "not saved")
 	Trip.Cancel()
 	go({ walk({ { 0, 0 }, { 50, 0 } }) })
 	gone("still off")
-	Small.Show(true)
+	Navi.Settings.Set("minimap", true)
 	run(0.1)
 	here("on")
 	assert(NaviDB.settings.minimap == true)

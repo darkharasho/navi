@@ -15,8 +15,9 @@ The line is drawn over the picture, so it does not hide behind buildings, trees 
 
 Click the Navi button on the minimap, or type `/navi settings`. Drag the button to move it round the minimap.
 
-You can have it prefer roads, pick the line's color, opacity and thickness, hide the line while you're fighting, and,
-as a Friend of Fishes, be sent on long swims when they're quicker. **Reset** puts all of these back.
+You can have it prefer roads, pick the line's color, opacity and thickness, hide the line on the ground while you're
+fighting, show your route on the minimap or not, and, as a Friend of Fishes, be sent on long swims when they're
+quicker. **Reset** puts all of these back.
 
 ## Installing
 
