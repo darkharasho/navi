@@ -191,7 +191,7 @@ local function dims()
 end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
-	hideInCombat = false, friendOfFishes = false }
+	hideInCombat = false, minimap = true, friendOfFishes = false }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -220,6 +220,7 @@ case("the panel: words, order, tooltips, defaults", function()
 	local tips = {
 		{ "Prefer roads", "Follow roads where they go your way, even if it's a bit longer.", true },
 		{ "Hide in combat", "Hides the line while you're fighting.", false },
+		{ "Show on minimap", "Shows your route on the minimap too.", true },
 		{ "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", false },
 	}
 	for _, t in ipairs(tips) do
@@ -233,7 +234,8 @@ case("the panel: words, order, tooltips, defaults", function()
 	is(table.concat({ opacity.low, opacity.high, opacity.value, thickness.low, thickness.high, thickness.value }, " "),
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
-		control("CheckButton", "Hide in combat"), control("CheckButton", "Friend of Fishes"), control("Button", "Reset") }
+		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"),
+		control("CheckButton", "Friend of Fishes"), control("Button", "Reset") }
 	for i, c in ipairs(order) do
 		is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)
 		is(c.point[2], p, "anchored to the panel " .. i)
@@ -286,8 +288,9 @@ case("every setting is saved through a reload", function()
 	Settings.Set("opacity", 40)
 	Settings.Set("thickness", 200)
 	Settings.Set("hideInCombat", true)
+	Settings.Set("minimap", false)
 	Settings.Set("friendOfFishes", true)
-	is(table.concat(heard, " "), "preferRoads lineColor opacity thickness hideInCombat friendOfFishes")
+	is(table.concat(heard, " "), "preferRoads lineColor opacity thickness hideInCombat minimap friendOfFishes")
 	is(NaviDB.preferRoads, false)
 	is(NaviDB.settings.preferRoads, nil, "one record of roads")
 	session(NaviDB, true)
@@ -298,6 +301,8 @@ case("every setting is saved through a reload", function()
 	near(Line.opacity, 0.4)
 	near(Line.thickness, 2)
 	is(Settings.Get("friendOfFishes"), true)
+	is(Settings.Get("minimap"), false)
+	is(control("CheckButton", "Show on minimap"):GetChecked(), false)
 	assert(NaviPathData.ns.PlanContext.SwimCost() < 3, "swim price")
 	is(Camera.overlay:GetAlpha(), 0, "reloaded in a fight")
 	is(control("CheckButton", "Prefer roads"):GetChecked(), false)
@@ -306,7 +311,7 @@ end)
 
 case("damaged saves fall back to the defaults", function()
 	for _, settings in ipairs({ "nonsense", 7, {}, { lineColor = { 1, "x", 0 }, opacity = 5, thickness = 0 / 0,
-		hideInCombat = "yes", friendOfFishes = 1 }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
+		hideInCombat = "yes", friendOfFishes = 1, minimap = 0 }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
 		session({ settings = settings, preferRoads = "no", button = "x", panel = { "x" } })
 		defaults()
 		near(Line.BLUE[2], 0.65)
@@ -439,6 +444,45 @@ case("hide in combat, in every order", function()
 	is(shown(), 1)
 	assert(Camera.overlay:IsShown() and #quads() > 20, "the line did not come back")
 	assert(Navi.Trip.Active(), "routing")
+end)
+
+local function minimapLines()
+	local n = 0
+	for _, line in ipairs(Navi.Minimap.frame.lines or {}) do
+		if line:IsShown() then n = n + 1 end
+	end
+	return n
+end
+
+case("Show on minimap takes the minimap's route away and back at once, and Reset turns it on", function()
+	session()
+	walk()
+	client.step(3)
+	assert(minimapLines() > 0, "no line on the minimap")
+	tick("Show on minimap")
+	is(minimapLines(), 0, "off")
+	assert(#quads() > 20, "the ground line went with it")
+	client.step(60)
+	is(minimapLines(), 0, "stays off")
+	tick("Show on minimap")
+	client.step(1)
+	assert(minimapLines() > 0, "not back")
+	tick("Show on minimap")
+	click(control("Button", "Reset"))
+	client.step(1)
+	assert(minimapLines() > 0, "Reset did not bring it back")
+	is(control("CheckButton", "Show on minimap"):GetChecked(), true)
+end)
+
+case("hide in combat leaves the minimap's route", function()
+	session()
+	walk()
+	tick("Hide in combat")
+	fight(true)
+	client.step(5)
+	is(Camera.overlay:GetAlpha(), 0)
+	assert(minimapLines() > 0, "the minimap's line went too")
+	is(Navi.Minimap.frame:GetAlpha(), 1)
 end)
 
 case("changing roads or swims plans again, and an unchanged one does not", function()
