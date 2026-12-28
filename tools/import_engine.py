@@ -1323,8 +1323,10 @@ local function start(job)
 \tend
 \tlocal stuck, known = {}, {}
 \tlocal function dress(walk)
+\t\tlocal plain, before
 \t\tif ns.Climb then
-\t\t\twalk = ns.Climb.Mend(st, walk, false, known)
+\t\t\twalk, before = ns.Climb.Mend(st, walk, false, known)
+\t\t\tplain = walk
 \t\tend
 \t\tlocal middle = Path.centring ~= false and middleOf(walk, {})
 \t\tif Path.rounding ~= false then
@@ -1335,6 +1337,9 @@ local function start(job)
 \t\tend
 \t\tif ns.Climb then
 \t\t\twalk, stuck = ns.Climb.Mend(st, walk, true, known)
+\t\t\tif #stuck > #before then -- made worse by rounding it or moving it to the middle
+\t\t\t\twalk, stuck = ns.Climb.Mend(st, plain, true, known)
+\t\t\tend
 \t\tend
 \t\twalk.wet = wetYards
 \t\treturn walk
@@ -1355,7 +1360,7 @@ local function start(job)
 \t\tif news and job.tries < 8 and job.same < 3 then
 \t\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 \t\tend
-\t\tpoints, cost = job.best.points, job.best.cost
+\t\tpoints, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 \tend
 \tif job then
 \t\tjob.best, job.tries, job.same = nil, nil, nil
@@ -1713,6 +1718,25 @@ local function roadChoice(choice, real, factor, basis)
 end
 """,
          """"""),
+        ("""\t\tnodes = taken
+\t\tlocal band = point.band
+""",
+         """\t\tnodes = taken
+\t\t-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one.
+\t\tlocal open = ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
+\t\tif open then
+\t\t\tlocal near = {}
+\t\t\tfor _, n in ipairs(nodes) do
+\t\t\t\tif abs(z[n + 1] - open) <= 4 then
+\t\t\t\t\tnear[#near + 1] = n
+\t\t\t\tend
+\t\t\tend
+\t\t\tif #near > 0 then
+\t\t\t\tnodes = near
+\t\t\tend
+\t\tend
+\t\tlocal band = point.band
+"""),
     ),
     # A long road walk can take seconds longer to find than a plain one. The first route shows the plain walk, and is
     # redrawn along the road when that one lands.

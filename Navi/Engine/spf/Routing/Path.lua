@@ -714,6 +714,19 @@ local function surfaces(st, k, node, point)
 			end
 		end
 		nodes = taken
+		-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one.
+		local open = ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
+		if open then
+			local near = {}
+			for _, n in ipairs(nodes) do
+				if abs(z[n + 1] - open) <= 4 then
+					near[#near + 1] = n
+				end
+			end
+			if #near > 0 then
+				nodes = near
+			end
+		end
 		local band = point.band
 		if band and ns.Band then
 			local inside = {}
@@ -2324,8 +2337,10 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	end
 	local stuck, known = {}, {}
 	local function dress(walk)
+		local plain, before
 		if ns.Climb then
-			walk = ns.Climb.Mend(st, walk, false, known)
+			walk, before = ns.Climb.Mend(st, walk, false, known)
+			plain = walk
 		end
 		local middle = Path.centring ~= false and middleOf(walk, {})
 		if Path.rounding ~= false then
@@ -2336,6 +2351,9 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		if ns.Climb then
 			walk, stuck = ns.Climb.Mend(st, walk, true, known)
+			if #stuck > #before then -- made worse by rounding it or moving it to the middle
+				walk, stuck = ns.Climb.Mend(st, plain, true, known)
+			end
 		end
 		walk.wet = wetYards
 		return walk
@@ -2356,7 +2374,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		if news and job.tries < 8 and job.same < 3 then
 			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 		end
-		points, cost = job.best.points, job.best.cost
+		points, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 	end
 	if job then
 		job.best, job.tries, job.same = nil, nil, nil

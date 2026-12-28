@@ -105,6 +105,7 @@ local function Learn(map, k, u, v, d)
 end
 
 ---------------------------------------------------------------- the ground under a line
+local ORIGIN = 32 * 1600 / 3 -- world x and y of the north-west corner of the first tile
 local FINE = 1600 / 3 / 512 -- yards between the points floors are known for
 local LOOK = FINE * 0.6 -- yards between the points of a line that are looked at
 local function tan(degrees) return math.tan(math.rad(degrees)) end
@@ -260,6 +261,16 @@ function Climb.Refuses(st, a, b)
 		return steep > MOST
 	end)
 	return no or before > 0 or state.f ~= nil and b.z ~= nil and b.z - state.f > 3.5
+end
+
+-- The height of a spot in the open: nil where there is a floor, or one may be missing.
+function Climb.Open(map, x, y)
+	if not Climb.Has(map) then return end
+	local i, j = floor((ORIGIN - x) / FINE + 0.5), floor((ORIGIN - y) / FINE + 0.5)
+	if Terrain.Unknown(map, i, j) then return end
+	local block = Terrain.Surfaces(map, floor(i / 32), floor(j / 32))
+	if block and block[i % 32 * 32 + j % 32 + 1] then return end
+	return Terrain.Height(map, x, y)
 end
 
 function Climb.Has(map) return NaviPathData.climbs ~= nil and NaviPathData.climbs[map] ~= nil and Terrain.Has(map) end
@@ -475,6 +486,7 @@ local function Pulled(st, way)
 	return out
 end
 
+local SHORT = 15 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
 
@@ -565,7 +577,7 @@ function Climb.Mend(st, line, stand, known)
 					end
 				end
 			end
-			if best and best[4] < (group.bad and WEIGHT[NO] or group.weight * 0.7) then
+			if best and best[4] < group.weight * 0.7 then
 				local way, from, to, new = best[1], best[2], best[3], {}
 				for i = 1, #line do
 					if along[i] < from - 0.05 then new[#new + 1] = line[i] end
@@ -576,7 +588,7 @@ function Climb.Mend(st, line, stand, known)
 				for i = 1, #line do
 					if along[i] > to + 0.05 then new[#new + 1] = line[i] end
 				end
-				line, mended = new, true
+				line, mended = new, best[4] < WEIGHT[NO]
 				along = Along(line)
 			end
 			known.lost[lost] = not mended or nil
@@ -599,6 +611,35 @@ function Climb.Mend(st, line, stand, known)
 		end
 	end
 	return line, stuck
+end
+
+-- A line whose last yards go up what nobody can climb, to a goal on a rock or a wall: it ends at the foot of that.
+function Climb.Short(st, line)
+	local troubles, feet, along = Climb.Check(st, line)
+	local cut
+	for i = #troubles, 1, -1 do
+		if along[#line] - troubles[i][1] > SHORT then break end
+		if troubles[i][2] == NO then cut = troubles[i][1] end
+	end
+	if not cut then return line end
+	local new, last = {}, nil
+	for i = 1, #line do
+		if along[i] >= cut - LOOK then break end
+		new[i], last = line[i], i
+	end
+	if not last then return line end
+	for i = #feet, 1, -1 do
+		local d, h = feet[i][1], feet[i][2]
+		if d < cut - LOOK and h then
+			if d > along[last] + 0.5 then
+				local a, b = line[last], line[last + 1]
+				local t = (d - along[last]) / (along[last + 1] - along[last])
+				new[last + 1] = { map = a.map, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = h }
+			end
+			break
+		end
+	end
+	return #new > 1 and new or line
 end
 
 -- Remembers the step of the walk P that a stuck place belongs to as one nobody can take. True where that is news.
