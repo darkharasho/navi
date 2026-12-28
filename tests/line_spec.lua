@@ -658,7 +658,7 @@ test("the line beyond the character fades behind their body, and only there", fu
 			for _, q in ipairs(all) do
 				local where = string.format("pitch %.2f zoom %d, %.1f yd on, %.0f px off the body", pitch, zoom, q.mid, q.off)
 				if q.off <= radius * 0.4 then
-					assert(q.share <= 0.15, where .. ": strength " .. q.share)
+					assert(q.share >= 0.25 - 1e-9 and q.share <= 0.4, where .. ": strength " .. q.share)
 					hidden = hidden + 1
 				elseif q.off >= radius * 1.7 + 6 then
 					assert(q.share >= 0.95, where .. ": strength " .. q.share)
@@ -713,7 +713,8 @@ test("turning the camera past the body neither flickers nor cuts a hard edge", f
 		end
 	end
 	print(string.format("     most change in a frame %.2f, faintest %.2f", worst, least))
-	assert(least < 0.1, "the body never covered the line")
+	assert(least < 0.4, "the body never covered the line")
+	assert(least >= 0.25 - 1e-9, "the line went out behind the body: " .. least)
 	assert(worst <= 0.25, "a change of " .. worst .. " in one frame")
 end)
 
