@@ -12,6 +12,7 @@ local ns = NaviPathData.ns
 local Terrain, Grid = Navi.Terrain, ns.PathGrid
 local floor, sqrt, abs, min, max, byte = math.floor, math.sqrt, math.abs, math.min, math.max, string.byte
 local locate, tick, DX, DY = Grid.locate, Grid.tick, Grid.DX, Grid.DY
+local pause = ns.Path.Checkpoint -- hands the frame back once its share is used up
 
 local Climb = {}
 ns.Climb = Climb
@@ -228,7 +229,7 @@ local function Follow(st, a, b, state, seen, bad)
 			state.plain = false
 		end
 		if seen then seen(t, state.f) end
-		if i % 8 == 0 then tick() end
+		if i % 8 == 0 then pause() end
 	end
 	-- They have to be where it is at its next point, whose height is one of the walking map's: up to 3 over a slope.
 	if state.f and bz and abs(bz - state.f) > (left and state.over >= 4 and 3 or 4) then
@@ -357,9 +358,37 @@ local function Walkable(st, x, y, h, own)
 	return false
 end
 
+-- What is known about points is kept by rows of them: one table for all of a long walk takes several ms to grow.
+local function Row(rows, i)
+	local row = rows[i]
+	if not row then
+		row = {}
+		rows[i] = row
+	end
+	return row
+end
+
+local SURE = 0.8 -- yards: a surface that near a height is the nearest, as surfaces are at least ROOM (Floors.lua) apart
+
+-- Terrain.Floor from height f at a point of the grid of half points, asked once for every surface.
+local function Floor(map, heights, i, j, f)
+	heights = Row(heights, i)
+	local key = j * 4
+	for slot = key, key + 2, 2 do
+		local h = heights[slot]
+		if h and abs(h - f) <= SURE then return h, heights[slot + 1] end
+	end
+	local h, _, own = Terrain.Floor(map, (i + 1) * FINE / 2, (j + 1) * FINE / 2, f, STAIR)
+	if h then
+		local slot = heights[key] and key + 2 or key
+		heights[slot], heights[slot + 1] = h, own
+	end
+	return h, own
+end
+
 -- The way on foot from one place to another, both { x, y, z }, inside a box: points a yard apart, or nil.
 local function Way(st, from, to, lowX, highX, lowY, highY, known)
-	local slopes, walkables, rails = known.slopes, known.walkables, known.rails
+	local slopes, walkables, rails, heights = known.slopes, known.walkables, known.rails, known.heights
 	local map = st.map
 	local I, J = floor(lowX / FINE), floor(lowY / FINE)
 	local across, down = math.ceil(highX / FINE) - I, math.ceil(highY / FINE) - J
@@ -374,6 +403,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known)
 	local cost, parent, done, high = { [start] = 0 }, {}, {}, { [start] = from.z }
 	Push(heap, 0, start)
 	local found
+	local n = 0
 	while heap.n > 0 do
 		local u = Pop(heap)
 		local q = floor(u / 64)
@@ -383,32 +413,32 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known)
 		end
 		if not done[u] then
 			done[u] = true
-			tick()
+			n = n + 1
+			if n % 4 == 0 then pause() end
 			local i, j, f = floor(q / down), q % down, high[u]
 			for d = 0, 7 do
 				local a, b = i + DX[d], j + DY[d]
 				if a >= 0 and b >= 0 and a < across and b < down then
 					local x, y = At(a, b)
 					local length = (d < 4 and 1 or 1.41422) * FINE
-					local h, _, own = Terrain.Floor(map, x, y, f, STAIR)
+					local h, own = Floor(map, heights, (I + a) * 2, (J + b) * 2, f)
 					local v = h and State(a * down + b, h)
 					if h and not done[v] and h - f > -3 then
 						local rise = h - f
-						local ground = slopes[(I + a) * 65536 + J + b]
+						local ground = Row(slopes, I + a)[J + b]
 						if not own and not ground then
 							ground = Slope(map, x, y, h)
-							slopes[(I + a) * 65536 + J + b] = ground
+							slopes[I + a][J + b] = ground
 						end
-						local id = ((I + a) * 65536 + J + b) * 64 + floor(h / 3) % 64
-						local walkable = walkables[id]
+						local id = (J + b) * 64 + floor(h / 3) % 64
+						local walkable = Row(walkables, I + a)[id]
 						if walkable == nil then
 							walkable = Walkable(st, x, y, h, own)
-							walkables[id] = walkable
+							walkables[I + a][id] = walkable
 						end
 						if walkable and d >= 4 and rise <= 0.9 then
 							-- the edge of a stair may lie between the two
-							local fromX, fromY = At(i, j)
-							local between = Terrain.Floor(map, (x + fromX) / 2, (y + fromY) / 2, f, STAIR)
+							local between = Floor(map, heights, (I + a) * 2 - DX[d], (J + b) * 2 - DY[d], f)
 							walkable = not between or between - f <= 1.05
 						elseif walkable and own and rise > 0.9 then
 							-- a slope, or one high step?
@@ -426,10 +456,10 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known)
 						if walkable and (own or rise <= max(LIP, RISE * length) and (ground <= STAND or rise < -0.7 * length)) then
 							local more = max(0, abs(rise) - 1.1 * length - 0.2) * (rise < 0 and 15 or 6)
 							if own then
-								local rail = rails[id]
+								local rail = Row(rails, I + a)[id]
 								if rail == nil then
 									rail = Ridge(map, x, y, h)
-									rails[id] = rail
+									rails[I + a][id] = rail
 								end
 								if rail then more = more + 4 * length end
 							else
@@ -476,8 +506,9 @@ local function Pulled(st, way)
 					break
 				end
 				f = h
+				if s % 8 == 0 then pause() end
 			end
-			tick()
+			pause()
 			if clear and abs(f - b.z) <= 1 then far, misses = j, 0 else misses = misses + 1 end
 		end
 		out[#out + 1] = way[far]
@@ -486,6 +517,7 @@ local function Pulled(st, way)
 	return out
 end
 
+local ENOUGH = 6 -- what may be wrong with a way (WEIGHT) that is taken without looking at wider ones
 local SHORT = 15 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
@@ -497,6 +529,7 @@ function Climb.Mend(st, line, stand, known)
 	if not Climb.Has(st.map) then return line, {} end
 	local stuck = {}
 	known.slopes, known.walkables, known.rails = known.slopes or {}, known.walkables or {}, known.rails or {}
+	known.heights = known.heights or {}
 	known.lost = known.lost or {}
 	local troubles, feet, along = Climb.Check(st, line)
 	local function spot(d)
@@ -550,8 +583,9 @@ function Climb.Mend(st, line, stand, known)
 		local x, y = spot(group.from)
 		local lost = floor(x) * 65536 + floor(y) -- nothing better was found there before
 		if group.weight > MOST and not known.lost[lost] then
-			local best -- the best way so far: { way, from, to, weight }. One with next to nothing wrong with it is taken at once
-			for _, reach in ipairs(REACHES) do
+			local best -- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once
+			for n = 1, group.bad and #REACHES or group.weight > 20 and 3 or 2 do
+				local reach = REACHES[n]
 				local a = foot(max(0, group.from - reach), false)
 				local b = foot(min(along[#line], group.to + reach), true) or foot(along[#line], false)
 				if a and b and b[1] > group.to - 0.1 then
@@ -573,7 +607,7 @@ function Climb.Mend(st, line, stand, known)
 						local weight = 0
 						for _, trouble in ipairs((Climb.Check(st, way))) do weight = weight + WEIGHT[trouble[2]] end
 						if not best or weight < best[4] * 0.7 then best = { way, a[1], b[1], weight } end
-						if weight <= MOST then break end
+						if weight <= ENOUGH then break end
 					end
 				end
 			end

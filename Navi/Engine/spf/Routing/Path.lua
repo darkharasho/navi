@@ -2358,6 +2358,10 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		walk.wet = wetYards
 		return walk
 	end
+	if job and job.bare then -- only looked at, not drawn
+		shaped.wet = wetYards
+		return shaped, cost
+	end
 	points = dress(shaped)
 	-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
 	-- once more without it. The best walk found is kept.
@@ -3372,8 +3376,15 @@ end
 -- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
 local function Strays(hz, road, plain)
 	local function met(points)
-		local at = { from = points[1], to = points[1] }
-		return ns.Hazards and ns.Hazards.Notes(hz, at, points) or {}
+		local notes = {}
+		for first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
+			local piece = { unpack(points, first, math.min(first + 8, #points)) }
+			for _, note in ipairs(ns.Hazards.Notes(hz, { from = piece[1], to = piece[1] }, piece) or {}) do
+				notes[#notes + 1] = note
+			end
+			slice()
+		end
+		return notes
 	end
 	local allowed = {}
 	for _, note in ipairs(plain and met(plain) or {}) do
@@ -3393,12 +3404,15 @@ local function AlongRoads(job)
 	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 	local long = ns.LongSwimming and ns.LongSwimming()
 	if not road or not long and not Strays(hz, road) then
+		slice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 		return road, cost
 	end
-	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	job.bare = true
+	local plain = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	job.bare = nil
 	-- with long swims asked for, a road walk does not take the place of a swim
 	if plain and (Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
-		return plain, plainCost
+		return run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 	end
 	return road, cost
 end

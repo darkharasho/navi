@@ -80,8 +80,9 @@ local clock = function()
 	return Path.clock()
 end
 
-local function slice()
-	if not quiet and deadline < huge and clock() > deadline then
+-- early: milliseconds of its share a job wants for what comes next
+local function slice(early)
+	if not quiet and deadline < huge and clock() > deadline - (early or 0) then
 		yield()
 	end
 end
@@ -1800,6 +1801,7 @@ local function roadEdges(st, id, strong)
 	if cached then
 		return cached
 	end
+	ops = ops + 4 -- reading them is the work of several expansions
 	local adj = adjacent(st, id)
 	local base = data.at[id % 4096 + 1] or 0
 	local choice, real = defaultRatios(strong)
@@ -1833,6 +1835,7 @@ local function roadEdgesIn(st, id, strong)
 	local choice, real = defaultRatios(strong)
 	for e = 1, #into / 3 do
 		local v = into[e * 3 - 2]
+		slice()
 		local out = adjacent(st, v)
 		local index
 		for i = 1, #out / 3 do

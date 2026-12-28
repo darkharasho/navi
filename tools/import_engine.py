@@ -139,6 +139,25 @@ end
          """data = { ratios = roadEdgeSymbols(st, k, strong), at = {}, byId = {} }"""),
         ("""charge(st, k, arrayBytes(#data.ratios) + arrayBytes(#data.at))""",
          """charge(st, k, #data.ratios + arrayBytes(#data.at))"""),
+        ("""\t\tlocal v = into[e * 3 - 2]
+\t\tlocal out = adjacent(st, v)
+""",
+         """\t\tlocal v = into[e * 3 - 2]
+\t\tslice()
+\t\tlocal out = adjacent(st, v)
+"""),
+        ("""local function slice()
+\tif not quiet and deadline < huge and clock() > deadline then
+""",
+         """-- early: milliseconds of its share a job wants for what comes next
+local function slice(early)
+\tif not quiet and deadline < huge and clock() > deadline - (early or 0) then
+"""),
+        ("""\tlocal adj = adjacent(st, id)
+\tlocal base = data.at""",
+         """\tops = ops + 4 -- reading them is the work of several expansions
+\tlocal adj = adjacent(st, id)
+\tlocal base = data.at"""),
         ("""\tfor e = 1, #adj / 3 do
 \t\tlocal j = (base + e) * 4
 \t\tr[e * 4 - 3] = data.ratios[j - 3] or choice
@@ -1258,8 +1277,15 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 """, """-- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
 local function Strays(hz, road, plain)
 \tlocal function met(points)
-\t\tlocal at = { from = points[1], to = points[1] }
-\t\treturn ns.Hazards and ns.Hazards.Notes(hz, at, points) or {}
+\t\tlocal notes = {}
+\t\tfor first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
+\t\t\tlocal piece = { unpack(points, first, math.min(first + 8, #points)) }
+\t\t\tfor _, note in ipairs(ns.Hazards.Notes(hz, { from = piece[1], to = piece[1] }, piece) or {}) do
+\t\t\t\tnotes[#notes + 1] = note
+\t\t\tend
+\t\t\tslice()
+\t\tend
+\t\treturn notes
 \tend
 \tlocal allowed = {}
 \tfor _, note in ipairs(plain and met(plain) or {}) do
@@ -1279,12 +1305,15 @@ local function AlongRoads(job)
 \tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tlocal long = ns.LongSwimming and ns.LongSwimming()
 \tif not road or not long and not Strays(hz, road) then
+\t\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 \t\treturn road, cost
 \tend
-\tlocal plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\tjob.bare = true
+\tlocal plain = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\tjob.bare = nil
 \t-- with long swims asked for, a road walk does not take the place of a swim
 \tif plain and (Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
-\t\treturn plain, plainCost
+\t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 \tend
 \treturn road, cost
 end
@@ -1343,6 +1372,10 @@ local function start(job)
 \t\tend
 \t\twalk.wet = wetYards
 \t\treturn walk
+\tend
+\tif job and job.bare then -- only looked at, not drawn
+\t\tshaped.wet = wetYards
+\t\treturn shaped, cost
 \tend
 \tpoints = dress(shaped)
 \t-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
