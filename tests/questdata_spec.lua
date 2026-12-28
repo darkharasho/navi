@@ -84,7 +84,7 @@ local function start(id, title, ready, from)
 	local quest, count = entry(data, id)
 	local log = { id = id, title = title, level = data.Quest.questLevel(id), ready = ready, objectives = {} }
 	for i = 1, count do log.objectives[i] = { text = "Objective " .. i } end
-	h.client.quests[1] = log
+	h.client.quests[1], h.client.watches = log, { id }
 	local modules = h.questie.modules
 	modules.ActiveQuests = { GetAll = function() return { [id] = { questId = id, quest = quest } } end }
 	modules.QuestieDB = {

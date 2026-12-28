@@ -296,7 +296,7 @@ case("turning it off takes the line away", function()
 end)
 
 case("nothing to do: said once, then quiet until there is something", function()
-	with({ quests = {}, places = {} })
+	with({ quests = { { id = 2, title = "Nowhere", level = 18, objectives = { { text = "n" } } } }, places = {} })
 	follow()
 	is(h.lastNote(), "No quest objectives nearby that I know the way to [quest 5]")
 	h.event()
@@ -304,6 +304,7 @@ case("nothing to do: said once, then quiet until there is something", function()
 	is(#h.notes, 1)
 	h.client.quests[1] = { id = 1, title = "Late", level = 18, objectives = { { text = "x", finished = false } },
 		pin = { h.ELWYNN, at(300, 0) } }
+	h.client.watches = { 2, 1 }
 	h.event("QUEST_ACCEPTED", 1)
 	run(2)
 	is(headed(), "300 0")
@@ -468,6 +469,7 @@ end
 -- as Blizzard_QuestSuperTracking does when nothing is super tracked, ahead of any addon's handler
 local function accept(quest, order)
 	table.insert(h.client.quests, quest)
+	table.insert(h.client.watches, quest.id)
 	if order == "event first" then h.event("QUEST_ACCEPTED", quest.id) end
 	if not C_SuperTrack.GetHighestPrioritySuperTrackingType() then C_SuperTrack.SetSuperTrackedQuestID(quest.id) end
 	if order ~= "event first" then h.event("QUEST_ACCEPTED", quest.id) end
@@ -1147,7 +1149,7 @@ case("a session: accept, a special place, an item, a kill, a focus, a trip, a fi
 	step("killed them all", "0 -400", "Wolves / Turn in to Eagan [turnin 5]")
 	h.remove(2)
 	h.event("QUEST_TURNED_IN", 2)
-	step("handed in, nothing left", nil, "No quest objectives nearby that I know the way to [quest 5]")
+	step("handed in, nothing left", nil, "Pick your next quest and I'll lead you there [quest 5]")
 
 	accept({ id = 1, title = "Kobold Candles", level = 18, objectives = { { text = "Candle: 0/8" } } })
 	step("accepted: the stone is nearest", "0 150", "Kobold Candles / Use the stone [quest 5]")
@@ -1202,7 +1204,9 @@ case("a session: accept, a special place, an item, a kill, a focus, a trip, a fi
 	step("all candles", "0 400", "Kobold Candles / Turn in to William [turnin 5]")
 	h.remove(1)
 	h.event("QUEST_TURNED_IN", 1)
-	step("on to the last one", "350 80", "Near / n [quest 5]")
+	step("handed in the focused one: the pick is the player's", nil, "Pick your next quest and I'll lead you there [quest 5]")
+	C_SuperTrack.SetSuperTrackedQuestID(3)
+	step("picked the last one", "350 80", "Near / n [quest 5]")
 end)
 
 ---------------------------------------------------------------- random play
@@ -1336,7 +1340,8 @@ local function session(seed)
 				if not noway[north .. " " .. west] then reachable[quest.id] = true end
 			end
 		end
-		local owed = next(reachable) ~= nil and not near
+		assert(not (NaviCharDB.questWait and h.Trip.Active()), where .. "led on while waiting for a pick")
+		local owed = next(reachable) ~= nil and not near and not NaviCharDB.questWait
 		for id in pairs(focused) do owed = owed and reachable[id] == true end
 		-- (with one quest focused and its objective in hand, another of its objectives may be the reachable one)
 		if owed and not h.Trip.Active() then
