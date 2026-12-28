@@ -2,7 +2,7 @@
 -- gather minimap buttons take it too.
 local _, Navi = ...
 
-local ICON = "Interface\\Icons\\INV_Misc_Map02"
+local ICON = "Interface\\AddOns\\Navi\\Media\\Fairy" -- drawn from art/fairy.svg
 local ANGLE = 200 -- degrees round the minimap, anticlockwise from the east
 
 local button
