@@ -1,6 +1,6 @@
 -- What the imported engine expects around it, standing in for Shortest Path Forever's interface and shared
 -- library. Loaded before the imported files; Ready.lua is loaded after them.
-local _, Navi = ...
+local addonName, Navi = ...
 
 local ns = {} -- the engine's own table, so its names never meet Navi's
 NaviPathData = { ns = ns }
@@ -61,3 +61,79 @@ function Guide.TrackingChanged() end
 function Guide.QuestGone() end
 function Guide.ClearOrphan() end
 function Guide.RefreshTracker() ns.RefreshTracker() end
+
+---------------------------------------------------------------- damaged saves
+-- The engine trusts what it saved, so one damaged value would stop it for good. What cannot be what was saved there is
+-- dropped before the engine first looks; all else stays, known or not.
+local function Numbers(value, ...)
+	if type(value) ~= "table" then return false end
+	for i = 1, select("#", ...) do
+		if type(value[select(i, ...)]) ~= "number" then return false end
+	end
+	return true
+end
+
+local function Prune(saved, whole)
+	if type(saved) ~= "table" then return end
+	for key, value in pairs(saved) do
+		if not whole(key, value) then saved[key] = nil end
+	end
+end
+
+local function Sighting(route, value) return type(route) == "number" and Numbers(value, "epoch", "seen") end
+
+-- by route, or as older versions had them, by realm and then by route
+local function Sightings(key, value)
+	if type(key) == "number" then return Sighting(key, value) end
+	if type(value) ~= "table" or value.epoch ~= nil then return false end
+	Prune(value, Sighting)
+	return true
+end
+
+local function Avoided(value)
+	return type(value) == "table" and type(value.kind) == "string" and type(value.ids) == "table"
+end
+
+local ACCOUNT_TABLES = { "anchors", "flownTimes", "taxiLog", "trace" }
+local CHARACTER_TABLES = { "avoided", "bind", "floor", "journey", "mapReportMarks", "progress", "taxi", "taxiNames" }
+
+local function KeepTables(saved, names)
+	for _, name in ipairs(names) do
+		if type(saved[name]) ~= "table" then saved[name] = nil end
+	end
+end
+
+local function CleanAccount(saved)
+	for key, default in pairs(ns.Defaults) do
+		if type(saved[key]) ~= type(default) then saved[key] = nil end
+	end
+	KeepTables(saved, ACCOUNT_TABLES)
+	Prune(saved.anchors, Sightings)
+end
+
+local function CleanCharacter(saved)
+	KeepTables(saved, CHARACTER_TABLES)
+	Prune(saved.taxi, function(id, known) return type(id) == "number" and type(known) == "boolean" end)
+	Prune(saved.taxiNames, function(id, name) return type(id) == "number" and type(name) == "string" end)
+	if saved.avoided then
+		local whole = {} -- a list, so without gaps
+		for _, value in pairs(saved.avoided) do
+			if Avoided(value) then whole[#whole + 1] = value end
+		end
+		saved.avoided = whole
+	end
+	if saved.bind and not (type(saved.bind.name) == "string" and Numbers(saved.bind, "map", "x", "y")) then
+		saved.bind = nil
+	end
+	if saved.floor and not Numbers(saved.floor, "map", "x", "y", "z") then saved.floor = nil end
+end
+
+-- this frame is made before the engine's own, so it hears of the saves first
+local saves = CreateFrame("Frame")
+saves:RegisterEvent("ADDON_LOADED")
+saves:SetScript("OnEvent", function(self, _, name)
+	if name ~= addonName then return end
+	self:UnregisterEvent("ADDON_LOADED")
+	if type(NaviEngineDB) ~= "table" then NaviEngineDB = nil else CleanAccount(NaviEngineDB) end
+	if type(NaviEngineCharDB) ~= "table" then NaviEngineCharDB = nil else CleanCharacter(NaviEngineCharDB) end
+end)
