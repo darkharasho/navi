@@ -135,3 +135,25 @@ function Terrain.Height(map, x, y)
 	end
 	return height * STEP
 end
+
+local STRIDE = 3 -- yards between looks along a line of sight
+local OVER = 0.75 -- yards the ground must stand above it
+
+-- Whether the ground hides the spot x, y, z from an eye at ex, ey, ez: two looks running find it in the way. The
+-- yards nearest each end are left out, where the eye and the spot touch ground of their own.
+function Terrain.Blocked(map, ex, ey, ez, x, y, z)
+	local dx, dy, dz = x - ex, y - ey, z - ez
+	local length = (dx * dx + dy * dy + dz * dz) ^ 0.5
+	-- an eye under the ground is in a hollow of some kind, and would see nothing
+	local above = Terrain.Height(map, ex, ey)
+	if above and above > ez then return false end
+	local found = false
+	for d = STRIDE, length - STRIDE, STRIDE do
+		local t = d / length
+		local ground = Terrain.Height(map, ex + dx * t, ey + dy * t)
+		local over = ground ~= nil and ground - (ez + dz * t) > OVER
+		if over and found then return true end
+		found = over
+	end
+	return false
+end

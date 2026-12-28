@@ -37,6 +37,9 @@ local WALKABLE = 1.2 -- yards a yard, the steepest slope that can
 local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
 local FILL = 80 -- samples whose terrain heights are looked up in a frame
 local BUILD = 300 -- samples a new path is cut into in a frame
+local SPOT = 3 -- yards of line one look for hills stands for
+local LOOKS, LOOK_EVERY = 10, 0.1 -- looks a frame, and seconds a spot's answer is kept at least
+local SHADE = 8 -- how fast a stretch goes behind a hill and comes out, of its strength a second
 local POOL = 320 -- textures made while the game loads, so that no frame of a trip stops to make them
 local LEAD = 30 -- yards past the end of the line that heights are kept ready
 local KEEP = 5 -- samples behind the player that heights start from
@@ -353,6 +356,51 @@ local function Strip(layer, half, r, g, b, a)
 	Quad(layer, r, g, b, a, x1, y1, x2, y2, x3, y3, x4, y4)
 end
 
+---------------------------------------------------------------- hills
+-- The line is drawn over hills too, so each spot of it is looked for from the camera, a few spots a frame, and what
+-- is behind the ground is faded out. Only terrain on both sides: under a bridge, in a cave or in a building the
+-- ground above says nothing.
+local shaded -- the last frame's time, for the fading
+
+local function Look(segment, map, feet, now, onTerrain)
+	local dt = shaded and max(0, min(0.1, now - shaded)) or 0
+	shaded = now
+	if not (path.ground and path.hi and onTerrain) then
+		path.hidden = nil
+		return
+	end
+	if not path.hidden then path.hidden, path.looked, path.shade, path.cursor = {}, {}, {}, nil end
+	local first = floor(segment / SPOT)
+	local last = floor(min(path.hi, segment + REACH) / SPOT)
+	local ex, ey, ez = Camera.Origin()
+	ez = ez + feet
+	local spot = path.cursor
+	if not spot or spot < first or spot > last then spot = first end
+	local looks = LOOKS
+	for _ = first, last do
+		local i = max(1, min(path.hi, spot * SPOT + 1))
+		local at = path.looked[spot]
+		if not at or now - at >= LOOK_EVERY or now < at then
+			if looks == 0 then break end
+			looks = looks - 1
+			path.looked[spot] = now
+			local behind = path.on[i] and Terrain.Blocked(map, ex, ey, ez, path.x[i], path.y[i], path.ground[i]) or false
+			-- a spot seen for the first time starts as it is found
+			if path.hidden[spot] == nil then path.shade[spot] = behind and 0 or 1 end
+			path.hidden[spot] = behind
+		end
+		spot = spot < last and spot + 1 or first
+	end
+	path.cursor = spot
+	for k = first, last do
+		local shade = path.shade[k]
+		if shade then
+			local want = path.hidden[k] and 0 or 1
+			path.shade[k] = shade + max(-SHADE * dt, min(SHADE * dt, want - shade))
+		end
+	end
+end
+
 ---------------------------------------------------------------- the character
 -- The line is drawn over everything, so what lies beyond the character and behind their body on screen is faded out.
 local body = { on = false } -- the body on screen: from the feet to the head, and half its width
@@ -515,6 +563,10 @@ local function Paint(i, t, mid, from, to, feet, now)
 		local sx, sy = Camera.Screen((nearer[1] + farther[1]) / 2, (nearer[2] + farther[2]) / 2, depth)
 		fade = fade * Clear_of_body(sx, sy, x, y)
 	end
+	if path.hidden then
+		fade = fade * (path.shade[floor(i / SPOT)] or 1)
+		if fade <= 0 then return end
+	end
 	local pulse = max(0, 1 - abs((mid - now * PULSE_SPEED) % PULSE_EVERY - PULSE_HALF) / PULSE_HALF)
 	Strip(1, GLOW, BLUE[1], BLUE[2], BLUE[3], 0.30 * fade)
 	Strip(2, CORE, 0.35 + 0.65 * pulse, 0.85 + 0.15 * pulse, 1, 0.85 * fade)
@@ -589,6 +641,7 @@ function Line.Draw(x, y, feet, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
 			Stand(x, y)
+			Look(segment, map, standing, now, path.ground and feetSource == "terrain")
 			Ribbon(segment, fraction, standing, now)
 		end
 	end

@@ -252,6 +252,7 @@ local function synthetic()
 	local t = {}
 	t.Terrain = {
 		Has = function() return true end,
+		Blocked = function() return false end,
 		Height = function(_, x)
 			local ahead = x + 9000
 			if ahead > 40 and ahead < 80 then return -20 end
@@ -299,6 +300,153 @@ if last then worstFeet = max(worstFeet, abs(line.feet - last)) end
 	assert(worstFeet <= 0.15 + 1e-9, "feet stepped " .. worstFeet)
 	assert(worstLine <= 1.5, "line stepped " .. worstLine)
 	near(line.feet, 9, 0.1, "feet on the street")
+end)
+
+---------------------------------------------------------------- hills
+-- the real Terrain.Blocked over ground made to order: height(ahead) yards, ahead north of the player
+local function hills(height)
+	client = dofile("tests/client.lua")
+	client.load("Navi/Camera.lua")
+	client.load("Navi/Terrain.lua")
+	local T = client.ns.Terrain
+	T.Height = height and function(_, x) return height(x + 9000) end or function() end
+	T.Has = function() return true end
+	return T
+end
+
+-- a ridge 20 yd high, its crest from 50 to 60 yd ahead
+local function ridge(ahead) return max(0, min(20, (ahead - 30), 80 - ahead)) end
+
+local function blocked(T, eyeZ, ahead, z, eyeBehind)
+	return T.Blocked(0, -9000 - (eyeBehind or 15), 100, eyeZ, -9000 + ahead, 100, z)
+end
+
+test("behind a 20 yd ridge is blocked, its crest is not", function()
+	local T = hills(ridge)
+	assert(T.Blocked, "no Terrain.Blocked")
+	assert(blocked(T, 8, 100, 0), "the far side shows")
+	assert(not blocked(T, 8, 52, 20), "the crest is hidden")
+	assert(not blocked(T, 8, 25, 0), "this side is hidden")
+end)
+
+test("flat ground never blocks at any pitch the game allows, nor does no data", function()
+	local T = hills(function() return 0 end)
+	for _, zoom in ipairs({ 3, 15, 40 }) do
+		for pitch = -1.55, 1.55, 0.05 do
+			local back, up = zoom * math.cos(pitch), 1.8 + zoom * math.sin(pitch)
+			for _, ahead in ipairs({ 2, 10, 60, 150 }) do
+				assert(not blocked(T, up, ahead, 0, back), "pitch " .. pitch .. " zoom " .. zoom .. " ahead " .. ahead)
+			end
+		end
+	end
+	assert(not blocked(hills(), 8, 100, 0), "blocked without data")
+end)
+
+-- the whole line over made ground, seen from 15 yd behind and 8 up
+local function scene(height, points, feet)
+	local T = hills(height)
+	client.load("Navi/Line.lua")
+	local Line, Camera = client.ns.Line, client.ns.Camera
+	Camera.Body = function() return 0, 0 end
+	Camera.Origin = function() return -9000 - 15, 100, 8 end
+	local seen = {}
+	Camera.View = function(x, y, z)
+		seen[#seen + 1] = x + 9000
+		return y - 100, z, x + 9000 + 15
+	end
+	local list = {}
+	for i, p in ipairs(points) do list[i] = { map = 0, x = -9000 + p[1], y = 100, z = p[2] } end
+	Line.SetPath(list, 1)
+	-- the furthest yard of the line drawn in the last of the frames
+	local function draw(frames, walk)
+		for i = 1, frames do
+			for k = #seen, 1, -1 do seen[k] = nil end
+			Line.Draw(-9000, 100, walk or feet, i / 60)
+		end
+		local shown = {}
+		for _, frame in ipairs(client.frames) do
+			for _, t in ipairs(frame.textures or {}) do
+				if t.shown and t.color[4] > 0.05 then shown[#shown + 1] = t end
+			end
+		end
+		return shown, T
+	end
+	return draw, Line, seen
+end
+
+-- a fake camera that puts each yard of line at its own place up the screen, so the drawn reach can be read back
+local function reach(height, points, feet)
+	local draw, Line = scene(height, points, feet)
+	client.ns.Camera.View = function(x, y, z) return y - 100, x + 9000, 10 end
+	client.ns.Camera.Screen = function(right, up) return client.width / 2 + right * 10, up * 3 end
+	local shown = draw(60)
+	local far, near_ = 0, {}
+	for _, t in ipairs(shown) do
+		far = max(far, (t.offsets[1][2] + 1) / 3)
+	end
+	return far, Line
+end
+
+test("the line behind a hill is not drawn", function()
+	local far = reach(ridge, { { 0, 0 }, { 30, 0 }, { 50, 20 }, { 60, 20 }, { 80, 0 }, { 140, 0 } }, 0)
+	assert(far > 45 and far < 90, "drawn to " .. far .. " yd")
+	far = reach(function() return 0 end, { { 0, 0 }, { 140, 0 } }, 0)
+	assert(far > 135, "on the flat, drawn to " .. far .. " yd")
+end)
+
+test("under a bridge or inside a cave nothing is hidden by the hill above", function()
+	-- the route runs level at 0 into a cliff face, where the terrain stands 20 yd over it from 30 yd on
+	local far = reach(function(ahead) return ahead > 30 and 20 or 0 end, { { 0, 0 }, { 140, 0 } }, 0)
+	assert(far > 135, "drawn to " .. far .. " yd")
+end)
+
+test("hill hiding costs a 150 yd line under 0.5 ms a frame, and looks at a spot at most 10 times a second", function()
+	plan()
+	start()
+	local path = paths.north
+	local x, y = path[1].x, path[1].y
+	client.player.map, client.player.x, client.player.y = 1, x, y
+	-- a camera 15 yd behind the player and 8 up, along the way the route sets off
+	local away = sqrt((path[3].x - x) ^ 2 + (path[3].y - y) ^ 2)
+	local ax, ay = (path[3].x - x) / away, (path[3].y - y) / away
+	Camera.Origin = function() return x - 15 * ax, y - 15 * ay, 8 end
+	Line.SetPath(path, 1)
+	local frame = 0
+	local function draw(frames)
+		for _ = 1, frames do
+			frame = frame + 1
+			Line.Draw(x, y, Terrain.Height(1, x, y), frame / 60)
+		end
+	end
+	draw(30)
+	local Blocked, looks = Terrain.Blocked, {}
+	Terrain.Blocked = function(map, ex, ey, ez, sx, sy, sz)
+		local key = sx .. " " .. sy
+		looks[key] = (looks[key] or 0) + 1
+		return Blocked(map, ex, ey, ez, sx, sy, sz)
+	end
+	draw(60)
+	local spots, most = 0, 0
+	for _, n in pairs(looks) do spots, most = spots + 1, max(most, n) end
+	assert(spots >= 40, "only " .. spots .. " spots looked at")
+	assert(most <= 10, "a spot looked at " .. most .. " times in a second")
+	-- the same drawing both times: the answer is thrown away, so that only the looking is measured
+	local function cost(look)
+		Terrain.Blocked = function(...)
+			if look then Blocked(...) end
+			return false
+		end
+		draw(60)
+		local start = os.clock()
+		draw(1200)
+		return (os.clock() - start) * 1000 / 1200
+	end
+	jit.off()
+	jit.flush()
+	local without, with = cost(false), cost(true)
+	jit.on()
+	print(string.format("     hills %.3f ms a frame", with - without))
+	assert(with - without < 0.5, "hills cost " .. (with - without) .. " ms")
 end)
 
 os.exit(failures == 0 and 0 or 1)
