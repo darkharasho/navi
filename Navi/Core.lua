@@ -63,6 +63,46 @@ local function Round(value, places)
 	return math.floor(value * k + 0.5) / k
 end
 
+-- The seconds the line to a body was drawn, and those it was not by what kept it away: one of combat, nomarker, invalid,
+-- away, height, unsolved and line. For the reports of a line that is on the maps and not on the screen.
+local spent = {} -- the same, not rounded
+
+local function Whole(map, x, y) return { map = map, x = Round(x, 0), y = Round(y, 0) } end
+
+-- the record goes on for the same body, through a reload too
+local function Reasons(to, was)
+	local why, body = type(was) == "table" and was.why, Whole(to.map, to.x, to.y)
+	local old = type(why) == "table" and why.body
+	if not (type(old) == "table" and old.map == body.map and old.x == body.x and old.y == body.y) then why = {} end
+	why.body = body
+	for reason in pairs(spent) do spent[reason] = nil end
+	return why
+end
+
+local function Explain(s, dt, usable)
+	local why = report and report.why
+	if not (why and s.path) then return end
+	local reason, kind, state = Camera.Unread()
+	if Camera.overlay:GetAlpha() == 0 then
+		reason = "combat"
+	elseif usable and not Line.empty then
+		reason = "drawn"
+	else
+		reason = reason or "line"
+	end
+	if not spent[reason] then spent[reason] = type(why[reason]) == "number" and why[reason] or 0 end
+	spent[reason] = spent[reason] + dt
+	why[reason], why.kind, why.state = Round(spent[reason], 1), kind, state or why.state
+	if reason == "height" and goal.distance then
+		why.unsure, why.distance = Round(goal.unsure, 0), Round(goal.distance, 0)
+	end
+	if type(why.ghost) ~= "table" then
+		local map, x, y = Camera.Player()
+		if x then why.ghost = Whole(map, x, y) end
+	end
+end
+local Why = Navi.Extra("why")
+
 ---------------------------------------------------------------- ending
 local function Try(label, fn, ...)
 	local ok, problem = pcall(fn, ...)
@@ -164,6 +204,7 @@ local function Keep(s, dt, off, usable, drawing)
 	Watch(s, dt, off)
 	if not ToBody() then Reminder(Flights.Remind) end
 	Measure(s, usable, drawing)
+	if ToBody() then Why(Explain, s, dt, usable) end
 end
 
 local function Frame(_, dt)
@@ -194,6 +235,7 @@ local function Begin(to)
 	if type(NaviDB) ~= "table" then NaviDB = {} end
 	report = { result = "walking", legs = "", seconds = 0, frames = 0, solved = 0, planMs = 0, drawMs = 0 }
 	-- the walk to a body has its own, which the trip after it leaves standing
+	if to.corpse then report.why = Reasons(to, NaviDB.corpse) end
 	NaviDB[to.corpse and "corpse" or "report"] = report
 	Camera.Start()
 	Camera.Corpse(to.corpse and to or nil)
