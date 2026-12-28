@@ -3360,7 +3360,8 @@ local function Drop(points)
 end
 
 -- The walk to draw while roads are preferred: along them, unless that goes too far round, or somewhere the plain walk
--- does not, or, with its ends near each other, down a higher drop (heights are in steps of 2). Only the walk that is
+-- does not, or, with its ends near each other, down a drop of 8 yd or more that is higher than the plain walk's (heights
+-- are in steps of 2; a hop down a ledge is not worth leaving the street for). Only the walk that is
 -- kept is smoothed, so the choice is made on the lines as the search found them.
 local function AlongRoads(job)
 	local hz = job.hazards
@@ -3381,7 +3382,7 @@ local function AlongRoads(job)
 	-- with long swims asked for, a road walk does not take the place of a swim
 	local dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100
 	-- one drop does not take a walk across a zone off its road
-	local drops = road and Prefer.eager(job.from, job.to) == 1 and Drop(road) > Drop(plain) + 2
+	local drops = road and Prefer.eager(job.from, job.to) == 1 and Drop(road) > max(Drop(plain) + 2, FALL)
 	if road and cost <= plainCost * stretch and not dry and not drops and not Strays(hz, road, plain) then
 		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 		return dress[road](road), plainCost

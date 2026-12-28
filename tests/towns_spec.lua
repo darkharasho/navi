@@ -80,6 +80,8 @@ local WALKS = {
 	{ "Crossroads: the west road", 1, -441, -2641, -640, -2657, 0.7, "Horde" },
 	-- the search once missed the way by the two roads
 	{ "Crossroads: round the corner in the middle", 1, -560, -2840, -242, -2689, 0.85, "Horde" },
+	-- a hop of 7 yd down a ledge does not take the walk off its street
+	{ "Darnassus: down the ledge by the Craftsmen's Terrace", 1, 9949, 2449, 10148, 2632, 0.95 },
 	-- the bridge rests on a pier half way over
 	{ "Lakeshire: over the bridge", 0, -9440, -2253, -9217, -2332, 0.92 },
 }
