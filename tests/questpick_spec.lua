@@ -197,46 +197,110 @@ case("none watched: nothing, said once", function()
 	is(#h.notes, 1)
 end)
 
-case("a quest untracked midway is let go for the next watched", function()
+case("untracked: its line goes, nothing is said, and tracking a quest brings the line to that one", function()
 	start(world())
 	follow()
 	is(headed(), "100 100")
+	local said = #h.notes
+	h.client.watches = { 1, 2 }
+	h.event("QUEST_WATCH_LIST_CHANGED")
+	run(1)
+	waits("untracked")
+	is(#h.notes, said)
+	h.client.watches = { 1 }
+	h.event("QUEST_WATCH_LIST_CHANGED")
+	waits("another untracked")
 	h.client.watches = { 1, 2 }
 	h.event("QUEST_WATCH_LIST_CHANGED")
 	run(3)
-	is(headed(), "200 0")
-	h.client.watches = {}
-	h.event("QUEST_WATCH_LIST_CHANGED")
-	run(3)
-	is(h.Trip.Active(), false)
-	is(picks(), 1)
+	is(headed(), "-500 0", "tracked:")
 end)
 
-case("untracked in Questie, which tells nobody: noticed while standing", function()
-	start(auto(world()))
-	follow()
-	is(headed(), "100 100")
-	h.questie.global.db.char.AutoUntrackedQuests[3] = true
-	run(5)
-	is(headed(), "200 0")
-end)
-
-case("unfocused by hand: the objective is kept while watched, and let go when not", function()
+case("the focused quest untracked: its line goes too", function()
 	start(world())
 	follow()
 	focusGame(2)
 	run(3)
-	h.place(at(-480, 0))
-	run(3)
-	focusGame(0)
-	run(3)
-	h.place(at(0, 0))
-	run(12)
 	is(headed(), "-500 0")
 	h.client.watches = { 1, 3 }
 	h.event("QUEST_WATCH_LIST_CHANGED")
+	run(1)
+	waits("untracked")
+	is(picks(), 0)
+	is(h.client.quest or 0, 0, "given back:")
+	focusGame(3)
 	run(3)
 	is(headed(), "100 100")
+end)
+
+case("the same in Questie, which tells nobody", function()
+	start(auto(world()))
+	follow()
+	is(headed(), "100 100")
+	local off = h.questie.global.db.char.AutoUntrackedQuests
+	off[3] = true
+	run(3)
+	waits("untracked")
+	off[3] = nil
+	run(4)
+	is(headed(), "100 100", "tracked again:")
+end)
+
+case("a quest accepted after that, which the game or Questie tracks by itself, draws no line", function()
+	for _, setUp in ipairs({ auto, function(o) return o end }) do
+		start(setUp(world()))
+		follow()
+		focusGame(2)
+		run(3)
+		h.place(at(-480, 0)) -- there, where the game has its marker again
+		run(3)
+		focusGame(0)
+		run(3)
+		h.client.quests[4] = { id = 4, title = "New", level = 18, objectives = { { text = "New: 0/1" } } }
+		h.event("QUEST_ACCEPTED", 4)
+		run(1)
+		h.client.watches[#h.client.watches + 1] = 4
+		h.event("QUEST_WATCH_LIST_CHANGED")
+		waits("accepted")
+	end
+end)
+
+case("unfocused by hand: the line goes, on the way to its hand-in too, and stays away after a reload", function()
+	for _, ready in ipairs({ false, true }) do
+		local o = world()
+		o.places[2].finisher = { "Eagan", at(0, -400) }
+		o.quests[2].ready = ready
+		start(o)
+		follow()
+		focusGame(2)
+		run(3)
+		is(headed(), ready and "0 -400" or "-500 0")
+		h.place(at(ready and 0 or -480, ready and -385 or 0))
+		run(3)
+		focusGame(0)
+		run(3)
+		h.place(at(0, 0))
+		waits("unfocused")
+		is(picks(), 0)
+		local again = world()
+		again.saved = h.disk()
+		start(again)
+		waits("after a reload")
+	end
+end)
+
+case("the game letting go of a quest as it is completed is no unfocusing: on to the hand-in", function()
+	local o = world()
+	o.places[2].finisher = { "Eagan", at(0, -400) }
+	start(o)
+	follow()
+	focusGame(2)
+	run(3)
+	h.quest(2).ready = true
+	h.finishObjective(2, 1)
+	focusGame(0)
+	run(4)
+	is(headed(), "0 -400")
 end)
 
 case("a saved wait of the wrong kind is no wait", function()

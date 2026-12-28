@@ -38,7 +38,8 @@ goes, so after a few trips you'll know the docks by heart. Another marks the end
 **📜 Follow my quests.** Right-click the fairy on your minimap and the line leads to your next quest objective or
 turn-in. It goes by the quest you've focused, or else the nearest one you're watching. Once your focused quest is
 handed in, it waits for you to pick the next. It uses [Questie](https://github.com/Questie/Questie) if you have it.
-Your own Alt-click always comes first.
+Untrack or unfocus the quest and
+the line goes. Your own Alt-click always comes first.
 
 **👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
 don't mind. Once you're alive again, it picks up where you left off.

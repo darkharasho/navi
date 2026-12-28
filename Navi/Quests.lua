@@ -11,6 +11,7 @@ local ABOVE = 4 -- levels over the player's that a quest may be and still be pic
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
 local RESUME = 3 -- seconds after the player's own trip before the line comes back
+local JUST_ACCEPTED = 5 -- seconds in which a quest accepted may be watched by itself
 local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking it of itself: the same moment
 local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
 local SPOT, AWAY_FROM_IT = 30, 100 -- yards: the same ground; and far enough that what failed there is forgotten
@@ -45,7 +46,8 @@ local gone = {} -- quests handed in, abandoned or otherwise out of the log
 local accepted = {} -- by quest, when
 local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
 local said -- what there was last to say about having nothing to do
-local waiting -- for the player to pick, their focused quest having left the log
+local waiting -- for the player to pick: their focused quest left the log, or they let go of the one being followed
+local unwatched -- by quest of the log while waiting, whether it was not watched at the last look
 local dropped -- the focus last let go: quest, at
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
@@ -115,7 +117,7 @@ local function Gone(quest)
 end
 
 local function Wait(wanted)
-	waiting = wanted or nil
+	waiting, unwatched = wanted or nil, nil
 	if type(NaviCharDB) == "table" then NaviCharDB.questWait = waiting end
 end
 
@@ -125,9 +127,23 @@ local function Ended(quest)
 	Focus()
 	local focused = chosen == quest or dropped and dropped.quest == quest and GetTime() - dropped.at <= MOMENT
 	Gone(quest)
-	if waiting or not focused or Focus() then return end
+	local letGo = dropped and dropped.quest == quest -- the wait may have begun with the letting go
+	if not focused or waiting and not letGo or Focus() then return end
 	Wait(true)
 	current, said, announced[PICK] = nil, nil, nil
+end
+
+-- The first quest the player has started to watch while Navi waits. One just accepted is watched by itself.
+local function Taken(log)
+	local watched, before, taken = Sources.Watched(log), unwatched, nil
+	unwatched = {}
+	for _, quest in ipairs(log) do
+		local id = quest.id
+		unwatched[id] = not watched[id]
+		local new = accepted[id] and GetTime() - accepted[id] <= JUST_ACCEPTED
+		if before and before[id] and watched[id] and not new then taken = taken or id end
+	end
+	return taken
 end
 
 -- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
@@ -368,6 +384,12 @@ local function Keep(followed, quest, scan, pause)
 	return followed
 end
 
+-- The player has let go of the quest being followed: its line goes, with nothing to say about it, until they pick one.
+local function LetGo()
+	Wait(true)
+	current, said = nil, PICK
+end
+
 -- the nearest thing to do among the watched quests; the focused quest alone when there is one, which nothing rules out
 local function Choose(log, focus, scan, pause, map, x, y, again)
 	local watched = not focus and Sources.Watched(log)
@@ -419,7 +441,7 @@ end
 
 local function Search(pause)
 	Forget()
-	local focus = Focus()
+	local focus, before = Focus(), lastFocus
 	-- the player's own choice is worth a try, even from ground that has failed
 	if focus ~= lastFocus then stuck, announced, failed = nil, {}, {} end
 	lastFocus = focus
@@ -433,8 +455,25 @@ local function Search(pause)
 		lastFocus = focus
 	end
 	if focus and byID[focus] then Wait(false) end
-	-- followed without a focus, a quest is kept only while it is watched
-	local watched = not focus and Sources.Watched(log)
+	local watched = Sources.Watched(log)
+	-- untracking the quest being followed lets go of it, focused or not
+	local let = current and current.watched and byID[current.quest] and not watched[current.quest]
+	if let and focus == current.quest then
+		Camera.DropFocus(focus)
+		focus = Focus()
+		lastFocus = focus
+	end
+	local taken
+	if waiting then
+		taken = Taken(log)
+		if taken then Wait(false) end
+	elseif not focus and before and byID[before] then
+		-- unfocused by the player; the game itself lets go of a quest as it is completed
+		local heading = current and current.quest == before and current.key == "turnin"
+		if heading or not byID[before].ready then LetGo() end
+	elseif not focus and let then
+		LetGo()
+	end
 	local map, x, y = Engine.Position()
 	local scan = {}
 	scannedAt, scannedFrom = GetTime(), { map = map, x = x, y = y }
@@ -442,7 +481,7 @@ local function Search(pause)
 	if current and (focus == current.quest or not focus and watched[current.quest]) then
 		choice = Keep(current, byID[current.quest], scan, pause)
 	end
-	if not waiting then choice = choice or Pick(log, focus, scan, pause, map, x, y) end
+	if not waiting then choice = choice or Pick(log, focus or taken, scan, pause, map, x, y) end
 	if waiting then choice = nil end -- the wait may have begun while this was being looked for
 	if not on or suspended then return end
 	if choice ~= current then
@@ -454,7 +493,7 @@ local function Search(pause)
 		current = choice
 	end
 	if current then
-		said = nil
+		said, current.watched = nil, watched[current.quest]
 		return
 	end
 	local unpicked = not focus
@@ -533,8 +572,9 @@ local function Tick()
 	Left()
 	if suspended then return end
 	if Focus() ~= lastFocus then Request() end
-	-- unwatching in Questie is told to nobody
-	if current and not lastFocus and not Sources.Watched({ { id = current.quest } })[current.quest] then Request() end
+	-- watching and unwatching in Questie are told to nobody
+	if waiting and not job then Request(0) end
+	if current and current.watched and not Sources.Watched({ { id = current.quest } })[current.quest] then Request() end
 	if current and not job then Drive() end
 	local map, x, y = Engine.Position()
 	local from = scannedFrom
