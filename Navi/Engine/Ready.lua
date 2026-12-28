@@ -265,6 +265,19 @@ local function Past(ride)
 	return true
 end
 
+-- whether any point of a walk is in water, on the walking map as far as it is decoded
+function Engine.Swims(points)
+	for _, p in ipairs(points) do
+		local st = ns.PathGrid and ns.PathGrid.State(p.map)
+		if st then
+			local k, cell = ns.PathGrid.locate(st, p.x, p.y)
+			local node = k and st.val[k] and ns.PathGrid.snap(st, k, cell, p.x, p.y, p.z)
+			if node and st.val[k][node + 1] == 2 then return true end
+		end
+	end
+	return false
+end
+
 -- You have ridden `route`: takes the plan past it. False when the plan cannot be, and needs making again.
 function Engine.PastRide(route)
 	local plan, index = ns.JourneyPlan()
