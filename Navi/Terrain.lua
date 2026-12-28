@@ -14,7 +14,7 @@ Navi.Terrain = Terrain
 
 -- The newest generation and the one before it: when the newest is full the older one is dropped, so what is near
 -- the player stays and nothing has to be sorted.
-local function Cache(limit)
+function Terrain.Cache(limit)
 	local new, old, count = {}, {}, 0
 	local cache = {}
 	function cache.get(key)
@@ -31,7 +31,7 @@ local function Cache(limit)
 	return cache
 end
 
-local chunks, blocks = Cache(CHUNKS), Cache(BLOCKS)
+local chunks, blocks = Terrain.Cache(CHUNKS), Terrain.Cache(BLOCKS)
 
 local function Data(map)
 	local all = NaviPathData and NaviPathData.terrain
@@ -40,6 +40,12 @@ end
 
 -- whether there are any heights for a continent
 function Terrain.Has(map) return Data(map) ~= nil end
+
+-- the squares of a chunk, a cell each, where the terrain is cut out for a way in: 8 bytes, a row of 8 bits each
+local function Holes(map, row, column)
+	local all = NaviPathData.holes
+	return all and all[map] and all[map][row * 1024 + column]
+end
 
 local function Block(data, map, key)
 	local id = map * 65536 + key
@@ -103,13 +109,16 @@ local function Chunk(map, row, column)
 		local slot = (row % 4) * 4 + column % 4
 		local low, high = byte(raw, slot * 2 + 1, slot * 2 + 2)
 		local offset = low + high * 256
-		if offset > 0 then chunk = Unpack(raw, offset) end
+		if offset > 0 then
+			chunk = Unpack(raw, offset)
+			chunk.holes = Holes(map, row, column)
+		end
 	end
 	chunks.put(id, chunk)
 	return chunk
 end
 
--- The height of the ground at a spot, in yards, or nil where there are none. Each cell is four triangles about its
+-- The height of the ground at a spot, in yards, or nil where there is none. Each cell is four triangles about its
 -- middle point, as the game draws it.
 function Terrain.Height(map, x, y)
 	local u, v = (ORIGIN - x) / CELL, (ORIGIN - y) / CELL -- cells south and east
@@ -118,6 +127,7 @@ function Terrain.Height(map, x, y)
 	local t = Chunk(map, floor(i / 8), floor(j / 8))
 	if not t then return end
 	local r, c = i % 8, j % 8
+	if t.holes and floor(byte(t.holes, r + 1) / 2 ^ c) % 2 == 1 then return end
 	local south, east = u - i, v - j
 	local corner = r * 9 + c + 1
 	local a, b, d, e, m = t[corner], t[corner + 1], t[corner + 9], t[corner + 10], t[82 + r * 8 + c]
@@ -138,6 +148,20 @@ end
 
 local STRIDE = 3 -- yards between looks along a line of sight
 local OVER = 0.75 -- yards the ground must stand above it
+local CLIMB = 3.5 -- yards a floor may rise in a stride
+local SIGHT = 400 -- yards: no line of sight to the line is longer, and floors are not read along one that is
+
+-- The ground along a line of sight: the floor that goes on from the height followed, or the terrain where no floors
+-- are known.
+local function Under(map, x, y, followed)
+	if followed then
+		-- the highest within a stride's climb
+		local height, known = Terrain.Floor(map, x, y, followed + CLIMB, 0, true)
+		if known and height then return height, height end
+	end
+	local height = Terrain.Height(map, x, y)
+	return height, followed and (height or followed)
+end
 
 -- Whether the ground hides the spot x, y, z from an eye at ex, ey, ez: two looks running find it in the way. The
 -- yards nearest each end are left out, where the eye and the spot touch ground of their own.
@@ -145,12 +169,17 @@ function Terrain.Blocked(map, ex, ey, ez, x, y, z)
 	local dx, dy, dz = x - ex, y - ey, z - ez
 	local length = (dx * dx + dy * dy + dz * dz) ^ 0.5
 	-- an eye under the ground is in a hollow of some kind, and would see nothing
-	local above = Terrain.Height(map, ex, ey)
+	local followed, known
+	local floors = Terrain.Floor ~= nil and length < SIGHT
+	if floors then followed, known = Terrain.Floor(map, ex, ey, ez, 0, true) end
+	local above = not known and Terrain.Height(map, ex, ey)
 	if above and above > ez then return false end
+	followed = floors and (followed or ez) or nil
 	local found = false
 	for d = STRIDE, length - STRIDE, STRIDE do
 		local t = d / length
-		local ground = Terrain.Height(map, ex + dx * t, ey + dy * t)
+		local ground
+		ground, followed = Under(map, ex + dx * t, ey + dy * t, followed)
 		local over = ground ~= nil and ground - (ez + dz * t) > OVER
 		if over and found then return true end
 		found = over

@@ -46,8 +46,10 @@ local function Done(result)
 	report = nil
 end
 
+local function ToBody() return goal ~= nil and goal.corpse == true end
+
 local function Legs()
-	if not report or settled then return end
+	if not report or settled or ToBody() then return end
 	local plan = Engine.Plan()
 	if not plan then return end
 	local modes = {}
@@ -75,6 +77,7 @@ local function Stop(result)
 	Try("line", Line.SetPath)
 	Try("marker", Marker.Hide)
 	Try("camera", Camera.Stop)
+	Try("text", Prompt.Unflash, CANNOT)
 	CopyEngineErrors()
 end
 
@@ -84,6 +87,7 @@ function Navi.Fail(label, problem)
 	if failing then return end
 	failing = true
 	Done("error")
+	Try("corpse", Navi.Corpse.Dismiss)
 	Try("trip", Trip.Cancel)
 	Stop("error")
 	Try("text", Prompt.Hide)
@@ -113,7 +117,8 @@ end
 
 local function Watch(s, dt, off)
 	local status = Camera.status
-	if s.path and not fading and (status == "blocked" or status == "lost") then
+	-- a body out of view is worth no words once the line has been there
+	if s.path and not fading and (status == "blocked" or status == "lost" or status == "away" and solved == 0) then
 		undrawn = undrawn + dt
 		if undrawn >= CANNOT_AFTER and not said then
 			said = true
@@ -122,8 +127,8 @@ local function Watch(s, dt, off)
 	else
 		undrawn = 0
 	end
-	-- the engine looks for a walk left behind only every few seconds
-	if off and off > STRAY and s.path and not fading and not InCombatLockdown() then
+	-- the engine looks for a walk left behind only every few seconds; Corpse.lua sees to its own
+	if off and not ToBody() and off > STRAY and s.path and not fading and not InCombatLockdown() then
 		strayed = strayed + dt
 		local now = GetTime()
 		if strayed >= STRAYED_FOR and (not replanned or now - replanned >= REPLAN_APART) then
@@ -142,6 +147,7 @@ local function Measure(s, usable, drawing)
 	if not report then return end
 	report.planMs = math.max(report.planMs, Round(spent, 2))
 	report.drawMs = math.max(report.drawMs, Round(drawing, 2))
+	if ToBody() then report.marker = Camera.Marker() end
 	if s.path then
 		frames = frames + 1
 		if usable then solved = solved + 1 end
@@ -152,7 +158,7 @@ end
 local function Keep(s, dt, off, usable, drawing)
 	CopyEngineErrors()
 	Watch(s, dt, off)
-	Flights.Remind()
+	if not ToBody() then Flights.Remind() end
 	Measure(s, usable, drawing)
 end
 
@@ -177,18 +183,21 @@ local function Begin(to)
 		Line.SetPath()
 	end
 	Marker.Hide()
+	Prompt.Unflash(CANNOT)
 	goal, applied, paused = to, nil, false
 	undrawn, said, strayed, replanned = 0, false, 0, nil
 	began, frames, solved, planned, settled = GetTime(), 0, 0, Engine.PlanningTime(), false
 	NaviDB = NaviDB or {}
 	report = { result = "walking", legs = "", seconds = 0, frames = 0, solved = 0, planMs = 0, drawMs = 0 }
-	NaviDB.report = report
+	-- the walk to a body has its own, which the trip after it leaves standing
+	NaviDB[to.corpse and "corpse" or "report"] = report
 	Camera.Start()
+	Camera.Corpse(to.corpse and to or nil)
 	running = true
 	driver:SetScript("OnUpdate", Frame)
 end
 
--- The game uses its marker for your corpse, so while dead or in a dungeon the camera stops altogether.
+-- While dead and not yet on the way back to the body, or in a dungeon, the camera stops altogether.
 local function Pause()
 	paused = true
 	driver:SetScript("OnUpdate", nil)
@@ -244,6 +253,7 @@ end)
 SLASH_NAVI1 = "/navi"
 SlashCmdList.NAVI = function(message)
 	if (message or ""):lower():match("^%s*settings%s*$") then return Navi.Settings.Open() end
+	if Navi.Corpse.Dismiss() then return end
 	if not Trip.Active() then return print(INSTRUCTION) end
 	local ok, problem = pcall(function()
 		if not Navi.Quests.Cancel() then Trip.Cancel() end

@@ -37,6 +37,9 @@ goes, so after a few trips you'll know the docks by heart. Another marks the end
 turn-in, then on to the next. It goes by the quest you've focused, or the nearest one you're watching, and uses
 [Questie](https://github.com/Questie/Questie) if you have it. Your own Alt-click always comes first.
 
+**👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
+don't mind. Once you're alive again, it picks up where you left off.
+
 **🧭 The same route everywhere.** On the ground, on the world map and on the minimap.
 
 **🤫 Nothing in your way.** While you're walking there is only the line. A message appears when there's something else to
@@ -64,6 +67,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 | **Show on minimap** | Draws your route there too |
 | **Friend of Fishes** | Allows long swims when they're quicker. Off unless you like it wet |
 | **Follow my quests** | Leads you from one quest objective to the next. Off until you turn it on |
+| **Show the way to your body** | Leads you back after you die. On unless you'd rather wander |
 | **Top message** | Fairy, Plaque, GPS or Floating words |
 | **Reset** | Puts it all back |
 
@@ -106,7 +110,7 @@ NAVI_ADDONS="/path/to/_forever_/Interface/AddOns" tools/install.sh   # and, if t
 ```
 
 `tools/import_engine.py` brings in the route engine. `tools/import_terrain.py` reads ground heights from your own copy
-of the game.
+of the game, and `tools/import_floors.py` the floors of its buildings, bridges and docks.
 
 </details>
 
