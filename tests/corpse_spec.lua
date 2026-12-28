@@ -349,6 +349,31 @@ case("alive again in a fight: no line until it is over, and the usual words", fu
 	end
 end)
 
+case("out of a dungeon alive and in a fight: the line in hand is there, and no words about the fight", function()
+	start()
+	h.place(at(0, 0))
+	local goal = trip(at(400, 0))
+	assert(quads() > 0)
+	client.instance, client.instanceID, client.placeless = true, STOCKADE, true
+	client.fire("PLAYER_ENTERING_WORLD")
+	run(3)
+	is(snap().state, "paused")
+	client.combat = true
+	client.fire("PLAYER_REGEN_DISABLED")
+	client.instance, client.instanceID, client.placeless = false, 0, false
+	client.fire("PLAYER_ENTERING_WORLD")
+	run(3)
+	is(snap().goal, goal)
+	is(snap().state, "walking")
+	assert(words() ~= AFTER_FIGHT, AFTER_FIGHT)
+	assert(quads() > 0, "no line")
+	client.combat = false
+	client.fire("PLAYER_REGEN_ENABLED")
+	run(3)
+	is(snap().state, "walking")
+	clean()
+end)
+
 case("alive again in a fight within reach of the body: the same", function()
 	start()
 	local goal = trip(at(-700, 100))
@@ -1029,6 +1054,23 @@ case("the height given for the body: the ground's, or the floor's where one is k
 	local ground = Navi.Terrain.Height(0, x, y)
 	assert(rise, "no height")
 	assert(math.min(math.abs(rise - (height + 1.5 - ground)), math.abs(rise - (height + 1.5 - feet))) < 0.1, rise)
+	clean()
+end)
+
+case("a body in Goldshire's inn, upstairs or down: the floor over the walking map's height is one of the two", function()
+	start()
+	local x, y = -9454, 17
+	local down, up = 58, 68.2 -- the inn's floors there; the walking map says 64.3
+	die(x, y)
+	led()
+	for _, z in ipairs({ down, up }) do
+		local fine = Navi.Terrain.Floor(0, x, y, z, 1)
+		assert(math.abs(fine - z) < 0.2, fine)
+	end
+	local goal = snap().goal
+	goal.Rise(0, x + 100, y)
+	assert(goal.unsure > 5, "sure of the floor at " .. goal.height)
+	is(goal.Rise(0, x + 5, y), nil, "a line on the ground 5 yards off:")
 	clean()
 end)
 

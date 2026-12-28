@@ -109,6 +109,8 @@ tests/run.sh       # every test
 NAVI_ADDONS="/path/to/_forever_/Interface/AddOns" tools/install.sh   # and, if they pass, copies it into the game
 ```
 
+Tests that need the game installed, or a checkout of the original engine, say so and are skipped where it is missing.
+
 `tools/import_engine.py` brings in the route engine. `tools/import_terrain.py` reads ground heights from your own copy
 of the game, and `tools/import_floors.py` the floors of its buildings, bridges and docks.
 

@@ -212,8 +212,9 @@ local function HeightKey()
 end
 
 local function Height(key, guess)
-	local learned = NaviDB and NaviDB.height and NaviDB.height[key]
-	return learned or guess
+	local heights = type(NaviDB) == "table" and NaviDB.height
+	local learned = type(heights) == "table" and heights[key]
+	return type(learned) == "number" and abs(learned - guess) <= PLAUSIBLE and learned or guess
 end
 
 local function Median(sorted)
@@ -236,7 +237,7 @@ local function Learn(key, guess)
 			table.sort(heights)
 			if heights[3] - heights[1] <= AGREE and abs(a.height - guess) <= PLAUSIBLE and abs(b.height - guess) <= PLAUSIBLE then
 				NaviDB = NaviDB or {}
-				NaviDB.height = NaviDB.height or {}
+				if type(NaviDB.height) ~= "table" then NaviDB.height = {} end
 				NaviDB.height[key] = heights[2]
 				return
 			end
@@ -274,7 +275,7 @@ local started = false
 local held -- what the player had, and gets back
 local ours -- the waypoint we placed, in map terms
 local anchor -- the same in world terms, while the marker can be read against it
-local seenQuest
+local lastSeen = {} -- the quest and the others last seen tracked, to tell what is new
 local clock, retakenAt, ownedSince = 0, nil, nil
 local blocked, unreadable = false, false
 local placed, newest = {}, 0 -- our recent pins, in map terms
@@ -313,6 +314,25 @@ end
 local function Leading()
 	local kind = Kind()
 	return kind == nil or kind == Enum.SuperTrackingType.UserWaypoint
+end
+
+-- What the game can track besides a quest and the waypoint, and lets us give back. A vignette has no letting go of its
+-- own.
+local OTHERS = {
+	{ name = "mapPin", id = "mapPinID", kind = "MapPin", get = "GetSuperTrackedMapPin", set = "SetSuperTrackedMapPin",
+		clear = "ClearSuperTrackedMapPin" },
+	{ name = "content", id = "contentID", kind = "Content", get = "GetSuperTrackedContent", set = "SetSuperTrackedContent",
+		clear = "ClearSuperTrackedContent" },
+	{ name = "vignette", id = "vignetteID", kind = "Vignette", get = "GetSuperTrackedVignette",
+		set = "SetSuperTrackedVignette", clear = "ClearAllSuperTracked" },
+}
+
+-- whether it could be read, and what is tracked: one value, or a type and its ID
+local function Read(other)
+	if not (C_SuperTrack[other.get] and C_SuperTrack[other.set]) then return false end
+	local value, id = C_SuperTrack[other.get]()
+	if canaccessvalue and not (canaccessvalue(value) and canaccessvalue(id)) then return false end
+	return true, value, id
 end
 
 local function OnCorpse() return Kind() == Enum.SuperTrackingType.Corpse end
@@ -359,8 +379,17 @@ end
 -- note anything the player or another addon has tracked since; says whose the waypoint is now
 local function Note()
 	local quest = Quest()
-	if quest and quest ~= seenQuest then
-		held.quest, seenQuest = quest, quest
+	if quest and quest ~= lastSeen.quest then
+		held.quest, lastSeen.quest = quest, quest
+		if quest ~= 0 then held.newest = "quest" end
+	end
+	for _, other in ipairs(OTHERS) do
+		local name, id = other.name, other.id
+		local known, value, number = Read(other)
+		if known and (value ~= lastSeen[name] or number ~= lastSeen[id]) then
+			held[name], held[id], lastSeen[name], lastSeen[id] = value, number, value, number
+			if value then held.newest = name end
+		end
 	end
 	local exists = C_Map.HasUserWaypoint()
 	local uiMap, x, y, z = PlainPoint(C_Map.GetUserWaypoint())
@@ -372,8 +401,37 @@ local function Note()
 	end
 	if ours and Matches(ours, uiMap, x, y) then return "ours" end
 	if PlacedByUs(uiMap, x, y) or Marked(x, y) then return "stale" end
+	local new = not held.map or not Matches({ uiMap = held.map, x = held.x, y = held.y }, uiMap, x, y)
 	held.map, held.x, held.y, held.z, held.tracked = uiMap, x, y, z, Tracked()
+	if new and held.tracked then held.newest = "waypoint" end
 	return "theirs"
+end
+
+-- what is tracked now is no news: we have just changed it
+local function Seen()
+	lastSeen.quest = Quest() or lastSeen.quest
+	for _, other in ipairs(OTHERS) do
+		local known, value, id = Read(other)
+		if known then lastSeen[other.name], lastSeen[other.id] = value, id end
+	end
+end
+
+-- Lets go of whatever goes before our waypoint, where it can be given back. Under one there may be another.
+local function LetGo()
+	for _ = 0, #OTHERS do
+		if Leading() or OnCorpse() then return end
+		local kind, found = Kind(), nil
+		if kind == Enum.SuperTrackingType.Quest then
+			C_SuperTrack.SetSuperTrackedQuestID(0)
+		else
+			for _, other in ipairs(OTHERS) do
+				if kind == Enum.SuperTrackingType[other.kind] then found = other end
+			end
+			if not (found and Read(found) and C_SuperTrack[found.clear]) then return end
+			C_SuperTrack[found.clear]()
+			C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+		end
+	end
 end
 
 -- how good a spot on the ground is for the waypoint with the camera as it stands, or nil if it would not show
@@ -429,12 +487,12 @@ local function Plant(px, py, transform, yaw)
 	spot.x, spot.y = transform.World(spot.mx, spot.my)
 	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
 	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
-	if not Leading() and not OnCorpse() then C_SuperTrack.SetSuperTrackedQuestID(0) end
+	LetGo()
 	patience = SETTLE
 	ours = { uiMap = transform.uiMap, x = spot.mx, y = spot.my }
 	newest = newest % REMEMBERED + 1
 	placed[newest] = ours
-	seenQuest = Quest() or seenQuest
+	Seen()
 	anchor = {
 		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0,
 		nearest = min(NEAREST, spot.distance - 2),
@@ -450,9 +508,26 @@ local function RestoreWaypoint()
 	C_SuperTrack.SetSuperTrackedUserWaypoint(held.map and held.tracked or false)
 end
 
+-- The game may let go of one thing for another, so the newest is given back last.
 local function Restore(waypoint)
 	if waypoint then RestoreWaypoint() end
-	if held.quest and held.quest ~= 0 then C_SuperTrack.SetSuperTrackedQuestID(held.quest) end
+	local function Track(name)
+		if name == "waypoint" then
+			C_SuperTrack.SetSuperTrackedUserWaypoint(held.map ~= nil and held.tracked)
+		elseif name == "quest" and held.quest and held.quest ~= 0 then
+			C_SuperTrack.SetSuperTrackedQuestID(held.quest)
+		end
+		for _, other in ipairs(OTHERS) do
+			if name == other.name and held[name] and C_SuperTrack[other.set] then
+				C_SuperTrack[other.set](held[name], held[other.id])
+			end
+		end
+	end
+	if held.newest ~= "quest" then Track("quest") end
+	for _, other in ipairs(OTHERS) do
+		if held.newest ~= other.name then Track(other.name) end
+	end
+	Track(held.newest)
 end
 
 -- true when the marker is to be read on the corpse, or a waypoint of ours is still given time to take it from there
@@ -704,6 +779,12 @@ end
 ---------------------------------------------------------------- start and stop
 local hooked = false
 
+-- a quest out of the log is not to be tracked again
+local quests = CreateFrame("Frame")
+quests:SetScript("OnEvent", function(_, _, quest)
+	if Usable(quest) then Camera.DropFocus(quest) end
+end)
+
 local function HideMarker()
 	if hooked or not (SuperTrackedFrame and SuperTrackedFrame.UpdateAlpha) then return end
 	hooked = true
@@ -716,7 +797,9 @@ function Camera.Start()
 	if started then return end
 	started = true
 	HideMarker()
-	held, ours, seenQuest = { tracked = false }, nil, nil
+	held, ours, lastSeen = { tracked = false }, nil, {}
+	quests:RegisterEvent("QUEST_TURNED_IN")
+	quests:RegisterEvent("QUEST_REMOVED")
 	Note()
 	retakenAt, ownedSince, blocked, unreadable = nil, nil, false, false
 	body, onBody, owed = nil, false, false
@@ -728,12 +811,18 @@ end
 function Camera.Stop()
 	if not started then return end
 	-- with no pin of ours nothing was changed; an unreadable one may not be ours to overwrite
-	if ours then Restore(Note() ~= "unreadable") elseif owed then Restore(false) end
+	local ok, problem = true, nil
+	if ours or owed then
+		local noted, whose = pcall(Note)
+		ok, problem = pcall(Restore, ours ~= nil and not (noted and whose == "unreadable"))
+	end
+	quests:UnregisterAllEvents()
 	started, held, ours, blocked = false, nil, nil, false
 	body, onBody, owed = nil, false, false
 	Forget()
 	Camera.status = "ok"
 	overlay:Hide()
+	if not ok then error(problem, 0) end
 end
 
 -- The player is a ghost and their body lies there, or nil when that is over. Called after Start.
@@ -748,9 +837,34 @@ function Camera.Marker()
 	return onBody and "corpse" or ours and "waypoint" or nil
 end
 
+-- what was saved, less anything damaged
+local function Whole(saved)
+	if type(saved) ~= "table" then return end
+	local function Number(key) return type(saved[key]) == "number" and saved[key] or nil end
+	local whole = { map = Number("map"), x = Number("x"), y = Number("y"), z = Number("z"), tracked = saved.tracked == true,
+		quest = Number("quest"), pinMap = Number("pinMap"), pinX = Number("pinX"), pinY = Number("pinY"), newest = saved.newest,
+		mapPin = Number("mapPin"), mapPinID = Number("mapPinID"), content = Number("content"),
+		contentID = Number("contentID"), vignette = type(saved.vignette) == "string" and saved.vignette or nil }
+	if not (whole.x and whole.y) then whole.map = nil end
+	if not (whole.pinX and whole.pinY) then whole.pinMap = nil end
+	if not whole.mapPinID then whole.mapPin = nil end
+	if not whole.contentID then whole.content = nil end
+	return whole
+end
+
+local function TracksNothing()
+	if Quest() ~= 0 then return false end
+	for _, other in ipairs(OTHERS) do
+		local known, value = Read(other)
+		if known and value then return false end
+	end
+	return true
+end
+
 -- At login: the player's saved waypoint comes back, and a pin of ours goes, unless the player has since set their own.
 function Camera.Restore(saved)
 	if started then return end
+	saved = Whole(saved)
 	local exists = C_Map.HasUserWaypoint()
 	if not Usable(exists) then return end
 	if exists then
@@ -758,8 +872,8 @@ function Camera.Restore(saved)
 		if not uiMap then return end
 		local pin = saved and saved.pinMap and { uiMap = saved.pinMap, x = saved.pinX, y = saved.pinY }
 		if not (Marked(x, y) or pin and Matches(pin, uiMap, x, y)) then
-			-- the player's own: only the quest let go for them is still to come back
-			if saved and Quest() == 0 then
+			-- the player's own: only what else was let go for them is still to come back
+			if saved and TracksNothing() then
 				held = saved
 				Restore(false)
 				held = nil
@@ -777,5 +891,7 @@ end
 function Camera.Saved()
 	if not held then return end
 	return { map = held.map, x = held.x, y = held.y, z = held.z, tracked = held.tracked, quest = held.quest,
+		mapPin = held.mapPin, mapPinID = held.mapPinID, content = held.content, contentID = held.contentID,
+		vignette = held.vignette, newest = held.newest,
 		pinMap = ours and ours.uiMap, pinX = ours and ours.x, pinY = ours and ours.y }
 end

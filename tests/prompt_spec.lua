@@ -378,6 +378,17 @@ case("choosing a style with nothing to say shows a sample for about 4 s", functi
 	idle("the sample came back:")
 end)
 
+case("a style chosen while a warning is up shows no sample, then or after it", function()
+	start()
+	Prompt.Flash("Look out", 3)
+	Settings.Set("topMessage", "plaque")
+	is(look().title.text, "Look out")
+	run(3.3)
+	idle("after the warning:")
+	run(4)
+	idle("later:")
+end)
+
 case("GPS: the bar only for a known departure, running down; the next step only when there is one", function()
 	start()
 	Settings.Set("topMessage", "gps")

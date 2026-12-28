@@ -25,9 +25,7 @@ local STALE = 0.1 -- seconds after which the ground line's last place for the pl
 local Line = { BLUE = { 0.10, 0.65, 1 }, opacity = 1, thickness = 1 }
 Navi.Line = Line
 
-function Line.hidden() return false end
-
-local Camera, Terrain, Engine, Air = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air
+local Camera, Terrain, Engine, Air, Hills = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air, Navi.Hills
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
@@ -993,14 +991,12 @@ local function Style()
 end
 
 -- the two strips between the sections, which lie about t of the way from sample i to the next, mid yards along
-local function Paint(i, t, mid, from, to, feet, now)
-	local heights = path.ground or path.z
+local function Paint(i, t, mid, from, to, now)
 	local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
 	local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
-	local z = heights[i] and heights[i] + (heights[i + 1] - heights[i]) * t or feet
 	-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
 	local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
-	if twisted or Line.hidden(x, y, z) then return end
+	if twisted then return end
 	local fade = min(1, (to - mid) / FADE_OUT) * min(1, (mid - from) / FADE_IN)
 	local depth = (nearer[3] + farther[3]) / 2
 	if body.on and depth >= NEAR then
@@ -1024,7 +1020,6 @@ local function Ribbon(segment, fraction, feet, now)
 	local at = arc[segment]
 	if fraction > 0 then at = at + fraction * (arc[segment + 1] - at) end
 	local from, to = at + START, min(arc[last], at + REACH)
-	local heights = path.ground or path.z
 	if path.ground then last = min(last, path.hi or 0) end
 
 	local i = segment
@@ -1052,7 +1047,7 @@ local function Ribbon(segment, fraction, feet, now)
 					Section(farther, i, t, feet)
 				end
 				local half = (tb - ta) / pieces / 2
-				Paint(i, t - half, a + (b - a) * (k - 0.5) / pieces, from, to, feet, now)
+				Paint(i, t - half, a + (b - a) * (k - 0.5) / pieces, from, to, now)
 			end
 		else
 			joined = false
@@ -1133,7 +1128,8 @@ function Line.Draw(x, y, feet, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
 			Stand(x, y)
-			Look(segment, map, standing, now, path.ground and (feetSource == "terrain" or feetSource == "floor"))
+			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
+			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
 			Ribbon(segment, fraction, standing, now)
 		end
 	end

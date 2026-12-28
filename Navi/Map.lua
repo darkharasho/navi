@@ -79,15 +79,10 @@ local function TryPick(uiMap, x, y)
 	if map then Trip.Start({ map = map, x = wx, y = wy }) end
 end
 
--- an error in anything of ours is recorded and ends the trip, not thrown at the game every frame
-local function Guarded(fn)
-	return function(...)
-		local ok, problem = pcall(fn, ...)
-		if not ok then Navi.Fail("map", problem) end
-	end
+local function Pick(...)
+	local ok, problem = pcall(TryPick, ...)
+	if not ok then Navi.Fail("map", problem) end
 end
-
-local Pick = Guarded(TryPick)
 
 -- a place on OpenMap's stitched world
 local function PickStitched(api, u, v)
@@ -430,6 +425,19 @@ function Map.Recolor()
 end
 
 ---------------------------------------------------------------- keeping up
+local Drawing = Navi.Extra("map", function()
+	layer:SetScript("OnUpdate", nil)
+	kept, keptFor, drawnFor = nil, nil, nil
+	marker:Hide()
+	for _, line in ipairs(pool) do line:Hide() end
+	Unhide()
+end)
+
+-- the same function, whose errors only take the drawing away
+local function Guarded(fn)
+	return function(...) Drawing(fn, ...) end
+end
+
 -- runs only while a trip is on and the map is open
 local OnUpdate = Guarded(function(_, elapsed)
 	since = since + elapsed
@@ -494,9 +502,9 @@ local function Build()
 		self:UnregisterEvent("USER_WAYPOINT_UPDATED")
 		if shield then shield:Hide() end
 	end)
-	events:SetScript("OnEvent", function()
+	events:SetScript("OnEvent", Guarded(function()
 		if Goal() then HideWaypoint() end
-	end)
+	end))
 	if events:IsVisible() then events:RegisterEvent("USER_WAYPOINT_UPDATED") end
 
 	local input = CreateFrame("Frame")

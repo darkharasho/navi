@@ -23,6 +23,7 @@ local SCALE = 2 -- px a yard in the top-down view
 local function world()
 	local client = dofile("tests/client.lua")
 	local ns = client.load("Navi/Camera.lua")
+	client.load("Navi/Extras.lua")
 	client.load("Navi/Line.lua")
 	return { client = client, Camera = ns.Camera, Line = ns.Line }
 end
@@ -366,18 +367,6 @@ test("secret values hide the line without an error", function()
 	assert(w.Line.Draw(X, Y, 0, 10) == nil and #quads(w) == 0, "secret continent")
 end)
 
-test("the hidden hook drops stretches, given world coordinates", function()
-	local w = topdown()
-	w.Line.hidden = function(x, _, z)
-		assert(abs(z - 7) < 1e-6, "height " .. z)
-		return x > X + 20
-	end
-	w.Line.SetPath(route({ { 0, 0, 7 }, { 100, 0, 7 } }), 1)
-	w.Line.Draw(X, Y, 7, 0)
-	local core = quads(w)
-	near((middle(w, core[#core][3], core[#core][4])), 20, 1e-6, "last shown")
-end)
-
 test("fade out: 0.6 s, then cleared and done once", function()
 	local w = topdown()
 	local client = w.client
@@ -612,14 +601,23 @@ local function facing(pitch, zoom, yaw, mounted)
 		end
 	end
 	w.Line.SetPath(route({ { 0, 0, 0 }, { 200, 0, 0 } }), 1)
-	-- where each yard of the line is, to tell which a quad belongs to
-	w.Line.hidden = function(x) w.spots[#w.spots + 1] = x - X end
 	return w
+end
+
+-- the yards along the line of the point between two corners
+local function along(client, a, b)
+	local cx, cy = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+	local found, best = nil, huge
+	for at = 0, 160, 0.025 do
+		local x, y, depth = client.project(X + at, Y, 0)
+		local d = depth > 0.5 and (x - cx) ^ 2 + (y - cy) ^ 2 or huge
+		if d < best then found, best = at, d end
+	end
+	return found
 end
 
 -- the share of its strength each core quad has, with the pixels from the true body's middle line to the quad
 local function strengths(w)
-	w.spots = {}
 	w.Line.Draw(X, Y, 0, 0)
 	local client = w.client
 	local height = client.camera.pivot * 1.15
@@ -633,12 +631,9 @@ local function strengths(w)
 	local core = quads(w)
 	for _, q in ipairs(core) do
 		local cx, cy = (q[1][1] + q[2][1] + q[3][1] + q[4][1]) / 4, (q[1][2] + q[2][2] + q[3][2] + q[4][2]) / 4
-		local mid, best = nil, huge
-		for _, at in ipairs(w.spots) do
-			local tx, ty, depth = client.project(X + at, Y, 0)
-			local d = depth > 0.5 and (tx - cx) ^ 2 + (ty - cy) ^ 2 or huge
-			if d < best then mid, best = at, d end
-		end
+		-- between the yards along the line of its two ends, to the
+		-- sixteenth: the line is cut into half yards and yards, and their quarters
+		local mid = math.floor((along(client, q[1], q[2]) + along(client, q[3], q[4])) * 8 + 0.5) / 16
 		local full = 0.85 * min(1, (150 - mid) / 12) * min(1, (mid - 1.5) / 3)
 		local span = (hx - sx) ^ 2 + (hy - sy) ^ 2
 		local t = span > 0 and max(0, min(1, ((cx - sx) * (hx - sx) + (cy - sy) * (hy - sy)) / span)) or 0
@@ -727,6 +722,7 @@ test("a 20,000 yd route over real terrain: every frame under 3 ms, the median un
 	end
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Terrain.lua")
+	client.load("Navi/Extras.lua")
 	client.load("Navi/Line.lua")
 	local Camera, Line = ns.Camera, ns.Line
 	client.player.facing, client.camera.yaw = 0, 0

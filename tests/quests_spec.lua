@@ -71,6 +71,40 @@ case("the game's focused quest is followed, whatever its level", function()
 	is(headed(), "-500 0")
 end)
 
+case("a flight point or the like tracked on the map is no focused quest, and is tracked again afterwards", function()
+	for _, pins in ipairs({ "replaced", "kept" }) do
+		for _, before in ipairs({ true, false }) do
+			h.start(world())
+			local client = h.client
+			client.pins = pins
+			-- the ID is that of a quest in the log
+			local function track() C_SuperTrack.SetSuperTrackedMapPin(Enum.SuperTrackingMapPinType.TaxiNode, 2) end
+			local headed
+			if before then track() end
+			follow()
+			if not before then
+				headed = h.headed()
+				track()
+			end
+			run(8)
+			is(h.Camera.Focus(), nil, pins)
+			assert(h.headed(), "no trip")
+			if headed then is(h.headed(), headed, pins) end
+			headed = h.headed()
+			is(h.Camera.status, "ok", pins)
+			local trackings = client.trackings
+			run(5)
+			is(client.trackings, trackings, "tugging at it:")
+			follow(false)
+			is(client.mapPin and client.mapPin[2], 2, pins .. ", afterwards:")
+			-- without it the choice is the same
+			client.mapPin = nil
+			follow()
+			is(h.headed(), headed)
+		end
+	end
+end)
+
 case("Questie's focus comes before the nearest", function()
 	with({ before = function() h.questie.global.db.char.TrackerFocus = 2 end })
 	follow()

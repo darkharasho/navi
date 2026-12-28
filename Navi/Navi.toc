@@ -65,6 +65,7 @@ Engine\Ready.lua
 
 Ride.lua
 Trip.lua
+Extras.lua
 Icons.lua
 Prompt\Parts.lua
 Prompt\Fairy.lua

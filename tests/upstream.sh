@@ -3,7 +3,13 @@
 cd "$(dirname "$0")/.." || exit 1
 pin=7f1ae769716c79d08562c2b92cdee5d31dec1212
 core=v1.18.13
-source=${NAVI_SPF_SOURCE:-$HOME/dev/navi-upstream/shortest-path-forever}
+upstreams=$HOME/dev/navi-upstream
+source=${NAVI_SPF_SOURCE:-$upstreams/shortest-path-forever}
+
+if [ -z "$NAVI_SPF_SOURCE" ] && [ ! -e "$upstreams" ]; then
+	echo "skipped: no checkout of the original engine at $source (set NAVI_SPF_SOURCE)"
+	exit 0
+fi
 
 [ "$(git -C "$source" rev-parse HEAD)" = "$pin" ] || { echo "$source is not at $pin" >&2; exit 1; }
 [ "$(git -C "$source/../forever-core" describe --tags 2>/dev/null)" = "$core" ] ||

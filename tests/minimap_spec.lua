@@ -332,6 +332,40 @@ case("the next stop has a dot, walking to it and waiting at it", function()
 	dot("waiting")
 end)
 
+case("where an airship's stop is the ship itself, the dot is where you wait for it, as with the sign and the words", function()
+	start()
+	local id, dock
+	for key, d in pairs(NaviPathData.ns.Docks) do
+		if not d.walk and (not id or key < id) then id, dock = key, d end
+	end
+	assert(id, "no such dock")
+	-- the walk ends on the deck beside it, and the stop is in the air
+	local function spot(dx, dy) return { map = dock.map, x = dock.x + dx, y = dock.y + dy, z = dock.z - 18 } end
+	local from = { kind = "dock", id = id, map = dock.map, x = dock.x, y = dock.y, z = dock.z }
+	local first, deck = spot(-40, 0), spot(-6, 4)
+	local leg = { mode = "walk", from = first, to = from, walkPoints = { first, deck, from }, measured = true }
+	local ride = { mode = "zeppelin", from = from, to = points({ { 3000, 0 } })[1] }
+	client.player.map, client.player.x, client.player.y = dock.map, first.x, first.y
+	script.legs = { leg, ride }
+	Trip.Start({ map = dock.map, x = dock.x + 3000, y = dock.y })
+	script.report()
+	run(0.2)
+	local wait = Engine.WaitingSpot(ride, leg)
+	assert(wait.x ~= dock.x or wait.y ~= dock.y, "nothing to tell apart")
+	local function dot(what)
+		assert(Small.stop.rim:IsShown(), what .. ": no stop dot")
+		local x, y = place(wait.x, wait.y)
+		local at = Small.stop.middle.point
+		assert(abs(at[4] - x) < 1e-6 and abs(at[5] - y) < 1e-6, what .. ": dot astray")
+	end
+	dot("walking")
+	script.index = 2
+	client.player.x = first.x + 20
+	script.report()
+	run(0.2)
+	dot("waiting")
+end)
+
 local function gone(what)
 	assert(#lines(true) == 0, what .. ": lines left")
 	assert(not Small.goal.rim:IsShown() and not Small.goal.middle:IsShown() and not Small.stop.rim:IsShown(),
