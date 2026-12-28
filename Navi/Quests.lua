@@ -575,8 +575,9 @@ function Quests.SetOn(wanted)
 	end
 	saved = type(NaviCharDB) == "table" and type(NaviCharDB.quest) == "table" and NaviCharDB.quest or nil
 	waiting = type(NaviCharDB) == "table" and NaviCharDB.questWait == true or nil
-	if waiting then said, saved = PICK, nil end -- said when the wait began
-	if saved and saved.quest and saved.key then
+	if waiting then said = PICK end -- said when the wait began
+	-- a trip to the quest that ended may still come back: it is known for the mode's own by what was saved, and let go
+	if not waiting and saved and saved.quest and saved.key then
 		current = { quest = saved.quest, key = saved.key, there = saved.there, places = {}, aimed = saved.x ~= nil }
 	end
 	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end

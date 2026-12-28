@@ -96,8 +96,32 @@ case("where the game tells no zone, it asks for the name", function()
 	is(#printed, 1)
 end)
 
-case("one number, words and nothing do what they did", function()
-	SlashCmdList.NAVI("45.8")
+case("decimal commas, brackets, a slash and a colon", function()
+	for _, text in ipairs({ "45,8 58,2", "45,8, 58,2", "45,8,58,2", "(45.8, 58.2)", "45.8 / 58.2", "Elwynn Forest: 45.8, 58.2" }) do
+		SlashCmdList.NAVI(text)
+		near(Trip.Goal(), world(1429, 45.8, 58.2))
+		Trip.Cancel()
+	end
+	SlashCmdList.NAVI("45,58")
+	near(Trip.Goal(), world(1429, 45, 58))
+	is(#printed, 0, "printed:")
+end)
+
+case("what is not understood is answered, and the trip goes on", function()
+	SlashCmdList.NAVI("40, 60")
+	for i, text in ipairs({ "45.8", "Westfall", "x 45.8 y 58.2" }) do
+		SlashCmdList.NAVI(text)
+		is(#printed, i, text)
+		near(Trip.Goal(), world(1429, 40, 60))
+	end
+	for _, text in ipairs({ "stop", " Cancel " }) do
+		SlashCmdList.NAVI("40, 60")
+		SlashCmdList.NAVI(text)
+		is(Trip.Active(), false, text)
+	end
+end)
+
+case("nothing does what it did", function()
 	SlashCmdList.NAVI("")
 	is(Trip.Active(), false)
 	is(printed[1], "Hold Alt and click a spot on your map, then follow the line.")

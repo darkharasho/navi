@@ -6,6 +6,7 @@ local Usable = Engine.Usable
 
 local ZONE = 3 -- Enum.UIMapType.Zone; what is above it is a map inside a zone
 local EXAMPLE = "Type it like this: /navi 45.8, 58.2 or /navi Westfall 45.8, 58.2"
+local STOP = { [""] = true, stop = true, cancel = true, clear = true }
 
 local Coords = {}
 Navi.Coords = Coords
@@ -33,10 +34,17 @@ local function Named(name)
 	return not several and found or nil
 end
 
--- What was typed after /navi: true when it was a place, whether or not it could be gone to.
+-- What was typed after /navi: false when it asks to stop; anything else is a place, or is answered with how to type one.
 function Coords.Go(message)
-	local zone, x, y = message:match("^%s*(%D-)%s*(%d+%.?%d*)%s*[,;%s]%s*(%d+%.?%d*)")
-	if not x then return false end
+	if STOP[message:lower():match("^%s*(.-)%s*$")] then return false end
+	message = message:gsub("’", "'"):gsub("[()%[%]]", " ")
+	-- 45,8 58,2: the comma is a decimal one
+	message = message:gsub("(%d+),(%d+)([,;/%s]%s*)(%d+),(%d+)", "%1.%2 %4.%5")
+	local zone, x, y = message:match("^%s*(%D-)[%s:,;]*(%d+%.?%d*)%s*[,;/%s]%s*(%d+%.?%d*)")
+	if not x then
+		print("Navi: I didn't get that. " .. EXAMPLE)
+		return true
+	end
 	x, y = tonumber(x), tonumber(y)
 	if x > 100 or y > 100 then
 		print("Navi: map coordinates go from 0 to 100. " .. EXAMPLE)
