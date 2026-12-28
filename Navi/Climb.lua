@@ -324,6 +324,8 @@ function Climb.Check(st, line)
 	return troubles, feet, along
 end
 
+local WADE = 2 -- yards of water one walks through
+
 -- Whether the walking map has ground at a height in the cell of a spot: it keeps a way found on the terrain out of
 -- rocks, houses and deep water, which the terrain does not show.
 local function Walkable(st, x, y, h, own)
@@ -333,7 +335,8 @@ local function Walkable(st, x, y, h, own)
 	local node, z, at = cell, st.z[k], st.at[k]
 	while node do
 		local v = val[node + 1]
-		if (v == 1 or v == 3) and abs(z[node + 1] - h) <= (own and 4 or 8) then return true end
+		if (v == 1 or v == 3) and abs(z[node + 1] - h) <= (own and 5.5 or 8) then return true end
+		if v == 2 and abs(z[node + 1] - h) <= WADE then return true end
 		node = node == cell and at[-(cell + 1)] or node + 1
 		if node and at[node + 1] ~= cell then node = nil end
 	end
@@ -387,6 +390,24 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known)
 						if walkable == nil then
 							walkable = Walkable(st, x, y, h, own)
 							walkables[id] = walkable
+						end
+						if walkable and d >= 4 and rise <= 0.9 then
+							-- the edge of a stair may lie between the two
+							local fromX, fromY = At(i, j)
+							local between = Terrain.Floor(map, (x + fromX) / 2, (y + fromY) / 2, f, STAIR)
+							walkable = not between or between - f <= 1.05
+						elseif walkable and own and rise > 0.9 then
+							-- a slope, or one high step?
+							local fromX, fromY = At(i, j)
+							local last = f
+							for part = 1, 3 do
+								local now = Terrain.Floor(map, fromX + (x - fromX) * part / 3, fromY + (y - fromY) * part / 3, last, STAIR)
+								if not now or now - last > 1.05 then
+									walkable = false
+									break
+								end
+								last = now
+							end
 						end
 						if walkable and (own or rise <= max(LIP, RISE * length) and (ground <= STAND or rise < -0.7 * length)) then
 							local more = max(0, abs(rise) - 1.1 * length - 0.2) * (rise < 0 and 15 or 6)
@@ -451,6 +472,7 @@ local function Pulled(st, way)
 	return out
 end
 
+local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
 
 -- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
@@ -463,22 +485,37 @@ function Climb.Mend(st, line, stand, known)
 	known.lost = known.lost or {}
 	local troubles, feet, along = Climb.Check(st, line)
 	local function spot(d)
-		local i = 2
-		while i < #line and along[i] < d do i = i + 1 end
-		local a, b = line[i - 1], line[i]
-		local long = along[i] - along[i - 1]
-		local t = long > 0 and max(0, min(1, (d - along[i - 1]) / long)) or 0
-		return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, i
-	end
-	local function foot(d, forward)
-		local best
-		for _, one in ipairs(feet) do
-			if one[2] then
-				if forward and one[1] >= d then return one end
-				if not forward and one[1] <= d then best = one elseif not forward then break end
-			end
+		local low, high = 2, #line
+		while low < high do
+			local middle = floor((low + high) / 2)
+			if along[middle] < d then low = middle + 1 else high = middle end
 		end
-		return best
+		local a, b = line[low - 1], line[low]
+		local long = along[low] - along[low - 1]
+		local t = long > 0 and max(0, min(1, (d - along[low - 1]) / long)) or 0
+		return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, low, a.z and b.z and a.z + (b.z - a.z) * t
+	end
+	-- What they stand on at d or the nearest place on from there, where that is what the line goes over and not something
+	-- under it; far from any, as on easy ground, the line's own height.
+	local function foot(d, forward)
+		local low, high = 1, #feet
+		while low < high do
+			local middle = floor((low + high) / 2)
+			if feet[middle][1] < d then low = middle + 1 else high = middle end
+		end
+		local step = forward and 1 or -1
+		if not forward and feet[low][1] > d then low = low - 1 end
+		local one = feet[low]
+		while one and abs(one[1] - d) <= REST do
+			if one[2] and (forward and one[1] >= d or not forward and one[1] <= d) then
+				local _, _, _, z = spot(one[1])
+				if not z or abs(z - one[2]) <= 4 then return one end
+			end
+			low = low + step
+			one = feet[low]
+		end
+		local _, _, _, z = spot(d)
+		return z and { d, z }
 	end
 	-- bad places near each other are one; steep ones only count where there is enough of them
 	local groups = {}
