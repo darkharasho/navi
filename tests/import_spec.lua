@@ -3,7 +3,7 @@ local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
 -- The road data as tools/import_engine.py writes it from PIN. Baking the edges takes a minute, so that is not done
 -- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
 local ROAD_CELLS = "f7978bdf86ef827313a7f9557dfec908a614f1a2a4b96d6a937f70cca9510389"
-local ROAD_EDGES = "fc64e889a47dbb1622b8a50e1ecb2ba091168efa810db200ed7aac93b04ebcfd"
+local ROAD_EDGES = "99229a5b5bd1ec096fb20bf8aaa9d9d0054c13381887833310ac4664b499da96"
 local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
 
 local function check(ok, message)

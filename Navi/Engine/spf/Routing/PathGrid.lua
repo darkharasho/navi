@@ -2896,9 +2896,6 @@ end
 -- the line by under 0.3%.
 local REFUSALS = 2
 
--- How far in yards a pull may pass from a road point of the walk it replaces.
-local ROAD_TOLERANCE = 8
-
 -- Collapse a node path to its turns, then pull the string: the shortest line through the turns in which each pulled
 -- segment is in sight (#1024). Joining the furthest point in sight from each anchor is not the shortest line.
 -- A pulled segment ignores clearance bits on dry base steps away from water and looks past a few entries hidden from
@@ -3000,7 +2997,7 @@ local function smooth(st, P, ends)
 	-- A straight line between two entries that passes every road point of the walk between them closely, and can be
 	-- walked. A node off its cell's centre is traced from where it stands.
 	local function held(a, b, p, q)
-		local most = (ns.PathGrid.roadTolerance or ROAD_TOLERANCE) / st.cs
+		local most = P.near
 		local dx, dy = X[b] - X[a], Y[b] - Y[a]
 		local long = dx * dx + dy * dy
 		for j = a + 1, b - 1 do

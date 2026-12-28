@@ -859,20 +859,75 @@ local function Unroaded(hz)
 	return hz.unroaded
 end
 Path.Unroaded = Unroaded
+-- The road preference without the hazards, for a short walk to a flight master or dock, which no hazard may turn away.
+local function Unhazarded(hz)
+	if not hz.roads then
+		return nil
+	end
+	hz.unhazarded = hz.unhazarded
+		or {
+			roads = hz.roads,
+			roadFactor = hz.roadFactor,
+			key = "connector:roads:" .. tostring(hz.roadFactor),
+			Point = function()
+				return 1
+			end,
+			Charged = function()
+				return false
+			end,
+			Near = function()
+				return false
+			end,
+		}
+	return hz.unhazarded
+end
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
--- ns.Towns, baked beside the road edges, has the towns whose streets are taken further out of the way.
+-- How far in yards a straight line may pass from a road point of the walk it replaces. A town's streets are narrow, and
+-- 8 yd from one is grass or a wall.
+local ROAD_TOLERANCE, TOWN_TOLERANCE = 8, 6
+-- Yards between a road walk's ends under which its search is exact. Further apart it takes too long.
+local EXACT_UNDER = 600
 
-local function Stretch(map, from, to)
+-- The town both places are in (ns.Towns, baked beside the road edges). Its stretch, if any, takes the place of
+-- ROAD_STRETCH there.
+local function TownOf(map, from, to)
 	local function within(t, p)
 		return t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
 	end
 	for _, t in ipairs(ns.Towns or {}) do
 		if within(t, from) and within(t, to) then
-			return t.stretch or ROAD_STRETCH
+			return t
 		end
 	end
-	return ROAD_STRETCH
+end
+
+-- What run asks while roads are preferred, in one table: a function may have no more than 60 upvalues.
+local Prefer = {}
+
+-- How many times the least cost a yard the search guesses for the way still to go.
+function Prefer.eager(from, to)
+	return (to.x - from.x) ^ 2 + (to.y - from.y) ^ 2 < EXACT_UNDER ^ 2 and 1 or 2.5
+end
+
+function Prefer.near(map, from, to)
+	return Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
+end
+
+-- Whether the straight line from a to b passes closely every road point among path entries first..last.
+function Prefer.along(P, ax, ay, bx, by, first, last)
+	local dx, dy = bx - ax, by - ay
+	local long, most = dx * dx + dy * dy, P.near
+	for i = first, last do
+		if P.r[i] == (P.r[i - 1] or 0) then
+			local x, y = P.sx[i] - ax, P.sy[i] - ay
+			local t = long > 0 and max(0, min(1, (x * dx + y * dy) / long)) or 0
+			if (x - t * dx) ^ 2 + (y - t * dy) ^ 2 > most * most + 1e-9 then
+				return false
+			end
+		end
+	end
+	return true
 end
 
 -- A drawn corner sharper than this is rounded into an arc of joints no sharper than the second, leaving each leg at
@@ -1701,7 +1756,7 @@ end
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
 local function run(map, from, to, waterCost, costOnly, hz, job)
 	if hz and hz.ConnectorWalk and hz.ConnectorWalk(from, to) then
-		hz = nil
+		hz = Unhazarded(hz)
 	end
 	if costOnly then
 		hz = Unroaded(hz)
@@ -1809,11 +1864,12 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local goalY = y0 + (gk % st.ny * C + goalCell % C + 0.5) * cs
 		local lower = max(0, 1 - 0.5 / cs)
 		local margin = SNAP * SQRT2 * cs
+		local eager = roadsOn and Prefer.eager(from, to) or 1
 		local function h(id)
 			local x, y = nodeXY(st, id)
 			local dx, dy = abs(x - goalX), abs(y - goalY)
 			local gap = dx > dy and dx + (SQRT2 - 1) * dy or dy + (SQRT2 - 1) * dx
-			return max(0, gap - margin) * lower * (roadsOn and 2.5 or 1)
+			return max(0, gap - margin) * lower * eager
 		end
 		agen = agen + 1
 		local gen = agen
@@ -1823,7 +1879,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		-- so a cheaper approach can reach a landing before it closes.
 		local cap = job and job.cap
 		local function relax(v, gv, rv, fromNode)
-			if cap and rv + (v ~= GOAL and h(v) / 2.5 or 0) > cap then
+			if cap and rv + (v ~= GOAL and h(v) / eager or 0) > cap then
 				return
 			end
 			if stamp[v] ~= gen or gv < g[v] then
@@ -1922,6 +1978,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	end
 	if roadsOn then
 		P.distance, P.field, P.r, P.roadFactor = {}, {}, {}, offroad
+		P.near = Prefer.near(map, from, to) / cs
 	end
 	local seen = {}
 	local function add(k, node)
@@ -2052,20 +2109,8 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local length = startLength + P.distance[n] + goalLength
 		P.fieldShare = length > 0 and (startField + P.field[n] + goalField) / length or 0
 	end
-	local function roadClear(ax, ay, bx, by, first, last, length, field)
-		local distance, off = P.distance, P.field
-		return not distance
-			or not off
-			or Grid.roadClear(
-				st,
-				ax,
-				ay,
-				bx,
-				by,
-				length + distance[last] - distance[first],
-				field + off[last] - off[first],
-				P.fieldShare or 0
-			)
+	local function roadClear(ax, ay, bx, by, first, last)
+		return not P.r or Prefer.along(P, ax, ay, bx, by, first, last)
 	end
 	-- The end segments the line is drawn with, for the pull to measure and check as drawn.
 	local function startClear(j)
@@ -3252,7 +3297,8 @@ local function AlongRoads(job)
 	if not plain then
 		return plain, plainCost
 	end
-	local stretch = Stretch(job.map, job.from, job.to)
+	local town = TownOf(job.map, job.from, job.to)
+	local stretch = town and town.stretch or ROAD_STRETCH
 	job.cap = plainCost * stretch
 	local road, cost = Capped(job, function()
 		return run(job.map, job.from, job.to, job.waterCost, false, hz, job)

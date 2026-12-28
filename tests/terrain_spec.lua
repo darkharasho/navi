@@ -693,11 +693,22 @@ local function swimming()
 	ns.PlanContext.SwimCost = function() return ns.Planner.FOOT_SWIM end
 end
 
+-- A walk that jumps off the side of Lakeshire's bridge, as the engine drew it once: these are about the line and the feet,
+-- and where the engine's own walk jumps has changed since.
+local function offLakeshire()
+	local path = {}
+	for i, q in ipairs({ { -9317, -2271, 72 }, { -9317.4, -2272.6, 72 }, { -9317.4, -2264.7, 56 }, { -9277.6, -2224.9, 64 },
+		{ -9269.7, -2216.9, 64 }, { -9270, -2215, 64 } }) do
+		path[i] = { map = 0, x = q[1], y = q[2], z = q[3], jump = i == 2 or nil }
+	end
+	return path
+end
+
 -- the walk from the deck of Lakeshire's bridge to the far bank leaves the deck over its side: until there the line
 -- is on the deck, however near the terrain the rest of the way down comes
 test("the line stays on the Lakeshire deck up to where the route drops off it", function()
 	swimming()
-	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
+	local path = offLakeshire()
 	swimming()
 	local p = client.player
 	p.map, p.x, p.y = 0, path[1].x, path[1].y
@@ -728,7 +739,7 @@ end)
 -- has that floor past y -2262): the route starts down some 10 yd before the deck ends, and the feet are not to go with it
 test("the feet stay on the Lakeshire deck until the player leaves it", function()
 	swimming()
-	local path = walking(0, { -9317, -2271 }, { -9270, -2215 })
+	local path = offLakeshire()
 	swimming()
 	local p = client.player
 	p.map, p.x, p.y = 0, path[1].x, path[1].y

@@ -175,7 +175,8 @@ local HELD = {
 	["Stormwind causeway, out"] = { median = 3.8, high = 9.5, zigzags = 4 },
 	["Stormwind causeway, back"] = { median = 4, high = 10.8, zigzags = 2 },
 	["Darnassus bridge, out"] = { high = 4.2 },
-	["Darnassus bridge, back"] = { high = 7 },
+	-- 1.2 while its last stretch still stepped back to the middle of the goal's cell; on the deck itself it is 1.2 yet
+	["Darnassus bridge, back"] = { median = 1.8, high = 7 },
 	["bridge at 68, 322, out"] = { median = 3, high = 8, zigzags = 3 },
 	["bridge at 68, 322, back"] = { median = 2.2, high = 8.2 },
 }

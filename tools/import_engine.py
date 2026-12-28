@@ -49,7 +49,7 @@ PATCHES = {
 \t-- A straight line between two entries that passes every road point of the walk between them closely, and can be
 \t-- walked. A node off its cell's centre is traced from where it stands.
 \tlocal function held(a, b, p, q)
-\t\tlocal most = (ns.PathGrid.roadTolerance or ROAD_TOLERANCE) / st.cs
+\t\tlocal most = P.near
 \t\tlocal dx, dy = X[b] - X[a], Y[b] - Y[a]
 \t\tlocal long = dx * dx + dy * dy
 \t\tfor j = a + 1, b - 1 do
@@ -78,12 +78,6 @@ PATCHES = {
 \t\telseif off(p) or off(q) then
 \t\t\treturn false
 """),
-        ("""local REFUSALS = 2
-""", """local REFUSALS = 2
-
--- How far in yards a pull may pass from a road point of the walk it replaces.
-local ROAD_TOLERANCE = 8
-"""),
     ),
     "Routing/Path.lua": (
         # Planning prices walks with roads off: preferring roads changes which way a walk goes, never whether to walk,
@@ -103,20 +97,75 @@ local function Unroaded(hz)
 \treturn hz.unroaded
 end
 Path.Unroaded = Unroaded
+-- The road preference without the hazards, for a short walk to a flight master or dock, which no hazard may turn away.
+local function Unhazarded(hz)
+\tif not hz.roads then
+\t\treturn nil
+\tend
+\thz.unhazarded = hz.unhazarded
+\t\tor {
+\t\t\troads = hz.roads,
+\t\t\troadFactor = hz.roadFactor,
+\t\t\tkey = "connector:roads:" .. tostring(hz.roadFactor),
+\t\t\tPoint = function()
+\t\t\t\treturn 1
+\t\t\tend,
+\t\t\tCharged = function()
+\t\t\t\treturn false
+\t\t\tend,
+\t\t\tNear = function()
+\t\t\t\treturn false
+\t\t\tend,
+\t\t}
+\treturn hz.unhazarded
+end
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
--- ns.Towns, baked beside the road edges, has the towns whose streets are taken further out of the way.
+-- How far in yards a straight line may pass from a road point of the walk it replaces. A town's streets are narrow, and
+-- 8 yd from one is grass or a wall.
+local ROAD_TOLERANCE, TOWN_TOLERANCE = 8, 6
+-- Yards between a road walk's ends under which its search is exact. Further apart it takes too long.
+local EXACT_UNDER = 600
 
-local function Stretch(map, from, to)
+-- The town both places are in (ns.Towns, baked beside the road edges). Its stretch, if any, takes the place of
+-- ROAD_STRETCH there.
+local function TownOf(map, from, to)
 \tlocal function within(t, p)
 \t\treturn t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
 \tend
 \tfor _, t in ipairs(ns.Towns or {}) do
 \t\tif within(t, from) and within(t, to) then
-\t\t\treturn t.stretch or ROAD_STRETCH
+\t\t\treturn t
 \t\tend
 \tend
-\treturn ROAD_STRETCH
+end
+
+-- What run asks while roads are preferred, in one table: a function may have no more than 60 upvalues.
+local Prefer = {}
+
+-- How many times the least cost a yard the search guesses for the way still to go.
+function Prefer.eager(from, to)
+\treturn (to.x - from.x) ^ 2 + (to.y - from.y) ^ 2 < EXACT_UNDER ^ 2 and 1 or 2.5
+end
+
+function Prefer.near(map, from, to)
+\treturn Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
+end
+
+-- Whether the straight line from a to b passes closely every road point among path entries first..last.
+function Prefer.along(P, ax, ay, bx, by, first, last)
+\tlocal dx, dy = bx - ax, by - ay
+\tlocal long, most = dx * dx + dy * dy, P.near
+\tfor i = first, last do
+\t\tif P.r[i] == (P.r[i - 1] or 0) then
+\t\t\tlocal x, y = P.sx[i] - ax, P.sy[i] - ay
+\t\t\tlocal t = long > 0 and max(0, min(1, (x * dx + y * dy) / long)) or 0
+\t\t\tif (x - t * dx) ^ 2 + (y - t * dy) ^ 2 > most * most + 1e-9 then
+\t\t\t\treturn false
+\t\t\tend
+\t\tend
+\tend
+\treturn true
 end
 
 -- A drawn corner sharper than this is rounded into an arc of joints no sharper than the second, leaving each leg at
@@ -945,7 +994,7 @@ end
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
 local function run(map, from, to, waterCost, costOnly, hz, job)
 \tif hz and hz.ConnectorWalk and hz.ConnectorWalk(from, to) then
-\t\thz = nil
+\t\thz = Unhazarded(hz)
 \tend
 \tif costOnly then
 \t\thz = Unroaded(hz)
@@ -955,15 +1004,45 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 """, """local function runMany(map, from, targets, waterCost, reverse, job, hz)
 \thz = Unroaded(hz)
 """),
-        # A yard off the road costs three, so an estimate of one a yard spreads the search over the whole region.
+        # A yard off the road costs three, so an estimate of one a yard spreads the search over the whole region. A higher
+        # one can miss the best walk, and over a short distance it did, cutting over grass between two streets.
+        ("""\t\tlocal margin = SNAP * SQRT2 * cs
+""", """\t\tlocal margin = SNAP * SQRT2 * cs
+\t\tlocal eager = roadsOn and Prefer.eager(from, to) or 1
+"""),
         ("""\t\t\treturn max(0, gap - margin) * lower
-""", """\t\t\treturn max(0, gap - margin) * lower * (roadsOn and 2.5 or 1)
+""", """\t\t\treturn max(0, gap - margin) * lower * eager
+"""),
+        # The line's first and last stretch is held near the road as the rest is (see PathGrid.lua). By the share of
+        # painted cells it was refused, and the walk began by stepping back to the middle of its own cell.
+        ("""\t\tP.distance, P.field, P.r, P.roadFactor = {}, {}, {}, offroad
+""", """\t\tP.distance, P.field, P.r, P.roadFactor = {}, {}, {}, offroad
+\t\tP.near = Prefer.near(map, from, to) / cs
+"""),
+        ("""\tlocal function roadClear(ax, ay, bx, by, first, last, length, field)
+\t\tlocal distance, off = P.distance, P.field
+\t\treturn not distance
+\t\t\tor not off
+\t\t\tor Grid.roadClear(
+\t\t\t\tst,
+\t\t\t\tax,
+\t\t\t\tay,
+\t\t\t\tbx,
+\t\t\t\tby,
+\t\t\t\tlength + distance[last] - distance[first],
+\t\t\t\tfield + off[last] - off[first],
+\t\t\t\tP.fieldShare or 0
+\t\t\t)
+\tend
+""", """\tlocal function roadClear(ax, ay, bx, by, first, last)
+\t\treturn not P.r or Prefer.along(P, ax, ay, bx, by, first, last)
+\tend
 """),
         # A road walk is only drawn while it is at most ROAD_STRETCH times the plain one, so nothing longer is searched.
         ("""\t\tlocal function relax(v, gv, rv, fromNode)
 """, """\t\tlocal cap = job and job.cap
 \t\tlocal function relax(v, gv, rv, fromNode)
-\t\t\tif cap and rv + (v ~= GOAL and h(v) / 2.5 or 0) > cap then
+\t\t\tif cap and rv + (v ~= GOAL and h(v) / eager or 0) > cap then
 \t\t\t\treturn
 \t\t\tend
 """),
@@ -1020,7 +1099,7 @@ local function AlongRoads(job)
 \tif not plain then
 \t\treturn plain, plainCost
 \tend
-\tlocal stretch = Stretch(job.map, job.from, job.to)\n\tjob.cap = plainCost * stretch
+\tlocal town = TownOf(job.map, job.from, job.to)\n\tlocal stretch = town and town.stretch or ROAD_STRETCH\n\tjob.cap = plainCost * stretch
 \tlocal road, cost = Capped(job, function()
 \t\treturn run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tend)
@@ -1360,6 +1439,7 @@ def solid_roads(cells, zone_cells, nav):
 #     grass, counts a third. Elsewhere the trails are the streets and keep their levels, which holds a line to the middle
 #   - a deck over water (bridge, pier, canal walk) is whole road, unless its recorded trail already says how much
 #   - water is never road
+#   - where a bridge rests on a pier (piers) there is no water under it, and that part is road as the rest of it is
 # Boxes are world yards: map, then the south, east, north and west edges.
 TOWNS = """
 	{ "Stormwind", 0, -9180, 260, -8250, 1200, decks = true },
@@ -1369,7 +1449,7 @@ TOWNS = """
 	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true, decks = true },
 	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true, decks = true },
 	{ "Goldshire", 0, -9720, -220, -9200, 300, stretch = 1.75 },
-	{ "Lakeshire", 0, -9560, -2510, -9040, -1990, decks = true },
+	{ "Lakeshire", 0, -9560, -2510, -9040, -1990, decks = true, piers = true },
 	{ "Astranaar", 1, 2530, -610, 3050, -90, decks = true },
 	{ "Auberdine", 1, 6130, 260, 6650, 780 },
 	{ "Crossroads", 1, -700, -2900, -180, -2380 },
@@ -1390,6 +1470,32 @@ return function(Grid, map, trails)
 				return t
 			end
 		end
+	end
+	-- Whether a deck over water runs on at height z within four cells of (x, y) both ways, along x or along y.
+	local function between(x, y, z)
+		local function deck(dx, dy)
+			for i = 1, 4 do
+				local k, cell = Grid.locate(st, x + i * dx, y + i * dy)
+				local val = k and Grid.grid(st, k)
+				local dry, wet, node = false, false, cell
+				while val and node do
+					local h = st.z[k][node + 1]
+					dry = dry or val[node + 1] == 1 and math.abs(h - z) <= 3
+					wet = wet or val[node + 1] == 2 and h < z - 3
+					node = node == cell and st.at[k][-(cell + 1)] or node + 1
+					if node and st.at[k][node + 1] ~= cell then
+						node = nil
+					end
+				end
+				if not dry then
+					return false
+				elseif wet then
+					return true
+				end
+			end
+			return false
+		end
+		return deck(st.cs, 0) and deck(-st.cs, 0) or deck(0, st.cs) and deck(0, -st.cs)
 	end
 	-- Every town cluster gets a record, trails or none, for its decks.
 	local all = {}
@@ -1431,6 +1537,10 @@ return function(Grid, map, trails)
 							nodes[node] = not town.paved and nodes[node] and nodes[node] > 0 and nodes[node] or 63
 						elseif val[node + 1] == 1 and nodes[node] and nodes[node] > 0 then
 							nodes[node] = painted > 0 and math.max(painted, nodes[node]) or town.paved and 21 or nodes[node]
+						elseif val[node + 1] == 1 and not water and town.piers then
+							local x = st.x0 + (math.floor(k / st.ny) * st.C + math.floor(cell / st.C) + 0.5) * st.cs
+							local y = st.y0 + ((k % st.ny) * st.C + cell % st.C + 0.5) * st.cs
+							nodes[node] = between(x, y, z[node + 1]) and 63 or nodes[node]
 						end
 					end
 				end

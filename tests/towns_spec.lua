@@ -42,10 +42,8 @@ local function walk(map, ax, ay, bx, by, faction)
 end
 
 -- the share of a walk on the street, leaving out its first and last 10 yd
-local function onStreet(map, ax, ay, bx, by)
-	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
-	ns.db.followRoads = true
-	local points = ns.Path.FindSync(map, from, to, nil, ns.Hazards.Profile(from, to))
+local function onStreet(map, ax, ay, bx, by, faction)
+	local points = walk(map, ax, ay, bx, by, faction)
 	local st, total = Grid.State(map), 0
 	for i = 2, #points do
 		total = total + math.sqrt((points[i].x - points[i - 1].x) ^ 2 + (points[i].y - points[i - 1].y) ^ 2)
@@ -74,10 +72,34 @@ local WALKS = {
 	{ "Goldshire: the street is taken further round in town", 0, -9262, 166, -9262, -88, 0.75 },
 	{ "Stormwind: the trade district to the north-east", 0, -8831, 619, -8632, 818, 0.95 },
 	{ "Orgrimmar: from the gate", 1, 1660, -4350, 1500, -4420, 0.95 },
+	-- short walks near a flight master, which once lost the road preference with the hazards
+	{ "Auberdine: round by the bridge", 1, 6389, 511, 6357, 352, 0.7 },
+	{ "Auberdine: to the southern road", 1, 6389, 511, 6190, 320, 0.8 },
+	{ "Astranaar: in from the east", 1, 2773, -327, 2701, -423, 0.95 },
+	{ "Astranaar: out by the west bridge", 1, 2869, -152, 2829, -240, 0.95 },
+	{ "Crossroads: the west road", 1, -441, -2641, -640, -2657, 0.7, "Horde" },
+	-- the search once missed the way by the two roads
+	{ "Crossroads: round the corner in the middle", 1, -560, -2840, -242, -2689, 0.85, "Horde" },
+	-- the bridge rests on a pier half way over
+	{ "Lakeshire: over the bridge", 0, -9440, -2253, -9217, -2332, 0.92 },
 }
 for _, w in ipairs(WALKS) do
-	local share = onStreet(w[2], w[3], w[4], w[5], w[6])
+	local share = onStreet(w[2], w[3], w[4], w[5], w[6], w[8])
 	check(share >= w[7], w[1], ("%.0f%% on the street, wanted %.0f%%"):format(100 * share, 100 * w[7]))
+end
+
+-- Lakeshire's bridge is crossed straight, not round its pier: 105 degrees in all, 443 while the pier was no road
+do
+	local points, turned, before = walk(0, -9440, -2253, -9217, -2332), 0, nil
+	for i = 2, #points do
+		local dx, dy = points[i].x - points[i - 1].x, points[i].y - points[i - 1].y
+		if dx * dx + dy * dy > 0.01 then
+			local heading = math.atan2(dy, dx)
+			turned = turned + (before and math.abs((heading - before + math.pi) % (2 * math.pi) - math.pi) or 0)
+			before = heading
+		end
+	end
+	check(math.deg(turned) < 200, "Lakeshire: straight over the bridge", ("%.0f degrees of turning"):format(math.deg(turned)))
 end
 
 -- Nighthaven, from the deck by the cobbled path (51.6, 35.7) to the flight master: along the path and over the middle of
@@ -146,5 +168,17 @@ for x = 9700, 10100, st.cs do
 end
 check(water == 0, "Darnassus: water is not road", water .. " water cells count as road")
 check(decks > 0 and short == 0, "Darnassus: decks over water are road", short .. " of " .. decks .. " are not")
+
+-- Thunder Bluff stands on its bluffs: the only way between the town and the ground at its foot is a lift
+do
+	client.faction = "Horde"
+	local p = client.player
+	p.map, p.x, p.y = 1, -1231, 59
+	Engine.Go({ map = 1, x = -1358, y = 250 })
+	client.step(1200)
+	local modes = {}
+	for _, leg in ipairs((Engine.Plan() or { legs = {} }).legs) do modes[#modes + 1] = leg.mode end
+	check(table.concat(modes, " ") == "walk lift walk", "Thunder Bluff: down by the lift", table.concat(modes, " "))
+end
 
 os.exit(failed and 1 or 0)

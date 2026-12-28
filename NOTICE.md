@@ -18,17 +18,20 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   cell at least 0.12 painted counts as road in full, and a fainter one as not road at all. Cells in Desolace keep
   upstream's paint, as its cracked ground is painted with its road texture. `Navi_Maps/RoadEdges.lua` is not
   upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
-- Town streets are changed (2026-12-28). The bake patches upstream's `tools/bake_road_coverage.lua` so that, inside the
-  boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as road
-  in full (but keeps its recorded trail's level outside Darnassus and Thunder Bluff), water never counts as road, and
-  in Darnassus and Thunder Bluff (whose paving is painted) a recorded trail off the paint counts a third. The boxes are
-  also written to `Navi_Maps/RoadEdges.lua`, some with how many times the plain walk's cost the way along their streets
-  may be where that is more than elsewhere (Goldshire, 1.75).
+- Town streets are changed (2026-12-28). The bake patches upstream's `tools/bake_road_coverage.lua` so that, inside
+  the boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as
+  road in full (but keeps its recorded trail's level outside Darnassus and Thunder Bluff), water never counts as road,
+  the part of Lakeshire's bridge that rests on its pier counts as the rest of it does, and in Darnassus and Thunder
+  Bluff (whose paving is painted) a recorded trail off the paint counts a third. The boxes are also written to
+  `Navi_Maps/RoadEdges.lua`, some with how many times the plain walk's cost the way along their streets may be where
+  that is more than elsewhere (Goldshire, 1.75).
+- A short walk to a flight master or a dock, for which upstream drops the hazards, keeps the road preference.
 - With long swims asked for, a road walk does not replace a plain walk that swims over 100 yd more.
 - The planner is changed (2026-12-27), so that preferring roads does not slow it or change how you travel:
   - `Routing/Path.lua`: what a walk costs is searched without the road preference, and the search for a walk along
-    roads weights its estimate of the way left by 2.5. A walk along roads is drawn only if it is
-    at most 1.6 times as long as the plain walk and meets no hostile town or high zone that one keeps out of;
+    roads weights its estimate of the way left by 2.5, unless its ends are under 600 yd apart. A walk along roads is
+    drawn only if it is at most 1.6 times as long as the plain walk and meets no hostile town or high zone that one
+    keeps out of;
     otherwise the plain walk is drawn. A walk along roads counts as the plain walk's length when ways of travel are
     compared. Its search is given up after 1.5 s of planning CPU, and the plain walk drawn.
   - `Journey/JourneyWalks.lua` and `Journey/JourneySearch.lua`: a journey's first route draws a long walk as found
@@ -38,7 +41,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     replan that keeps the route starts it again, with its 10 s counted afresh.
 - The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
   - `Routing/PathGrid.lua`: with roads preferred, the string pull no longer weighs how much of a straight segment is
-    painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it.
+    painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it, 6 in a town.
+    The line's first and last stretch is drawn by the same rule.
   - `Routing/Path.lua`: on a walkway (water or a drop past both edges, at most 34 yd wide) the line is moved to the
     middle of the walkable cells. Corners over 25 degrees are rounded where every piece of the curve can be walked, and
     kept sharp where it cannot. A rounded corner keeps the line's own height where the floor is near it. A moved
