@@ -138,6 +138,29 @@ case("focusing another quest switches, and unfocusing keeps it", function()
 	run(2)
 	is(headed(), "-500 0")
 	is(h.lastNote(), "Wolves / Wolf slain: 0/10 [quest 5]")
+	h.place(at(-480, 0)) -- at the wolves, where the game has the marker again
+	run(2)
+	is(h.client.quest, 2)
+	C_SuperTrack.SetSuperTrackedQuestID(0)
+	run(2)
+	h.place(at(100, 0)) -- the kobolds are much nearer now
+	run(12)
+	is(headed(), "-500 0")
+end)
+
+case("unfocusing in Questie keeps it too", function()
+	with()
+	local q = h.questie.global
+	follow()
+	q.db.char.TrackerFocus = 2
+	C_SuperTrack.SetSuperTrackedQuestID(2)
+	run(3)
+	is(headed(), "-500 0")
+	q.db.char.TrackerFocus = nil
+	run(3)
+	h.place(at(100, 0))
+	run(12)
+	is(headed(), "-500 0")
 end)
 
 case("done: the next by itself; a finished quest leads to whom it is handed in", function()
@@ -383,6 +406,215 @@ case("a focus let go in Questie is not given back", function()
 	is(h.client.quest, 0)
 end)
 
+---------------------------------------------------------------- the most recent choice
+case("a focus made in the game beats Questie's older one, and the other way round", function()
+	with()
+	local q = h.questie.global
+	q.db.char.TrackerFocus = 1
+	C_SuperTrack.SetSuperTrackedQuestID(1)
+	follow()
+	is(headed(), "200 0")
+	C_SuperTrack.SetSuperTrackedQuestID(2) -- on the map: Questie's focus stays where it was
+	run(10)
+	is(headed(), "-500 0")
+	q.db.char.TrackerFocus = nil
+	run(2)
+	q.db.char.TrackerFocus = 1
+	C_SuperTrack.SetSuperTrackedQuestID(1)
+	run(3)
+	is(headed(), "200 0")
+end)
+
+---------------------------------------------------------------- what the game tracks by itself
+local function raid()
+	return { id = 3, title = "Raid", level = 40, tag = 62, objectives = { { text = "Boss: 0/1" } },
+		pin = { h.ELWYNN, at(0, 900) } }
+end
+
+-- as Blizzard_QuestSuperTracking does when nothing is super tracked, ahead of any addon's handler
+local function accept(quest, order)
+	table.insert(h.client.quests, quest)
+	if order == "event first" then h.event("QUEST_ACCEPTED", quest.id) end
+	if not C_SuperTrack.GetHighestPrioritySuperTrackingType() then C_SuperTrack.SetSuperTrackedQuestID(quest.id) end
+	if order ~= "event first" then h.event("QUEST_ACCEPTED", quest.id) end
+	h.event()
+end
+
+local function atTheKobolds()
+	with()
+	follow()
+	h.place(at(190, 0))
+	run(3)
+	is(h.Trip.Active(), false)
+end
+
+for _, order in ipairs({ "tracked first", "event first" }) do
+	case("a quest the game tracks on accepting it is no choice (" .. order .. ")", function()
+		atTheKobolds()
+		accept(raid(), order)
+		run(5)
+		is(h.client.quest, 0, "what the game did by itself is undone:")
+		is(h.Trip.Active(), false)
+		is(#h.notes, 1)
+		h.finishObjective(1, 1)
+		run(2)
+		is(headed(), "-500 0", "not the raid:")
+		follow(false)
+		follow()
+		is(headed(), "-500 0", "nor after turning it off and on:")
+	end)
+end
+
+case("the accepted quest, chosen by the player later, is followed", function()
+	atTheKobolds()
+	accept(raid())
+	run(5)
+	C_SuperTrack.SetSuperTrackedQuestID(3) -- its pin on the map, clicked
+	run(3)
+	is(headed(), "0 900")
+end)
+
+case("nor when Questie follows the game's super tracking", function()
+	atTheKobolds()
+	local q = h.questie.global
+	q.db.profile.trackerFollowSuperTracking = true
+	local watch = CreateFrame("Frame")
+	watch:RegisterEvent("SUPER_TRACKING_CHANGED")
+	watch:SetScript("OnEvent", function()
+		local id = C_SuperTrack.GetSuperTrackedQuestID()
+		q.db.char.TrackerFocus = id ~= 0 and id or nil
+	end)
+	accept(raid())
+	run(5)
+	is(h.Trip.Active(), false)
+	is(#h.notes, 1)
+end)
+
+case("the focus ends when its quest is handed in, the last one too", function()
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.quests[1].ready = true
+	o.before = function() h.client.quest = 1 end
+	h.start(o)
+	follow()
+	h.remove(1)
+	h.event("QUEST_TURNED_IN", 1)
+	run(3)
+	follow(false)
+	is(h.client.quest, 0)
+end)
+
+---------------------------------------------------------------- places beside the objectives
+local function stone(real)
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.places[1] = { objectives = { { { at(600, 0) } } }, special = { { words = "Use the stone", spots = { { at(0, 150) } } } } }
+	return o
+end
+
+case("a place beside the objectives is done once visited: the line never goes back", function()
+	h.start(stone())
+	follow()
+	is(headed(), "0 150")
+	h.place(at(0, 140))
+	run(3)
+	is(headed(), "600 0", "on to the candles:")
+	h.place(at(400, 0))
+	run(12)
+	is(headed(), "600 0")
+	h.place(at(590, 0))
+	run(12)
+	is(h.Trip.Active(), false, "among the candles:")
+	h.event()
+	run(12)
+	is(h.Trip.Active(), false)
+end)
+
+case("progress on an objective shows the place beside it is past", function()
+	local o = stone()
+	o.quests[1].objectives[1] = { text = "Candle: 3/8", have = 3, need = 8 }
+	h.start(o)
+	follow()
+	is(headed(), "600 0")
+end)
+
+case("with every objective done and the quest not ready, the place is wanted again", function()
+	h.start(stone())
+	follow()
+	h.place(at(0, 140))
+	run(3)
+	h.finishObjective(1, 1)
+	h.place(at(590, 0))
+	run(3)
+	is(headed(), "0 150")
+end)
+
+---------------------------------------------------------------- no way there
+local function failing(o, fails)
+	h.start(o)
+	local tried = {}
+	local go = h.Navi.Engine.Go
+	h.Navi.Engine.Go = function(point)
+		local north = math.floor(point.x - h.HOME[1] + 0.5)
+		tried[#tried + 1] = north
+		if fails(north) then error("no way") end
+		return go(point)
+	end
+	return tried
+end
+
+local function quietly(fn)
+	local handler = geterrorhandler
+	geterrorhandler = function() return function() end end
+	fn()
+	geterrorhandler = handler
+end
+
+case("no way to one spawn: the next one is tried", function()
+	local o = world()
+	o.places[1].objectives[1] = { { at(200, 0) }, { at(260, 0) } }
+	local tried = failing(o, function(north) return north == 200 end)
+	quietly(function()
+		follow()
+		run(20)
+	end)
+	is(table.concat(tried, " "), "200 260")
+	is(headed(), "260 0")
+end)
+
+case("after three other spawns the objective is skipped", function()
+	local o = world()
+	o.places[1].objectives[1] = {}
+	for i = 1, 8 do o.places[1].objectives[1][i] = { at(100 + i * 40, 0) } end
+	local tried = failing(o, function(north) return north > 0 end)
+	quietly(function()
+		follow()
+		run(60)
+	end)
+	is(table.concat(tried, " "), "140 180 220 260 -500")
+	is(headed(), "-500 0")
+end)
+
+case("no way to a spawn across the sea: the next one there is tried", function()
+	local o = world()
+	o.quests = { o.quests[1] }
+	o.places = { [1] = { objectives = { { { 6300, 500, 148 }, { 6600, 500, 148 } } } } }
+	h.start(o)
+	local tried = {}
+	local go = h.Navi.Engine.Go
+	h.Navi.Engine.Go = function(point)
+		tried[#tried + 1] = math.floor(point.x + 0.5)
+		if #tried == 1 then error("no way") end
+		return go(point)
+	end
+	quietly(function()
+		follow()
+		run(20)
+	end)
+	is(table.concat(tried, " "), "6300 6600")
+	is(#h.errors(), 1, "only the engine's own:")
+end)
+
 ---------------------------------------------------------------- Questie
 case("places beside the game's objectives are offered too", function()
 	local o = world()
@@ -482,25 +714,47 @@ case("the trip is started outside the search, which the engine would take for it
 	is(inside, false)
 end)
 
-case("thousands of spawns are searched over several frames, none of them long", function()
+-- what the mode itself takes, without the trip it starts, which is the engine's
+case("12000 spawns: no frame of the search, and no look once a second, takes 1 ms", function()
 	local o = world()
-	for id = 1, 2 do
-		local spots = {}
-		for i = 1, 6000 do spots[i] = { at(200 + (id - 1) * 500 + i % 97, i % 89) } end
-		o.places[id].objectives[1] = spots
-	end
+	local spots = {}
+	for i = 1, 12000 do spots[i] = { at(200 + i % 97 * 3, i % 89 * 3) } end
+	o.places[1].objectives[1] = spots
 	h.start(o)
+	local inTrip, look = 0, 0
+	local function Timed(name)
+		local real = h.Trip[name]
+		h.Trip[name] = function(...)
+			local began = debugprofilestop()
+			real(...)
+			inTrip = inTrip + debugprofilestop() - began
+		end
+	end
+	Timed("Start")
+	Timed("Cancel")
+	local ticker = C_Timer.NewTicker
+	C_Timer.NewTicker = function(seconds, fn)
+		return ticker(seconds, function(self)
+			local began = debugprofilestop()
+			inTrip = 0
+			fn(self)
+			look = math.max(look, debugprofilestop() - began - inTrip)
+		end)
+	end
 	collectgarbage()
 	h.Settings.Set("followQuests", true)
+	C_Timer.NewTicker = ticker
 	local frames, worst = 0, 0
-	for _ = 1, 600 do
+	repeat
+		inTrip = 0
 		h.client.step(1)
-		if h.Trip.Active() then break end
-		frames, worst = frames + 1, math.max(worst, h.client.frameMs)
-	end
+		frames, worst = frames + 1, math.max(worst, h.client.frameMs - inTrip)
+	until h.Trip.Active() or frames > 600
 	assert(h.Trip.Active(), "no trip")
-	print(("     %d frames of search, the longest %.2f ms"):format(frames, worst))
-	assert(worst < 2, "a frame took " .. worst)
+	h.run(8)
+	print(("     %d frames of search, the longest %.2f ms; the longest look %.2f ms"):format(frames, worst, look))
+	assert(worst < 1, "a frame took " .. worst)
+	assert(look < 1, "a look took " .. look)
 end)
 
 h.finish()

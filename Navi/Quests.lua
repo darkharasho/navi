@@ -11,6 +11,8 @@ local ABOVE = 4 -- levels over the player's that a quest may be and still be pic
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
 local RESUME = 3 -- seconds after the player's own trip before the line comes back
+local ACCEPTING = 2 -- seconds after a quest is accepted in which tracking it is the game's doing, not a choice
+local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
 local SAID_FOR = 5
 local SLICE = 0.6 -- ms of searching in a frame
 local TRAM = 369
@@ -28,10 +30,13 @@ local current -- the objective being followed: quest, key, title, words, places,
 local mine -- the destination of the trip made for it
 local saved -- what a reload left, until its trip is taken back
 local suspended -- while the player's own trip runs
-local blocked = {} -- objectives no way could be found to, until their words change
+local failed = {} -- by objective, the spawns no way was found to, until its words change
+local visited = {} -- places beside the objectives that the player has been to
+local accepted = {} -- by quest, when
+local chosen, lastQuestie, lastGame -- the focus, and what Questie and the game each last said it was
 local said -- that there was nothing to do
 local ticker, pending, job, dirty, owed
-local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus, theirs = 0, 0, 0, 0, nil, nil, nil
+local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
 local hooked -- on Questie's callbacks
 local events = CreateFrame("Frame")
 
@@ -55,30 +60,49 @@ local function Foreign()
 	return Trip.Active() and Trip.Goal() ~= mine
 end
 
--- the quest the player has focused, in Questie or in the game
+-- the quest the player has focused, in Questie or in the game: whichever was chosen last
 local function Focus()
 	local questie = Sources.QuestieFocus()
 	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
-	if theirs and not questie and Sources.Questie() and not Sources.QuestieFollows() then Camera.DropFocus(theirs) end
-	theirs = questie
-	return questie or Camera.Focus()
+	if lastQuestie and not questie and Sources.Questie() and not Sources.QuestieFollows() then
+		Camera.DropFocus(lastQuestie)
+	end
+	local function Heard(now, before)
+		if now ~= before and (now or chosen == before) then chosen = now end
+		return now
+	end
+	lastGame = Heard(Camera.Focus(), lastGame)
+	lastQuestie = Heard(questie, lastQuestie)
+	return chosen
 end
 
-local function Nearest(places, map, x, y)
-	local best, least
-	for _, place in ipairs(places) do
-		if place.map == map then
-			local d = (place.x - x) ^ 2 + (place.y - y) ^ 2
-			if not least or d < least then best, least = place, d end
-		end
-	end
-	return best, least and math.sqrt(least)
+-- The game super tracks a quest by itself as it is accepted, when nothing else is tracked (Blizzard_QuestSuperTracking;
+-- handing in and completing only ever let go). That is no choice of the player's, so it is undone.
+local function Undo()
+	local quest = Camera.Focus()
+	if not (quest and accepted[quest] and GetTime() - accepted[quest] <= ACCEPTING) then return end
+	Camera.DropFocus(quest)
+	local now = C_SuperTrack.GetSuperTrackedQuestID()
+	if Usable(now) and now == quest then C_SuperTrack.SetSuperTrackedQuestID(0) end
 end
 
 local function Save()
 	if type(NaviCharDB) ~= "table" then return end
 	NaviCharDB.quest = current and { quest = current.quest, key = current.key, there = current.there or nil,
 		map = mine and mine.map, x = mine and mine.x, y = mine and mine.y } or nil
+end
+
+-- the record of failures for an objective as it now reads
+local function Failures(quest, goal)
+	local record = failed[quest .. ":" .. goal.key]
+	if record and record.words == (goal.words or true) then return record end
+end
+
+-- the first of the places not yet found to have no way to it
+local function Untried(places, record)
+	for _, place in ipairs(places) do
+		if not record.spots[Sources.Key(place)] then return place end
+	end
 end
 
 ---------------------------------------------------------------- the trip
@@ -110,21 +134,31 @@ local function Drive()
 	if not current.places[1] then return end
 	local map, x, y = Engine.Position()
 	if not map or Unable() or Trip.Snapshot().state == "riding" then return end
-	if current.fresh then Announce() end
-	local near, d = Nearest(current.places, map, x, y)
+	local near, d = Sources.Nearest(current.places, map, x, y)
+	if current.once and d and d <= NEAR then
+		visited[current.quest .. ":" .. current.key] = true
+		current = nil
+		Abandon()
+		Request()
+		return Save()
+	end
 	if d and d <= (current.there and AWAY or NEAR) then
+		if current.fresh then Announce() end
 		current.there = true
 		Abandon()
 		return Save()
 	end
+	if current.fresh then Announce() end
 	current.there = nil
 	-- a trip on its way to this objective is left alone, unless its end is no longer one of the places or another is
 	-- much nearer
 	if mine and Trip.Active() and current.aimed then
-		local _, off = Nearest(current.places, mine.map, mine.x, mine.y)
+		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
 		if off and off <= REAIM and not (d and walking - d > REAIM) then return Save() end
 	end
+	local record = Failures(current.quest, current)
+	if record then near = Sources.Nearest(current.places, map, x, y, record.spots) or Untried(current.places, record) end
 	local to = near or current.places[1]
 	-- planning waits out combat, so nothing new is begun in it
 	if not InCombatLockdown() then Go(to) end
@@ -132,16 +166,31 @@ local function Drive()
 end
 
 ---------------------------------------------------------------- choosing
+-- whether an objective is not to be picked: no way was found to it, or it has been seen to
 local function Blocked(quest, goal)
-	return blocked[quest .. ":" .. goal.key] == (goal.words or true)
+	local record = Failures(quest, goal)
+	if record and (record.count > OTHER_SPAWNS or goal.places[1] and not Untried(goal.places, record)) then return true end
+	return goal.once and visited[quest .. ":" .. goal.key]
 end
 
-local function Block()
-	if current then blocked[current.quest .. ":" .. current.key] = current.words or true end
+-- no way was found to this spawn
+local function Block(place)
+	if not (current and place) then return end
+	local record = Failures(current.quest, current)
+	if not record then
+		record = { words = current.words or true, count = 0, spots = {} }
+		failed[current.quest .. ":" .. current.key] = record
+	end
+	record.count = record.count + 1
+	record.spots[Sources.Key(place)] = true
+	-- the message is left up before the next spawn is tried
+	resumeAt = GetTime() + SAID_FOR
+	if record.count > OTHER_SPAWNS or not Untried(current.places, record) then current = nil end
 end
 
 local function Make(quest, goal)
-	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places }
+	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places,
+		once = goal.once }
 end
 
 -- whether the objective being followed is still to be done
@@ -164,6 +213,7 @@ local function Keep(followed, quest, scan, pause)
 	end
 	if fresh then
 		followed.title, followed.words, followed.places = quest.title, fresh.words, fresh.places
+		followed.once = fresh.once
 	elseif type(followed.key) == "string" and followed.key:find("^special") or not followed.title then
 		return
 	end
@@ -190,7 +240,8 @@ local function Choose(log, focus, scan, pause, map, x, y)
 		if wanted and not quest.failed then
 			for _, goal in ipairs(Sources.Goals(quest, scan, pause)) do
 				if not Blocked(quest.id, goal) then
-					local _, d = Nearest(goal.places, map, x, y)
+					local record = Failures(quest.id, goal)
+					local _, d = Sources.Nearest(goal.places, map, x, y, record and record.spots)
 					if d and (not least or d < least) then
 						best, least = Make(quest, goal), d
 					elseif not d then
@@ -329,7 +380,7 @@ function Quests.SetOn(wanted)
 	wanted = wanted and true or false
 	if wanted == on then return end
 	on = wanted
-	current, suspended, said, owed, dirty, job, resumeAt, blocked = nil, nil, nil, nil, nil, nil, 0, {}
+	current, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, 0, {}
 	if not on then
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
 		if ticker then ticker:Cancel() end
@@ -377,17 +428,17 @@ local function Changed(s)
 			TakeUp()
 		elseif mine and not Trip.Active() then
 			-- ended by something else, such as an error: not to be started straight again
-			Block()
-			mine, current = nil, nil
-			Request()
+			Block(mine)
+			mine = nil
+			Request(SAID_FOR)
 		end
 	elseif goal == mine then
 		if s.state == "arrived" then
 			mine = nil
 			if current then current.there = true end
 		elseif s.state == "failed" then
-			Block()
-			mine, current = nil, nil
+			Block(mine)
+			mine = nil
 			Request(SAID_FOR)
 		end
 	elseif ENDED[s.state] then
@@ -399,14 +450,33 @@ end
 
 Trip.OnChange(function(s) Guarded(Changed, s) end)
 
+local function Deferred()
+	if Focus() ~= lastFocus then Request() end
+end
+
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", function(_, event, quest)
 	if event == "PLAYER_ENTERING_WORLD" then
 		settleAt = GetTime() + SETTLE
 		if on then Hook() end
 		return Request(SETTLE)
 	end
-	-- Navi's own marker changes what is super tracked, too
-	if event == "SUPER_TRACKING_CHANGED" and Focus() == lastFocus then return end
+	if event == "QUEST_ACCEPTED" and Usable(quest) then
+		accepted[quest] = GetTime()
+		Guarded(Undo)
+	elseif event == "SUPER_TRACKING_CHANGED" then
+		Guarded(Undo)
+		-- Navi's own marker changes this too. It is read a frame later: the game may be tracking a quest it has not
+		-- yet said was accepted.
+		return C_Timer.After(0, function() Guarded(Deferred) end)
+	elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and Usable(quest) then
+		for key in pairs(visited) do
+			if key:match("^%d+") == tostring(quest) then visited[key] = nil end
+		end
+		if event == "QUEST_TURNED_IN" then
+			Camera.DropFocus(quest)
+			if chosen == quest then chosen = nil end
+		end
+	end
 	Request()
 end)

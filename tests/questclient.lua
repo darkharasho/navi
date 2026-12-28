@@ -67,7 +67,8 @@ local function questLog()
 		GetQuestObjectives = function(id)
 			local list = {}
 			for i, o in ipairs(Find(id) and Find(id).objectives or {}) do
-				list[i] = { text = o.text, finished = o.finished or false, numFulfilled = 0, numRequired = 1, type = "monster" }
+				list[i] = { text = o.text, finished = o.finished or false, numFulfilled = o.have or 0,
+					numRequired = o.need or 1, type = "monster" }
 			end
 			return list
 		end,

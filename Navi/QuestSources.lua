@@ -7,6 +7,7 @@ local Usable = Engine.Usable
 
 local CHUNK = 100 -- spawns turned into places between looks at the clock
 local ZONE = 3 -- Enum.UIMapType.Zone
+local CELL = 40 -- yards to a side of the squares spawns are sorted into, so that the nearest is quickly found
 local DUNGEON_TAGS = { [62] = true, [81] = true, [88] = true, [89] = true } -- raid, dungeon, raid 10 and 25
 
 local Sources = {}
@@ -30,7 +31,9 @@ local function Objectives(id)
 	if not Plain(raw, "table") then return list end
 	for i, objective in ipairs(raw) do
 		local known = Plain(objective, "table")
-		list[i] = { text = known and Text(known.text), finished = known ~= nil and True(known.finished) }
+		local finished = known ~= nil and True(known.finished)
+		list[i] = { text = known and Text(known.text), finished = finished,
+			started = finished or known ~= nil and (Number(known.numFulfilled) or 0) > 0 }
 	end
 	return list
 end
@@ -194,9 +197,13 @@ local function Read(quest)
 		local objective = quest.objectives[index]
 		return objective ~= nil and not objective.finished and objective
 	end
+	local open, started = #quest.objectives == 0, false
+	for _, objective in ipairs(quest.objectives) do
+		open, started = open or not objective.finished, started or objective.started
+	end
 	for index, objective in pairs(Table(entry.Objectives, "Objectives")) do
-		local open = type(index) == "number" and Open(index)
-		if open then Spawned(Goal(index, open.text), Table(objective, "objective").spawnList or {}) end
+		local wanted = type(index) == "number" and Open(index)
+		if wanted then Spawned(Goal(index, wanted.text), Table(objective, "objective").spawnList or {}) end
 	end
 	-- places Questie knows beside the game's objectives: where to use an item, or where to get one that is needed
 	for key, special in pairs(Table(entry.SpecialObjectives or {}, "SpecialObjectives")) do
@@ -206,10 +213,14 @@ local function Read(quest)
 			or special.Type == "item" and HasItem(special.Id)
 		if special.spawnList and not done then
 			if real and quest.objectives[real] then
-				local open = Open(real)
-				if open then Spawned(Goal(real, open.text), special.spawnList) end
-			else
-				Spawned(Goal("special" .. tostring(key), Text(special.Description)), special.spawnList)
+				local wanted = Open(real)
+				if wanted then Spawned(Goal(real, wanted.text), special.spawnList) end
+			-- beside the objectives: wanted before any progress, or when they are all done and the quest still is not.
+			-- While one is open, a visit is enough (`once`).
+			elseif not (open and started) then
+				local goal = Goal("special" .. tostring(key), Text(special.Description))
+				goal.once = open
+				Spawned(goal, special.spawnList)
 			end
 		end
 	end
@@ -239,11 +250,59 @@ local function Spot(places, zones, area, x, y, name)
 	local ok, uiMap = pcall(zones.GetUiMapIdByAreaId, zones, area)
 	if not (ok and type(uiMap) == "number" and uiMap > 0) then return end
 	local map, wx, wy = World(uiMap, x / 100, y / 100)
-	if map then places[#places + 1] = { map = map, x = wx, y = wy, name = name } end
+	if not map then return end
+	local place = { map = map, x = wx, y = wy, name = name }
+	places[#places + 1] = place
+	local cx, cy = math.floor(wx / CELL), math.floor(wy / CELL)
+	local key = map .. ":" .. cx .. ":" .. cy
+	local cell = places.index[key]
+	if not cell then
+		cell = { map = map, x = cx * CELL, y = cy * CELL }
+		places.index[key], places.cells[#places.cells + 1] = cell, cell
+	end
+	cell[#cell + 1] = place
+end
+
+local function Within(list, map, x, y, skip, best, least)
+	for i = 1, #list do
+		local place = list[i]
+		local d = (place.x - x) ^ 2 + (place.y - y) ^ 2
+		if place.map == map and (not least or d < least) and not (skip and skip[Sources.Key(place)]) then best, least = place, d end
+	end
+	return best, least
+end
+
+function Sources.Key(place)
+	return place.map .. ":" .. place.x .. ":" .. place.y
+end
+
+-- the nearest of the places on this map and how far it is; `skip` holds the keys of places to leave out
+function Sources.Nearest(places, map, x, y, skip)
+	local best, least
+	if not places.cells then
+		best, least = Within(places, map, x, y, skip)
+	else
+		-- the closest square first, then only those that could hold something nearer
+		local first, near
+		for _, cell in ipairs(places.cells) do
+			if cell.map == map then
+				local dx, dy = math.max(cell.x - x, 0, x - cell.x - CELL), math.max(cell.y - y, 0, y - cell.y - CELL)
+				cell.d = dx * dx + dy * dy
+				if not near or cell.d < near then first, near = cell, cell.d end
+			end
+		end
+		if first then best, least = Within(first, map, x, y, skip) end
+		for _, cell in ipairs(places.cells) do
+			if cell.map == map and cell ~= first and (not least or cell.d < least) then
+				best, least = Within(cell, map, x, y, skip, best, least)
+			end
+		end
+	end
+	return best, least and math.sqrt(least)
 end
 
 local function Convert(goal, zones, pause)
-	local places, seen = {}, 0
+	local places, seen = { cells = {}, index = {} }, 0
 	for _, source in ipairs(goal.sources) do
 		for area, spawns in pairs(source.spawns) do
 			if type(spawns) ~= "table" then
