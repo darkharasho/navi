@@ -717,4 +717,52 @@ test("turning the camera past the body neither flickers nor cuts a hard edge", f
 	assert(worst <= 0.25, "a change of " .. worst .. " in one frame")
 end)
 
+-- no frame of a trip may take long: a new route is cut up and its ground looked up a little at a time
+test("a 20,000 yd route over real terrain: every frame under 3 ms, the median under 1", function()
+	local client = dofile("tests/client.lua")
+	NaviPathData = {}
+	for file in assert(io.open("Navi_Maps/Terrain/Terrain.xml")):read("*a"):gmatch('<Script file="([^"]+)"') do
+		dofile("Navi_Maps/Terrain/" .. file)
+	end
+	local ns = client.load("Navi/Camera.lua")
+	client.load("Navi/Terrain.lua")
+	client.load("Navi/Line.lua")
+	local Camera, Line = ns.Camera, ns.Line
+	client.player.facing, client.camera.yaw = 0, 0
+	local points = {}
+	for i = 0, 200 do points[i + 1] = { map = 0, x = X - i * 8, y = Y + i % 2 * 100, z = ns.Terrain.Height(0, X - i * 8, Y + i % 2 * 100) } end
+	local times, revision, frame = {}, 0, 0
+	local north, west = points[1].x, points[1].y
+	local driver = CreateFrame("Frame")
+	driver:SetScript("OnUpdate", function(_, dt)
+		local start = debugprofilestop()
+		Camera.Update(dt)
+		-- a new route every 5 s, as a player who keeps straying gets
+		if frame % 300 == 0 then
+			revision = revision + 1
+			Line.SetPath(points, revision)
+		end
+		Line.Draw(north, west, ns.Terrain.Height(0, north, west), GetTime())
+		times[#times + 1] = debugprofilestop() - start
+	end)
+	Camera.Start()
+	client.mouse.right = true
+	jit.off()
+	jit.flush()
+	for i = 0, 899 do
+		frame = i
+		-- along the first leg
+		north, west = X - i % 300 * 7 / 60 * 0.6, Y + i % 300 * 7 / 60 * 0.8
+		client.player.x, client.player.y = north, west
+		client.step(1)
+	end
+	jit.on()
+	driver:SetScript("OnUpdate", nil)
+	NaviPathData = nil
+	table.sort(times)
+	local median, worst = times[math.ceil(#times / 2)], times[#times]
+	print(string.format("     median %.3f ms, worst %.2f ms", median, worst))
+	assert(Line.feet and median < 1 and worst < 3, "median " .. median .. " ms, worst " .. worst .. " ms")
+end)
+
 os.exit(failures == 0 and 0 or 1)

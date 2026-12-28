@@ -35,7 +35,9 @@ local FLOOR = 4 -- yards the terrain may be from the walking height and still be
 local STEEP = 1.5 -- yards a yard, more than can be walked up or down
 local WALKABLE = 1.2 -- yards a yard, the steepest slope that can
 local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
-local FILL = 160 -- terrain heights looked up in a frame
+local FILL = 80 -- samples whose terrain heights are looked up in a frame
+local BUILD = 300 -- samples a new path is cut into in a frame
+local POOL = 320 -- textures made while the game loads, so that no frame of a trip stops to make them
 local LEAD = 30 -- yards past the end of the line that heights are kept ready
 local KEEP = 5 -- samples behind the player that heights start from
 local SIDE = 0.55 -- yards either side of the middle where the ground's slope across the line is taken
@@ -45,9 +47,10 @@ local LEFT = 10 -- yards between frames that are a jump, not a walk
 local AWAY = 0.5 -- seconds without a frame after which the feet start over
 
 ---------------------------------------------------------------- the path, a sample a yard
--- arrays: map, x, y, z (the route's height, false if unknown), arc (yards along), nx, ny (left), start and stop of
--- its stretch, leg (which of the route's straight lines it is on). Over terrain, ground holds the heights drawn at
--- and on whether that is the terrain; they are worked out as the player nears, from sample lo to hi.
+-- arrays: map, x, y, z (the route's height, false if unknown), arc (yards along), nx, ny (left), stretch (the first
+-- and last sample on its continent), leg (which of the route's straight lines it is on). A new path is cut into
+-- samples a few hundred a frame, and n of them are ready. Over terrain, ground holds the heights drawn at and on
+-- whether that is the terrain; they are worked out as the player nears, from sample lo to hi.
 local path
 local revision
 local progress -- index of the sample the player is at
@@ -72,9 +75,24 @@ local function Heights(points, along, first, last)
 	return z
 end
 
-local function Add(map, x, y, z, arc)
-	local n = #path.x + 1
-	path.map[n], path.x[n], path.y[n], path.z[n], path.arc[n] = map, x, y, z, arc
+local room -- samples that may yet be made in this frame
+
+-- Sample i, with the one after it made if its stretch has one, gets its sideways direction and is ready.
+local function Ready(i)
+	local stretch = path.stretch[i]
+	local a, b = max(stretch.start, i - 1), min(#path.x, i + 1)
+	if path.stretch[b] ~= stretch then b = i end
+	local dx, dy = path.x[b] - path.x[a], path.y[b] - path.y[a]
+	if dx * dx + dy * dy < 1e-6 then dx, dy = path.x[b] - path.x[i], path.y[b] - path.y[i] end
+	local n = sqrt(dx * dx + dy * dy)
+	if n > 0 then
+		path.nx[i], path.ny[i] = -dy / n, dx / n
+	else
+		path.nx[i], path.ny[i] = 0, 0
+	end
+	path.n, stretch.stop = i, i
+	room = room - 1
+	if room <= 0 then coroutine.yield() end
 end
 
 -- one stretch of route on one continent, points first to last
@@ -86,7 +104,8 @@ local function Stretch(points, first, last, offset)
 	end
 	local z, length, map = Heights(points, along, first, last), along[last], points[first].map
 	local head, leg = #path.x + 1, first
-	local started -- the leg the newest sample is on
+	local stretch = { start = head, stop = head - 1 }
+	local started, newest -- the leg the newest sample is on, and its record
 	local count = floor(length)
 	if length - count > 1e-6 then count = count + 1 end
 	for i = 0, count do
@@ -96,33 +115,26 @@ local function Stretch(points, first, last, offset)
 		local span = (along[min(leg + 1, last)] - along[leg])
 		local t = span > 0 and (d - along[leg]) / span or 0
 		local height = z[leg] and z[leg] + (z[min(leg + 1, last)] - z[leg]) * t
-		Add(map, p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, height, offset + d)
+		local n = #path.x + 1
+		path.map[n], path.x[n], path.y[n] = map, p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
+		path.z[n], path.arc[n], path.stretch[n] = height, offset + d, stretch
+		local before = newest
 		if started ~= leg then
 			started = leg
-			local l, to = #path.legs + 1, min(leg + 1, last)
-			path.legs[l] = { first = #path.x, from = p, to = points[to], fromZ = z[leg], toZ = z[to] }
+			local to = min(leg + 1, last)
+			newest = { first = n, from = p, to = points[to], fromZ = z[leg], toZ = z[to] }
+			path.legs[#path.legs + 1] = newest
 		end
-		path.leg[#path.x] = #path.legs
-		path.legs[#path.legs].last = #path.x
+		newest.last, path.leg[n] = n, #path.legs
+		if before and before ~= newest then before.done = true end
+		if n > head then Ready(n - 1) end
 	end
-	local tail = #path.x
-	for i = head, tail do
-		local a, b = max(head, i - 1), min(tail, i + 1)
-		local dx, dy = path.x[b] - path.x[a], path.y[b] - path.y[a]
-		if dx * dx + dy * dy < 1e-6 then dx, dy = path.x[b] - path.x[i], path.y[b] - path.y[i] end
-		local n = sqrt(dx * dx + dy * dy)
-		if n > 0 then
-			path.nx[i], path.ny[i] = -dy / n, dx / n
-		else
-			path.nx[i], path.ny[i] = 0, 0
-		end
-		path.start[i], path.stop[i] = head, tail
-	end
+	newest.done = true
+	Ready(#path.x)
 	return offset + length
 end
 
-local function Resample(points)
-	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, start = {}, stop = {}, leg = {}, legs = {} }
+local function Cut(points)
 	local first, offset = 1, 0
 	for i = 1, #points do
 		if i == #points or points[i + 1].map ~= points[i].map then
@@ -130,6 +142,19 @@ local function Resample(points)
 			first = i + 1
 		end
 	end
+	path.cut = nil
+end
+
+local function Resample(points)
+	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, stretch = {}, leg = {}, legs = {}, n = 0 }
+	path.cut, path.points = coroutine.wrap(Cut), points
+end
+
+-- makes more of a new path's samples
+local function Grow()
+	if not path.cut then return end
+	room = BUILD
+	path.cut(path.points)
 end
 
 ---------------------------------------------------------------- the ground
@@ -160,15 +185,15 @@ local function Level(leg)
 	local ground, on, z, t = path.ground, path.on, path.z, path.terrain
 	local walked = Walked(leg, path.map[leg.first])
 	for i = leg.first, leg.last do
-		local before = i > path.lo and i > path.start[i] and ground[i - 1] or nil
+		local before = i > path.lo and i > path.stretch[i].start and ground[i - 1] or nil
 		on[i] = t[i] and (walked or Near(t[i], z[i])) and true or false
-		path.across[i] = on[i] and Across(i, path.map[i]) or 0
+		if not on[i] then path.across[i] = 0 end
 		if on[i] then
 			ground[i] = t[i]
 			-- coming back to the terrain: the samples before climb to meet it
 			local short = before and not on[i - 1] and t[i] - before or 0
 			local k, lift = i - 1, abs(short) - BLEND
-			while lift > 0 and k >= path.lo and k >= path.start[i] and not on[k] and ground[k] do
+			while lift > 0 and k >= path.lo and k >= path.stretch[i].start and not on[k] and ground[k] do
 				ground[k] = ground[k] + (short > 0 and lift or -lift)
 				k, lift = k - 1, lift - BLEND
 			end
@@ -188,17 +213,19 @@ end
 
 -- works the heights out from a little behind the player to past the end of the line, a few each frame
 local function Prepare(segment, map)
-	local first = max(path.start[segment], segment - KEEP)
+	local first = max(path.stretch[segment].start, segment - KEEP)
 	if not path.lo or segment < path.lo or first > path.hi + 1 then
 		path.lo = path.legs[path.leg[first]].first
 		path.hi, path.filled = path.lo - 1, path.lo - 1
 	end
-	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stop[segment], FILL
+	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stretch[segment].stop, FILL
 	while path.hi < last and (path.hi < segment or path.arc[path.hi] < need) do
 		local leg = path.legs[path.leg[path.hi + 1]]
+		if not leg.done then return end -- still being cut into samples
 		while path.filled < leg.last and budget > 0 do
 			local i = path.filled + 1
 			path.terrain[i] = Terrain.Height(map, path.x[i], path.y[i]) or false
+			path.across[i] = path.terrain[i] and Across(i, map) or 0
 			path.filled, budget = i, budget - 1
 		end
 		if path.filled < leg.last then return end
@@ -217,7 +244,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local line, on = nil, false
 	if not path.ground or (path.hi and segment >= path.lo and segment <= path.hi) then
 		local a = heights[segment]
-		local b = segment < path.stop[segment] and (not path.ground or segment < path.hi) and heights[segment + 1]
+		local b = segment < path.stretch[segment].stop and (not path.ground or segment < path.hi) and heights[segment + 1]
 		line = a and (b and a + (b - a) * fraction or a) or nil
 		on = b and terrain and distance <= BY and path.on[segment] and path.on[segment + 1]
 			and abs(terrain - line) <= FLOOR + distance -- a slope may part them, a bridge more than that
@@ -252,16 +279,20 @@ end
 ---------------------------------------------------------------- quads
 local pool, used, shown = {}, 0, 0
 
+local function Make(i)
+	local t = frame:CreateTexture(nil, "ARTWORK")
+	t:SetTexture("Interface\\Buttons\\WHITE8X8")
+	t:SetSize(1, 1)
+	t:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+	t:Hide()
+	pool[i] = t
+	return t
+end
+for i = 1, POOL do Make(i) end
+
 local function Quad(layer, r, g, b, a, x1, y1, x2, y2, x3, y3, x4, y4) -- near left, near right, far left, far right
 	used = used + 1
-	local t = pool[used]
-	if not t then
-		t = frame:CreateTexture(nil, "ARTWORK")
-		t:SetTexture("Interface\\Buttons\\WHITE8X8")
-		t:SetSize(1, 1)
-		t:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-		pool[used] = t
-	end
+	local t = pool[used] or Make(used)
 	t:SetDrawLayer("ARTWORK", layer)
 	t:SetVertexColor(r, g, b, a)
 	t:SetVertexOffset(1, x3, y3 - 1) -- upper left
@@ -377,14 +408,14 @@ local function Off(i, x, y) return sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 
 local function Onward(i, d, reach, step)
 	local k = floor(d - reach)
 	if k <= 1 then return i + step end
-	if step > 0 then return min(i + k, path.stop[i] + 1) end
-	return max(i - k, path.start[i] - 1)
+	if step > 0 then return min(i + k, path.stretch[i].stop + 1) end
+	return max(i - k, path.stretch[i].start - 1)
 end
 
 local function FirstWithin(map, x, y, i, step, reach)
-	while i >= 1 and i <= #path.x do
+	while i >= 1 and i <= path.n do
 		if path.map[i] ~= map then
-			i = step > 0 and path.stop[i] + 1 or path.start[i] - 1
+			i = step > 0 and path.stretch[i].stop + 1 or path.stretch[i].start - 1
 		else
 			local d = Off(i, x, y)
 			if d <= reach then return i end
@@ -397,9 +428,9 @@ end
 -- other: the earliest ahead of sample `from`, else the latest behind it.
 local function Search(map, x, y, from, limit)
 	local i, least, found = 1, limit, false
-	while i <= #path.x do
+	while i <= path.n do
 		if path.map[i] ~= map then
-			i = path.stop[i] + 1
+			i = path.stretch[i].stop + 1
 		else
 			local d = Off(i, x, y)
 			if d <= least then least, found = d, true end
@@ -413,7 +444,7 @@ local function Search(map, x, y, from, limit)
 		step, i = -1, FirstWithin(map, x, y, from, -1, least + TIE)
 	end
 	-- on to the closest sample of that place
-	while i + step >= path.start[i] and i + step <= path.stop[i] and Off(i + step, x, y) < Off(i, x, y) do
+	while i + step >= path.stretch[i].start and i + step <= path.stretch[i].stop and Off(i + step, x, y) < Off(i, x, y) do
 		i = i + step
 	end
 	return i, least
@@ -425,11 +456,11 @@ local function Track(map, x, y)
 	if not progress then
 		if absent == map then return end
 		progress = Search(map, x, y, 0, huge)
-		if not progress then absent = map end
+		if not progress and not path.cut then absent = map end
 		return progress
 	end
 	local best, least
-	for i = max(1, progress - BACK), min(#path.x, progress + AHEAD) do
+	for i = max(1, progress - BACK), min(path.n, progress + AHEAD) do
 		if path.map[i] == map then
 			local score = Off(i, x, y)
 			if i > progress + 1 then score = score + SKIP * (i - progress - 1) end
@@ -453,7 +484,7 @@ end
 local function Nearest(i, x, y)
 	local segment, fraction, distance = i, 0, sqrt((path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2)
 	for j = i - 1, i do
-		if j >= 1 and j < path.stop[j] and path.stop[j] == path.stop[i] then
+		if j >= 1 and path.stretch[j] == path.stretch[i] and j < path.stretch[j].stop then
 			local t, d = Along(j, x, y)
 			if d <= distance then segment, fraction, distance = j, t, d end
 		end
@@ -491,7 +522,7 @@ end
 
 local function Ribbon(segment, fraction, feet, now)
 	Line.feet = feet -- the height the line is drawn from
-	local arc, last = path.arc, path.stop[segment]
+	local arc, last = path.arc, path.stretch[segment].stop
 	local at = arc[segment]
 	if fraction > 0 then at = at + fraction * (arc[segment + 1] - at) end
 	local from, to = at + START, min(arc[last], at + REACH)
@@ -535,6 +566,7 @@ end
 function Line.Draw(x, y, feet, now)
 	used = 0
 	local distance
+	if path then Grow() end
 	local map = path and Usable(x) and Usable(y) and Usable(now) and Continent(now)
 	local i = map and Track(map, x, y)
 	if i then
