@@ -78,7 +78,8 @@ function Style.new(parent)
 		Parts.Put(tab, "CENTER", frame, "TOPLEFT", self.middle, -self.foot)
 		Parts.Put(self.distance, "CENTER", frame, "TOPLEFT", self.middle, -self.foot)
 		if view.warn then self.title:SetTextColor(1, 0.706, 0.361) else self.title:SetTextColor(1, 0.839, 0.361) end
-		Parts.Tint(glow, view.colour, 0)
+		Parts.Tint(glow, view.colour)
+		glow:SetAlpha(0)
 		Parts.Glyph(icon, view.kind)
 		return width, height
 	end

@@ -98,7 +98,8 @@ function Style.new(parent)
 		self.title:SetTextColor(1, 1, 1)
 		local colour = view.colour
 		Parts.Tint(tile, colour)
-		Parts.Tint(glow, colour, 0)
+		Parts.Tint(glow, colour)
+		glow:SetAlpha(0)
 		Parts.Glyph(icon, view.kind)
 		return width, height
 	end

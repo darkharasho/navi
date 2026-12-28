@@ -55,7 +55,8 @@ function Style.new(parent)
 		Parts.Box(shade, frame, (width - dusk) / 2, HEAD - 10, dusk, height - HEAD + 10)
 		if view.warn then self.title:SetTextColor(1, 0.706, 0.361) else self.title:SetTextColor(1, 0.878, 0.541) end
 		Parts.Tint(glow, view.colour, 0.95)
-		Parts.Tint(flare, view.colour, 0)
+		Parts.Tint(flare, view.colour)
+		flare:SetAlpha(0)
 		Parts.Glyph(icon, view.kind)
 		return width, height
 	end
