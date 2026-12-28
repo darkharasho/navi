@@ -47,7 +47,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     middle of the walkable cells. Corners over 25 degrees are rounded where every piece of the curve can be walked, and
     kept sharp where it cannot. A rounded corner keeps the line's own height where the floor is near it. A moved
     segment may cross cells next to water that the string pull would refuse, but only from one dry floor to another. It moves sideways no faster than half a yard a yard. Each stretch that
-    centring changes is then compared with the same stretch uncentred, and kept only if it turns no more, turns back no
+    centring changes is then compared with the same stretch uncentred, and kept only if it turns no more (but for
+    getting off a walkway's very edge), turns back no
     more often, has no more or sharper corners, and lies over no more water or unfloored ground. With roads preferred,
     only the walk that is kept is smoothed.
 
