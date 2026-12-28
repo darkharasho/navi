@@ -7,18 +7,20 @@ local sin, cos, tan, rad, exp, abs, max, min, sqrt, pi =
 	math.sin, math.cos, math.tan, math.rad, math.exp, math.abs, math.max, math.min, math.sqrt, math.pi
 local atan2 = math.atan2
 
-local AHEAD, SIDE = 20, rad(20) -- where the waypoint goes: yards out, and off straight ahead
+local AHEAD, SIDE = 20, rad(20) -- where the waypoint goes if it shows there: yards out, and off straight ahead
 local NEAREST, FARTHEST = 12, 32
+local OTHERWISE = { 20, 16, 24, 14, 28, 31, 12.5 } -- other distances to try, then nearer ones when none show
+local CLOSE = { 10.5, 8.5 }
+local SPARE = 0.02 -- screen fraction inside the margins that a new spot must have
 local EDGE_X, EDGE_Y = 0.12, 0.08
 local SETTLE = 3 -- frames before the marker shows a newly placed waypoint
 local GRACE = 0.25 -- seconds the last camera stays good without a solve
 local RETRY, HELD = 1, 2 -- seconds between retakes of the waypoint, and of peace before "blocked" clears
 local ZOOM_EASE = 0.110
-local PULLED = rad(1) -- yaw disagreement that means the camera has been pushed in
 local RELEASED = 0.3 -- yards short of the zoom at which it is out again
 local OFF_CENTRE = 2 -- yards to the side the waypoint must be for its marker to show the distance
-local CHECK = 0.5 -- seconds between tests of a pull-in from the other side
-local DIFFERS = 1.5 -- yards apart the two sides may put the camera
+local CLEAN = 0.05 -- yards short of the zoom still counted as nothing in the way
+local STEADY = 0.002 -- radians off the settled pitch within which an unmeasurable distance is let pass
 
 -- Height the camera turns about, in yards above the feet. Gnome and Night Elf are measured, others guessed.
 local PIVOT = { Gnome = 0.99, NightElf = 2.26, Dwarf = 1.35, Human = 1.8, Orc = 1.9, Scourge = 1.7, Troll = 2.1, Tauren = 2.3 }
@@ -30,6 +32,7 @@ local PLACE_SIZE, APART = 15, 30
 local AGREE, PLAUSIBLE = 0.25, 0.8
 local KEPT = 6
 local SEARCH = rad(70) -- how far round to try next when the waypoint cannot be seen
+local TILTS = { 0.35, 0.9, 1.25 } -- and how far down
 local REMEMBERED = 64 -- pins of ours, so one put back later is not taken for the player's
 
 local Camera = { status = "ok" }
@@ -324,25 +327,63 @@ local function Note()
 	return "theirs"
 end
 
-local function Plant(px, py, transform, yaw, first)
-	if not C_Map.CanSetUserWaypointOnMap(transform.uiMap) then return end
-	for turn = 1, -1, -2 do
-		local side = turn * first
-		local x = px + AHEAD * cos(yaw + side * SIDE)
-		local y = py + AHEAD * sin(yaw + side * SIDE)
+-- how good a spot on the ground is for the waypoint with the camera as it stands, or nil if it would not show
+local function Worth(x, y)
+	local right, up, depth = Camera.View(x, y, 0)
+	if depth < 0.5 then return end
+	local sx, sy = Camera.Screen(right, up, depth)
+	sx, sy = sx / view.w, sy / view.h
+	local slack = min(sx - EDGE_X, 1 - EDGE_X - sx, sy - EDGE_Y, 1 - EDGE_Y - sy)
+	-- off to the side is where the marker says most about the distance to the camera
+	if slack >= SPARE then return slack + min(abs(right) / depth, 0.25) end
+end
+
+local function Choose(px, py, transform, yaw)
+	local function Try(distance, angle)
+		local x = px + distance * cos(yaw + angle)
+		local y = py + distance * sin(yaw + angle)
 		local mx, my = transform.Map(x, y)
 		if mx > 0 and mx < 1 and my > 0 and my < 1 then
-			C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, mx, my))
-			C_SuperTrack.SetSuperTrackedUserWaypoint(true)
-			if not Leading() then C_SuperTrack.SetSuperTrackedQuestID(0) end
-			ours = { uiMap = transform.uiMap, x = mx, y = my }
-			newest = newest % REMEMBERED + 1
-			placed[newest] = ours
-			seenQuest = Quest() or seenQuest
-			anchor = { x = x, y = y, uiMap = transform.uiMap, side = side, wait = SETTLE, bad = 0 }
-			return
+			return { x = x, y = y, mx = mx, my = my, distance = distance }, Worth(x, y)
 		end
 	end
+	local fallback
+	for side = 1, -1, -2 do
+		local spot, worth = Try(AHEAD, side * SIDE)
+		if worth then return spot end
+		fallback = fallback or spot
+	end
+	for _, distances in ipairs({ OTHERWISE, CLOSE }) do
+		local best, most
+		for _, distance in ipairs(distances) do
+			for degrees = -180, 170, 10 do
+				local spot, worth = Try(distance, rad(degrees))
+				if worth and (not most or worth > most) then best, most = spot, worth end
+			end
+		end
+		if best then return best end
+	end
+	return fallback
+end
+
+local function Plant(px, py, transform, yaw)
+	if not C_Map.CanSetUserWaypointOnMap(transform.uiMap) then return end
+	local aimed = view.yaw
+	Aim(yaw, view.pitch)
+	local spot = Choose(px, py, transform, yaw)
+	Aim(aimed, view.pitch)
+	if not spot then return end
+	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
+	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+	if not Leading() then C_SuperTrack.SetSuperTrackedQuestID(0) end
+	ours = { uiMap = transform.uiMap, x = spot.mx, y = spot.my }
+	newest = newest % REMEMBERED + 1
+	placed[newest] = ours
+	seenQuest = Quest() or seenQuest
+	anchor = {
+		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0,
+		nearest = min(NEAREST, spot.distance - 2),
+	}
 end
 
 local function Restore(waypoint)
@@ -384,18 +425,17 @@ end
 local last -- the previous frame, which is the one the marker shows
 local offset, lastPitch, pull = 0, nil, nil
 local known, sinceSolve = false, 0
-local search = 0 -- added to the yaw we plant along while the camera is not known
-local pulledFor, proof = 0, nil -- how long pulled in, and the reading the other side has to agree with
+local tries = 0 -- places looked at without reading the waypoint
+local settled -- the pitch last seen with nothing in the way
 
 local function StartOver()
-	offset, pull, lastPitch, known = 0, nil, nil, false
-	pulledFor, proof = 0, nil
+	offset, pull, lastPitch, settled, known = 0, nil, nil, nil, false
 end
 
 local function Forget()
 	StartOver()
 	anchor, last, gathering = nil, nil, nil
-	sinceSolve, search = 0, 0
+	sinceSolve, tries = 0, 0
 	zoom = {}
 end
 
@@ -413,36 +453,44 @@ end
 
 local function OffCentre(yaw) return abs(seen.ax * sin(yaw) - seen.ay * cos(yaw)) end
 
--- Solve the camera of the previous frame from its marker. Returns yaw, pitch and, if pushed in, distance.
+-- Solve the camera of the previous frame from its marker. Returns yaw and pitch, the distance if pushed in,
+-- and whether the yaw, and the pitch, can be kept as the camera's own.
 local function ReadCamera(left)
 	local expected = last.facing + (last.right and 0 or offset)
-	local yaw, pitch = SolveAngles(view.yaw, view.pitch)
+	local yaw, pitch
+	-- one marker can fit a second, far steeper camera, so one not yet known is looked for from a shallow start
+	if known then yaw, pitch = SolveAngles(view.yaw, view.pitch) end
 	if not yaw then yaw, pitch = SolveAngles(expected, 0.35) end
 	-- the waypoint is within sight of the camera, so its bearing is a fair place to start from
 	local bearing = atan2(seen.ay, seen.ax)
 	if not yaw then yaw, pitch = SolveAngles(bearing - SIDE, 0.35) end
 	if not yaw then yaw, pitch = SolveAngles(bearing + SIDE, 0.35) end
-	-- Only the left button turns the camera on its own often enough to matter here
-	if not known or left or last.left then return yaw, pitch end
-	if not pull and yaw then
-		if abs(Wrap(yaw - expected)) <= PULLED then return yaw, pitch end
-		-- turning back towards the player's back is the game's camera follow, not a wall
-		if abs(Wrap(yaw - last.facing)) < abs(Wrap(expected - last.facing)) then return yaw, pitch end
-	end
-	-- Something in the way pushes the camera in without changing the zoom setting: the yaw then comes out
-	-- wrong. Believe that only if the yaw we expect explains the marker with a clearly shorter distance.
+	-- the left button turns the camera on its own, so then there is nothing to expect
+	if not known or left or last.left then return yaw, pitch, nil, true, true end
+
+	-- Something in the way pushes the camera in without changing the zoom setting. Read the marker a second
+	-- way, with the yaw we expect and the distance unknown.
+	local blind = OffCentre(expected) < OFF_CENTRE
 	seen.yaw, seen.held = expected, pull or seen.dist
-	local miss = OffCentre(expected) < OFF_CENTRE and PitchAtDistance or PitchAndDistance
-	local p, dist = Solve(miss, view.pitch, seen.held, 0.3, 3)
-	-- A wall puts the camera at the same distance whichever side the waypoint is. A camera that only turned does
-	-- not, and then the direct solve was right.
-	if dist and yaw and proof and anchor.side ~= proof.side and abs(dist - proof.dist) > DIFFERS then
-		return yaw, pitch
+	local p, dist = Solve(blind and PitchAtDistance or PitchAndDistance, settled, seen.held, 0.3, 3)
+	if not (p and dist >= 0 and dist <= seen.dist + RELEASED and Believable(p, dist, seen.pivot)) then
+		return yaw, pitch, nil, true, true
 	end
-	if p and dist >= 0 and dist < seen.dist - RELEASED and Believable(p, dist, seen.pivot) then
-		return Wrap(expected), p, dist
+	local short = seen.dist - dist
+	if short <= RELEASED then
+		-- Blind, the distance was not fitted. Only the game's camera follow is let through, which turns back
+		-- towards the player's back with the pitch holding. The pitch is never taken as settled here.
+		if blind then
+			local home = yaw and abs(Wrap(yaw - last.facing)) < abs(Wrap(expected - last.facing))
+			return yaw, pitch, nil, home and abs(pitch - settled) < STEADY, false
+		end
+		local clean = yaw and abs(short) < CLEAN
+		return yaw, pitch, nil, clean, clean
 	end
-	return yaw, pitch
+	-- A wall pulls the camera straight in and turning swings it round, and neither changes the pitch: the true
+	-- reading is the one that keeps it. With the right button held the yaw is certain.
+	if not yaw or last.right or abs(p - settled) <= abs(pitch - settled) then return Wrap(expected), p, dist, true, true end
+	return yaw, pitch, nil, true, true
 end
 
 local function Track(px, py, transform, facing, drawn, dt, key, guess)
@@ -450,7 +498,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 	-- pressing the right button snaps the character to the camera, which is not the camera moving
 	local lead = last and not (right and not last.right) and Wrap(facing - last.facing) or 0
 	if left and not right then lead = 0 end
-	local solved = false
+	local solved, unclear = false, false
 
 	if anchor and anchor.uiMap ~= transform.uiMap then anchor = nil end
 	if anchor then
@@ -461,13 +509,13 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 			if sx and not clamped and last then
 				seen.ax, seen.ay = anchor.x - last.x, anchor.y - last.y
 				seen.sx, seen.sy, seen.dist, seen.pivot = sx, sy, last.drawn, view.pivot
-				local yaw, pitch, dist = ReadCamera(left)
+				local yaw, pitch, dist, keepYaw, keepPitch = ReadCamera(left)
 				if yaw then
 					solved, pull = true, dist
-					if not dist or (proof and anchor.side ~= proof.side) then proof = nil end
-					if not dist then pulledFor = 0 end
 					known, anchor.blind = true, false
-					offset = Wrap(yaw - last.facing)
+					unclear = not keepYaw
+					if keepPitch then settled = pitch end
+					if keepYaw and not dist then offset = Wrap(yaw - last.facing) end
 					local nod = lastPitch and pitch - lastPitch or 0
 					lastPitch = pitch
 					if abs(nod) > 0.2 then nod = 0 end
@@ -484,7 +532,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 				end
 			end
 			-- pushed in, a marker near the middle says nothing about how far: move the waypoint aside
-			local blind = pull and OffCentre(view.yaw) < OFF_CENTRE
+			local blind = (pull or unclear) and OffCentre(view.yaw) < OFF_CENTRE
 			if solved and not blind and sx > view.w * EDGE_X and sx < view.w * (1 - EDGE_X) and sy > view.h * EDGE_Y and sy < view.h * (1 - EDGE_Y) then
 				anchor.bad = 0
 			else
@@ -498,8 +546,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 		Aim(Wrap(facing + offset), view.pitch)
 		lastPitch = nil
 	end
-	if solved then search = 0 end
-	if solved and pull then pulledFor = pulledFor + dt end
+	if solved then tries = 0 end
 	view.x, view.y = px, py
 	view.dist = pull and min(pull, drawn) or drawn
 	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right }
@@ -509,7 +556,7 @@ end
 local function NeedsMove(px, py)
 	if not anchor then return true end
 	local gone = sqrt((anchor.x - px) ^ 2 + (anchor.y - py) ^ 2)
-	return gone < NEAREST or gone > FARTHEST or anchor.bad > 5
+	return gone < anchor.nearest or gone > FARTHEST or anchor.bad > 5
 end
 
 local function Settings()
@@ -537,15 +584,15 @@ function Camera.Update(dt)
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
 	local solved = Track(px, py, transform, facing, drawn, dt, key, guess)
-	local check = anchor and pull and not proof and pulledFor >= CHECK
-	if owned and (check or NeedsMove(px, py)) then
+	if owned and NeedsMove(px, py) then
 		-- a waypoint given up without ever being read: look somewhere else
-		if anchor and anchor.blind and anchor.bad > 5 then search = search + SEARCH end
-		local side = 1
-		if check then
-			side, pulledFor, proof = -anchor.side, 0, { side = anchor.side, dist = pull }
+		if anchor and anchor.blind and anchor.bad > 5 then
+			tries = tries + 1
+			view.pitch = TILTS[tries % #TILTS + 1]
 		end
-		Plant(px, py, transform, view.yaw + search, side)
+		-- 0, then 70 degrees left, right, 140 left, right and so on
+		local turn = math.floor(tries / #TILTS)
+		Plant(px, py, transform, view.yaw + math.ceil(turn / 2) * (turn % 2 == 1 and SEARCH or -SEARCH))
 		if anchor then anchor.blind = not known end
 	end
 

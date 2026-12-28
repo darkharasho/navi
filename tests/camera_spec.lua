@@ -604,6 +604,114 @@ test("a shapeshift form that cannot be read is not learned as foot", function()
 	assert(not (NaviDB and NaviDB.height))
 end)
 
+---------------------------------------------------------------- walls: no mouse, camera behind the player
+-- runs n frames with a wall easing in at frame 200; returns the errors and the worst status "ok" ending
+local function into_a_wall(wall, ease, turn, orbit, noise)
+	local w = world()
+	local c = w.client
+	c.camera.zoom, c.noise = 15, noise or 0
+	w.Camera.Start()
+	local errors = {}
+	for i = 1, 600 do
+		if orbit then
+			-- a short left drag leaves the camera a little to one side
+			c.mouse.left = i > 60 and i <= 90
+			if c.mouse.left then c.camera.yaw = c.player.facing + orbit * (i - 60) / 30 end
+		end
+		c.player.facing = 1 + turn * i / 60
+		if not c.mouse.left then c.camera.yaw = c.player.facing + (orbit and i > 90 and orbit or 0) end
+		if i >= 200 then c.camera.collision = 15 - (15 - wall) * math.min(1, (i - 199) / ease) end
+		run_along(c, c.player.facing)
+		c.step(1)
+		if i > 20 then errors[#errors + 1] = miss(w) end
+	end
+	local last = errors[#errors]
+	table.sort(errors)
+	return errors[floor(#errors * 0.95)], last, w.Camera.status
+end
+
+local function wall_test(name, ...)
+	local args = { ... }
+	test(name, function()
+		local p, last, status = into_a_wall(unpack(args))
+		print(string.format("     p95 %.1f px, last %.1f px, %s", p, last, status))
+		assert(p < 20, "p95 " .. p)
+		assert(not (status == "ok" and last > 100), "ok but " .. last .. " px off")
+	end)
+end
+
+for _, turn in ipairs({ 0, 0.6 }) do
+	for _, wall in ipairs({ 4, 6, 8, 11 }) do
+		for _, ease in ipairs({ 10, 40 }) do
+			wall_test(string.format("wall at %d eased over %d, turning %g", wall, ease, turn), wall, ease, turn)
+		end
+	end
+end
+-- a wall that closes in by well under 0.1 yd a frame must not be taken up into what counts as clear
+for _, turn in ipairs({ 0, 0.6 }) do
+	for _, wall in ipairs({ 4, 8, 11 }) do
+		for _, ease in ipairs({ 100, 200 }) do
+			wall_test(string.format("wall at %d creeping over %d, turning %g", wall, ease, turn), wall, ease, turn)
+		end
+	end
+end
+for _, orbit in ipairs({ 0.1, -0.1 }) do
+	for _, ease in ipairs({ 10, 40 }) do
+		wall_test(string.format("wall at 4 eased over %d with the camera %g rad aside", ease, orbit), 4, ease, 0, orbit)
+	end
+end
+
+---------------------------------------------------------------- looking down
+for _, pitch in ipairs({ 0.7, 1.0, 1.2 }) do
+	for _, zoom in ipairs({ 8, 15, 25 }) do
+		test(string.format("looking down at %g rad, zoom %d", pitch, zoom), function()
+			for _, how in ipairs({ "standing", "running", "right mouse turning" }) do
+				local w = world()
+				local c = w.client
+				c.camera.pitch, c.camera.zoom = pitch, zoom
+				w.Camera.Start()
+				local worst, lost, nearest, planted = 0, 0, 99, 0
+				for i = 1, 600 do
+					if how == "right mouse turning" then
+						c.mouse.right = true
+						set(c, 1 + 1.5 * sin(i / 40))
+					end
+					if how == "running" then run_along(c, c.player.facing) end
+					c.step(1)
+					if i > 90 and c.attempts > planted then
+						local _, x, y = w.Camera.Player()
+						local mx, my = c.waypoint.position.x, c.waypoint.position.y
+						nearest = math.min(nearest, sqrt((-8000 - 3000 * my - x) ^ 2 + (1500 - 3000 * mx - y) ^ 2))
+					end
+					planted = c.attempts
+					if i > 90 then
+						if not w.usable then lost = lost + 1 end
+						worst = math.max(worst, miss(w))
+					end
+				end
+				assert(lost == 0 and w.Camera.status == "ok", how .. ": " .. w.Camera.status .. ", unusable " .. lost)
+				assert(worst < 6, how .. ": " .. worst .. " px")
+				-- only here does nothing 12 yd or more away fit on screen
+				local limit = zoom == 8 and pitch >= 1 and 8 or 12
+				assert(nearest >= limit - 0.01, how .. ": waypoint " .. nearest .. " yd away")
+			end
+		end)
+	end
+end
+
+test("tilting down and back up keeps the camera", function()
+	local w = world()
+	local c = w.client
+	w.Camera.Start()
+	for i = 1, 600 do
+		c.mouse.right = true
+		c.camera.pitch = 0.4 + 0.8 * sin(math.min(i / 100, math.pi))
+		run_along(c, 1)
+		c.step(1)
+		if i > 20 then assert(w.usable, "lost at frame " .. i .. ", pitch " .. c.camera.pitch) end
+	end
+end)
+
 ---------------------------------------------------------------- the player
 test("Player gives the continent and world position", function()
 	local w = world()
