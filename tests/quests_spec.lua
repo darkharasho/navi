@@ -165,7 +165,7 @@ case("it stays with its objective when another comes nearer, and follows a neare
 	is(headed(), "420 0")
 end)
 
-case("focusing another quest switches, and unfocusing keeps it", function()
+case("focusing another quest switches, and unfocusing takes the line away", function()
 	with()
 	follow()
 	C_SuperTrack.SetSuperTrackedQuestID(2)
@@ -177,12 +177,12 @@ case("focusing another quest switches, and unfocusing keeps it", function()
 	is(h.client.quest, 2)
 	C_SuperTrack.SetSuperTrackedQuestID(0)
 	run(2)
-	h.place(at(100, 0)) -- the kobolds are much nearer now
+	h.place(at(100, 0))
 	run(12)
-	is(headed(), "-500 0")
+	is(h.Trip.Active(), false)
 end)
 
-case("unfocusing in Questie keeps it too", function()
+case("so does unfocusing in Questie", function()
 	with()
 	local q = h.questie.global
 	follow()
@@ -192,9 +192,10 @@ case("unfocusing in Questie keeps it too", function()
 	is(headed(), "-500 0")
 	q.db.char.TrackerFocus = nil
 	run(3)
+	is(h.Trip.Active(), false)
 	h.place(at(100, 0))
 	run(12)
-	is(headed(), "-500 0")
+	is(h.Trip.Active(), false)
 end)
 
 case("done: the next by itself; a finished quest leads to whom it is handed in", function()
