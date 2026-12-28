@@ -22,6 +22,8 @@ of your feet.
 
 That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To go somewhere else, Alt-click there.
 
+Got coordinates from a guide? Type `/navi 45.8, 58.2` for the zone you're in, or `/navi Westfall 45.8, 58.2` for another.
+
 ## What you get
 
 **🗺️ The whole trip, not just the walk.** Navi compares walking with flight paths you know, boats, zeppelins, lifts,
