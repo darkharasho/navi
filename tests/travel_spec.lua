@@ -516,18 +516,22 @@ for _, kind in ipairs({ "gossip", "direct" }) do
 	end)
 end
 
-case("a flight map opened on the first plan with the flight in it: not bought until that is proven", function()
+case("a flight map opened on the first plan with the flight in it: not bought while the search still runs", function()
 	start()
 	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
-	atAstranaar()
-	for _ = 1, 60 * 60 do
-		if modes():find("flight") then break end
-		client.step(1)
+	-- how long the proof takes is the machine's affair: the search is held as running until the spec lets it go
+	local status, busy = ns.JourneyStatus, true
+	ns.JourneyStatus = function()
+		local pending, round, problem, loading, timing, replanning = status()
+		return busy or pending, round, problem, loading, timing, replanning
 	end
-	assert(Engine.Status(), "proven already: the spec needs the plan before the proof")
-	openFlightMap(AT_ASTRANAAR) -- onTake fails a flight bought now
+	atAstranaar()
+	until_(60, function() return modes():find("flight") end, "a flight in the plan")
+	openFlightMap(AT_ASTRANAAR)
 	again()
-	until_(60, function() return #taken > 0 end, "the flight")
+	is(#taken, 0, "while searching:")
+	busy = false
+	until_(10, function() return #taken > 0 end, "the flight")
 	is(#taken, 1)
 end)
 
@@ -543,6 +547,86 @@ case("Shift tapped between the gossip and a slow flight map: not bought", functi
 	run(1)
 	again()
 	is(#taken, 0)
+end)
+
+case("Shift tapped before a slow flight map, with the flight master's identity withheld: not bought", function()
+	flightTrip()
+	client.npc = nil
+	gossip()
+	shift(true)
+	shift(false)
+	client.fire("GOSSIP_CLOSED", false)
+	run(3)
+	openFlightMap(AT_ASTRANAAR)
+	run(1)
+	again()
+	is(#taken, 0)
+end)
+
+-- A click asks for one flight, now: the map left open buys nothing later.
+local function unlearned()
+	return { { 64, "DISTANT" }, { 28, "CURRENT" }, { 32, "DISTANT" } }
+end
+
+local function learn(slots)
+	for i, slot in ipairs(slots) do
+		if slot[2] == "DISTANT" then slot[2] = "REACHABLE" end
+		ns.SetTaxiKnown(AT_ASTRANAAR[i][1], true)
+	end
+end
+
+case("the first settled answer is the last: a flight that turns up later is not bought", function()
+	for _, later in ipairs({ 5, 120 }) do
+		start()
+		atAstranaar()
+		routed()
+		local slots = unlearned()
+		openFlightMap(slots)
+		run(later)
+		learn(slots)
+		until_(60, function() return modes():find("flight") and not Engine.Status() end, "the flight in the plan")
+		run(5)
+		is(#taken, 0, "after " .. later .. " s:")
+	end
+end)
+
+case("no settled answer within 15 s of the map opening: nothing is bought after", function()
+	start()
+	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+	client.combat = true -- nothing is planned in a fight
+	atAstranaar()
+	openFlightMap(AT_ASTRANAAR)
+	run(20)
+	client.combat = false
+	client.fire("PLAYER_REGEN_ENABLED")
+	until_(120, function() return modes():find("flight") and not Engine.Status() end, "the flight in the plan")
+	run(5)
+	is(#taken, 0)
+end)
+
+case("points this very map teaches are planned with, and the flight bought", function()
+	start()
+	atAstranaar()
+	routed()
+	openFlightMap(AT_ASTRANAAR)
+	until_(15, function() return #taken > 0 end, "the flight")
+	again()
+	is(#taken, 1)
+end)
+
+case("a new trip while the map is open is one more wish", function()
+	start()
+	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+	local master = ns.TaxiNodes[28]
+	begin({ 1, master.x + 10, master.y }, { 1, master.x + 200, master.y })
+	routed()
+	openFlightMap(AT_ASTRANAAR)
+	run(60)
+	is(#taken, 0)
+	Trip.Start({ map = BEYOND[1], x = BEYOND[2], y = BEYOND[3] })
+	until_(15, function() return #taken > 0 end, "the flight")
+	again()
+	is(#taken, 1)
 end)
 
 case("a Shift-click on someone else does not stop the next flight master", function()

@@ -232,7 +232,8 @@ local destinationAt = ns.TaxiDestination
 function ns.TaxiDestination() return nil end
 
 -- Buys the trip's flight at the open flight map, if the plan is proven, nothing is being searched and the next leg is
--- that flight. True once bought. Who may ask, and when, is Flights.lua's business.
+-- that flight. True once bought, false when the settled plan has no flight to buy here, nothing while it is unsettled.
+-- Who may ask, and when, is Flights.lua's business.
 function Engine.TakeFlight()
 	local plan, index = ns.JourneyPlan()
 	if not plan or plan.provisional then return end
@@ -243,7 +244,7 @@ function Engine.TakeFlight()
 	local origin
 	for _, node in ipairs(nodes) do
 		if node.state == Enum.FlightPathState.Current then
-			if origin or not node.slotIndex or TaxiNodeGetType(node.slotIndex) ~= "CURRENT" then return end
+			if origin or not node.slotIndex or TaxiNodeGetType(node.slotIndex) ~= "CURRENT" then return false end
 			origin = node.nodeID
 		end
 	end
@@ -256,6 +257,7 @@ function Engine.TakeFlight()
 			return true
 		end
 	end
+	return false
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end

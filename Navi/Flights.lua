@@ -50,14 +50,19 @@ end
 ---------------------------------------------------------------- taking the flight
 -- A flight costs money and cannot be undone. It is bought only with a trip under way, a proven plan with nothing
 -- being searched, the flight next (Engine.TakeFlight), and Shift not down at any point of the visit. A visit starts
--- with the gossip or the flight map and ends when the flight map closes, or with another visit.
+-- with the gossip or the flight map and ends when the flight map closes, or with another visit. Opening the map asks
+-- once: the first settled answer is the last, so that no flight is bought from a map left open. A new trip asks again.
 local SHIFT_CLICK = 1 -- seconds after Shift is let go that a click may still have been made with it
 local TRY = 0.2 -- seconds between looks while the flight map is open
+local WAIT = 15 -- seconds after it opens that the answer may still come
+local LEAST = 1 -- seconds before "no flight" is believed: a point this map teaches is not yet being planned with
 
 local who -- the GUID of the one visited
+local visiting
 local shifted -- Shift was down during this visit
 local shut -- its gossip has closed, so the next gossip is a new visit
 local open, bought, ticker
+local asking, answered -- when the map was asked, and whether that is over
 local released -- when Shift was last let go
 
 local function Shift()
@@ -70,7 +75,7 @@ local function Allow()
 end
 
 local function End()
-	who, shifted, shut, open, bought = nil, nil, nil, nil, nil
+	who, visiting, shifted, shut, open, bought, asking, answered = nil, nil, nil, nil, nil, nil, nil, nil
 	if ticker then ticker:Cancel() end
 	ticker = nil
 end
@@ -79,13 +84,24 @@ local function Meet()
 	local guid = UnitGUID("npc")
 	if not Usable(guid) then guid = nil end
 	if guid and who and guid ~= who then End() end
-	who = guid or who
+	who, visiting = guid or who, true
 	if Shift() then shifted = true end
 end
 
 local function Buy()
 	if Shift() then shifted = true end
-	if open and not bought and not shifted and Trip.Active() then bought = Engine.TakeFlight() end
+	if not open or bought or answered or shifted or not Trip.Active() then return end
+	local age = GetTime() - asking
+	if age > WAIT then
+		answered = true
+		return
+	end
+	local answer = Engine.TakeFlight()
+	if answer then
+		bought = true
+	elseif answer == false and age >= LEAST then
+		answered = true
+	end
 end
 
 local visits = CreateFrame("Frame")
@@ -102,7 +118,7 @@ visits:SetScript("OnEvent", function(_, event, arg, down)
 		if not arg then shut = true end
 	elseif event == "TAXIMAP_OPENED" then
 		Meet()
-		open = true
+		if not open then open, asking = true, GetTime() end
 		ticker = ticker or C_Timer.NewTicker(TRY, Buy)
 		Buy()
 	elseif event == "TAXI_NODE_STATUS_CHANGED" then
@@ -113,7 +129,7 @@ visits:SetScript("OnEvent", function(_, event, arg, down)
 		if down == 0 then
 			released = GetTime()
 			C_Timer.After(SHIFT_CLICK + 0.1, Allow)
-		elseif open or who then
+		elseif visiting then
 			shifted = true
 		end
 	else
@@ -130,3 +146,7 @@ hooksecurefunc("TakeTaxiNode", function(slot)
 end)
 
 Trip.OnChange(Allow)
+
+hooksecurefunc(Trip, "Start", function()
+	if open then asking, answered = GetTime(), nil end
+end)
