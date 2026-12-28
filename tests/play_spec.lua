@@ -462,4 +462,162 @@ case("the engine's caught errors are recorded, the last 20 kept", function()
 	is(Trip.Active(), true, "an error the engine caught ends nothing:")
 end)
 
+---------------------------------------------------------------- cancelling that fails
+local function brokenCancel(cancel)
+	start()
+	ownWaypoint()
+	setOff()
+	local clear = Engine.Clear
+	Engine.Clear = function() error("no clear") end
+	cancel()
+	run(3)
+	Engine.Clear = clear
+	is(Trip.Active(), false)
+	is(Trip.Snapshot().state, "idle", "state:")
+	is(quads(), 0, "quads:")
+	-- the engine could not be stopped, so its own frame may still run
+	is(updating() - (NaviEngineJourneyDriver:IsVisible() and 1 or 0), 0, "frames of Navi's updating:")
+	restored()
+	assert((NaviDB.errors[1] or ""):find("no clear", 1, true), "not recorded: " .. tostring(NaviDB.errors[1]))
+	is(NaviDB.report.result, "error")
+	setOff()
+end
+
+case("/navi that fails still takes the trip down", function()
+	brokenCancel(function() SlashCmdList.NAVI("") end)
+end)
+
+case("an Alt-click on the marker that fails still takes the trip down", function()
+	brokenCancel(function()
+		client.openMap(ELWYNN)
+		local x, y = Map.marker:GetCenter()
+		client.cursor.x, client.cursor.y = x, y
+		client.keys.alt = true
+		client.step(1)
+		client.click()
+		client.keys.alt = false
+		client.closeMap()
+	end)
+end)
+
+---------------------------------------------------------------- dying
+local dead, oldPath
+
+local function startAlive()
+	start()
+	dead = false
+	function UnitIsDeadOrGhost() return dead end
+end
+
+local function die()
+	oldPath = Trip.Snapshot().path
+	dead = true
+	run(1.5)
+	is(Trip.Snapshot().state, "paused")
+end
+
+local function hidden()
+	is(quads(), 0, "quads:")
+	-- the engine's own frame runs on, unseen
+	is(updating() - (NaviEngineJourneyDriver:IsVisible() and 1 or 0), 0, "frames of Navi's updating:")
+	is(SuperTrackedFrame.alpha, 1, "the game's marker:")
+	is(Camera.Owns(), false, "the waypoint is still Navi's:")
+end
+
+-- revived well off the route, as at a graveyard
+local function revive(x, y)
+	client.player.x, client.player.y = x or -9150, y or 250
+	local _, off = nearestSegment(oldPath)
+	assert(off > 25, "the spot is too near the old route: " .. off)
+	dead, followed = false, nil
+	run(1.5)
+	assert(Trip.Snapshot().state ~= "paused", "still paused")
+	for _ = 1, 600 do
+		client.step(1)
+		local path = Trip.Snapshot().path
+		if path and quads() > 0 and select(2, nearestSegment(path)) < 5 then break end
+	end
+	assert(quads() > 0, "no line after reviving: " .. Trip.Snapshot().state .. " " .. Camera.status)
+	assert(select(2, nearestSegment(Trip.Snapshot().path)) < 5, "no route from where you revived")
+	walk(3)
+	is(Camera.status, "ok")
+	is(Camera.Owns(), true, "the camera has its waypoint again:")
+	is(SuperTrackedFrame.alpha, 0, "marker hidden again:")
+end
+
+case("dead mid-trip: everything hidden and given back, and twice over it all returns", function()
+	startAlive()
+	ownWaypoint()
+	setOff(250)
+	for _, spot in ipairs({ { -9150, 250 }, { -9300, -50 } }) do
+		die()
+		restored()
+		hidden()
+		run(5)
+		hidden()
+		revive(spot[1], spot[2])
+	end
+	Trip.Cancel()
+	run(1)
+	restored()
+	is(NaviDB.errors and #NaviDB.errors or 0, 0, NaviDB.errors and NaviDB.errors[1])
+end)
+
+case("cancelled while dead: nothing left behind", function()
+	startAlive()
+	ownWaypoint()
+	setOff()
+	die()
+	SlashCmdList.NAVI("")
+	run(2)
+	is(Trip.Active(), false)
+	restored()
+	hidden()
+	dead = false
+	run(3)
+	restored()
+	hidden()
+end)
+
+case("a waypoint set while dead is the one that comes back", function()
+	startAlive()
+	ownWaypoint()
+	setOff(250)
+	die()
+	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(ELWYNN, 0.7, 0.8))
+	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+	revive()
+	Trip.Cancel()
+	run(1)
+	local point = C_Map.GetUserWaypoint()
+	assert(point and math.abs(point.position.x - 0.7) < 1e-9 and math.abs(point.position.y - 0.8) < 1e-9, "not theirs")
+	is(client.tracked, true, "tracked:")
+end)
+
+case("a pick made while dead shows nothing until you are alive", function()
+	startAlive()
+	ownWaypoint()
+	dead = true
+	altClick(GOLDSHIRE[1], GOLDSHIRE[2])
+	run(3)
+	restored()
+	hidden()
+	followed = nil
+	dead = false
+	run(10)
+	assert(quads() > 0, "no line: " .. Trip.Snapshot().state .. " " .. Camera.status)
+end)
+
+---------------------------------------------------------------- starting up
+case("a map that cannot be set up is said once", function()
+	client = dofile("tests/client.lua")
+	printed = {}
+	print = function(text) printed[#printed + 1] = text end
+	WorldMapFrame.AddCanvasClickHandler = function() error("no map") end
+	client.login()
+	is(#printed, 1, "lines:")
+	is(printed[1], "Navi couldn't start. Type /reload to try again.")
+	assert((NaviDB.errors[1] or ""):find("no map", 1, true), tostring(NaviDB.errors[1]))
+end)
+
 assert(#failures == 0, #failures .. " cases failed")

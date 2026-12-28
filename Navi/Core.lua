@@ -4,6 +4,7 @@ local _, Navi = ...
 local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
 
 local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
+local NOT_STARTED = "Navi couldn't start. Type /reload to try again."
 local CANNOT = "I can't draw the line here, follow the map"
 local CANNOT_AFTER, CANNOT_FOR = 5, 5 -- seconds the camera fails before saying so, and the words stay
 local STRAY, STRAYED_FOR, REPLAN_APART = 15, 1, 3 -- yards off the line, and seconds
@@ -11,6 +12,7 @@ local ERRORS_KEPT, MESSAGE_LENGTH = 20, 300
 
 local driver = CreateFrame("Frame")
 local running, fading, failing
+local paused -- dead or in a dungeon: everything is hidden and the waypoint given back
 local goal -- of the trip being driven
 local applied -- revision of the path the line has
 local report -- of the trip under way; it lives in NaviDB, so a reload keeps it
@@ -67,7 +69,7 @@ end
 -- takes everything down and gives the waypoint back; each step runs whatever became of the others
 local function Stop(result)
 	Done(result)
-	running, fading, goal, applied = false, false, nil, nil
+	running, fading, paused, goal, applied = false, false, false, nil, nil
 	driver:SetScript("OnUpdate", nil)
 	Try("line", Line.SetPath)
 	Try("camera", Camera.Stop)
@@ -165,7 +167,7 @@ local function Begin(to)
 		fading = false
 		Line.SetPath()
 	end
-	goal, applied = to, nil
+	goal, applied, paused = to, nil, false
 	undrawn, said, strayed, replanned = 0, false, 0, nil
 	began, frames, solved, planned, settled = GetTime(), 0, 0, Engine.PlanningTime(), false
 	NaviDB = NaviDB or {}
@@ -173,6 +175,21 @@ local function Begin(to)
 	NaviDB.report = report
 	Camera.Start()
 	running = true
+	driver:SetScript("OnUpdate", Frame)
+end
+
+-- The game uses its marker for your corpse, so while dead or in a dungeon the camera stops altogether.
+local function Pause()
+	paused = true
+	driver:SetScript("OnUpdate", nil)
+	Line.SetPath()
+	Camera.Stop()
+end
+
+local function Resume()
+	paused, applied = false, nil
+	undrawn, strayed, replanned, planned = 0, 0, nil, Engine.PlanningTime()
+	Camera.Start()
 	driver:SetScript("OnUpdate", Frame)
 end
 
@@ -187,6 +204,11 @@ local function Changed(s)
 	if s.text == CANNOT then said = true end
 	if not ENDED[s.state] then
 		if not running or s.goal ~= goal then Begin(s.goal) end
+		if s.state == "paused" then
+			if not paused then Pause() end
+		elseif paused then
+			Resume()
+		end
 		Legs()
 	elseif s.state == "arrived" then
 		if running then
@@ -210,8 +232,9 @@ end)
 ---------------------------------------------------------------- the player
 SLASH_NAVI1 = "/navi"
 SlashCmdList.NAVI = function()
-	if Trip.Active() then return Trip.Cancel() end
-	print(INSTRUCTION)
+	if not Trip.Active() then return print(INSTRUCTION) end
+	local ok, problem = pcall(Trip.Cancel)
+	if not ok then Navi.Fail("cancel", problem) end
 end
 
 local events = CreateFrame("Frame")
@@ -220,5 +243,9 @@ events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGOUT" then return CopyEngineErrors() end
 	NaviDB, NaviCharDB = NaviDB or {}, NaviCharDB or {}
-	Try("map", Map.Init)
+	local ok, problem = pcall(Map.Init)
+	if not ok then
+		Record("map: " .. tostring(problem))
+		print(NOT_STARTED)
+	end
 end)
