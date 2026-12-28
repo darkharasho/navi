@@ -861,6 +861,20 @@ end
 Path.Unroaded = Unroaded
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
+-- In a town (ns.Towns, baked beside the road edges) the streets are taken further out of the way.
+local TOWN_STRETCH = 2.5
+
+local function Stretch(map, from, to)
+	local function within(t, p)
+		return t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
+	end
+	for _, t in ipairs(ns.Towns or {}) do
+		if within(t, from) and within(t, to) then
+			return TOWN_STRETCH
+		end
+	end
+	return ROAD_STRETCH
+end
 
 -- A drawn corner sharper than this is rounded into an arc of joints no sharper than the second, leaving each leg at
 -- most this many yards before the corner and passing at most this far inside it. A turn back on itself is kept.
@@ -3188,14 +3202,15 @@ local function AlongRoads(job)
 	if not plain then
 		return plain, plainCost
 	end
-	job.cap = plainCost * ROAD_STRETCH
+	local stretch = Stretch(job.map, job.from, job.to)
+	job.cap = plainCost * stretch
 	local road, cost = Capped(job, function()
 		return run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 	end)
 	job.cap = nil
 	local dress = job.dress
 	job.dress = nil
-	if road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
+	if road and cost <= plainCost * stretch and not Strays(hz, road, plain) then
 		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 		return dress[road](road), plainCost
 	end

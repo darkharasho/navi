@@ -1,0 +1,112 @@
+-- In town the line is on the street: painted paving, a recorded street or a deck, and never water counted as road.
+-- The walks are between street places chosen by hand from the road data; the floors are what was measured.
+jit.off()
+local client = dofile("tests/client.lua")
+local Navi = client.login()
+local ns, Engine = NaviPathData.ns, Navi.Engine
+client.useZones(ns.Zones)
+Engine.LoadMaps()
+local Grid = ns.PathGrid
+
+local failed = false
+local function check(ok, name, detail)
+	print((ok and "ok   " or "FAIL ") .. name .. (ok and "" or ": " .. detail))
+	failed = failed or not ok
+end
+
+local function coverage(st, x, y)
+	local k, cell = Grid.locate(st, x, y)
+	local val = k and Grid.grid(st, k)
+	if not val then
+		return 0, false, false
+	end
+	local set = Grid.roads(st, k) or {}
+	local best, dry, wet, node = 0, false, false, cell
+	while node do
+		dry = dry or val[node + 1] == 1
+		wet = wet or val[node + 1] == 2
+		best = math.max(best, set[node] or set[cell] or 0)
+		node = node == cell and st.at[k][-(cell + 1)] or node + 1
+		if node and st.at[k][node + 1] ~= cell then
+			node = nil
+		end
+	end
+	return best, dry, wet
+end
+
+-- the share of a walk on the street, leaving out its first and last 10 yd
+local function onStreet(map, ax, ay, bx, by)
+	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
+	ns.db.followRoads = true
+	local points = ns.Path.FindSync(map, from, to, nil, ns.Hazards.Profile(from, to))
+	local st, total = Grid.State(map), 0
+	for i = 2, #points do
+		total = total + math.sqrt((points[i].x - points[i - 1].x) ^ 2 + (points[i].y - points[i - 1].y) ^ 2)
+	end
+	local walked, on, counted = 0, 0, 0
+	for i = 2, #points do
+		local a, b = points[i - 1], points[i]
+		local length = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		local n = math.max(1, math.ceil(length))
+		for s = 1, n do
+			local t = (s - 0.5) / n
+			local here = walked + t * length
+			if here > 10 and here < total - 10 then
+				counted = counted + length / n
+				if coverage(st, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) > 0 then
+					on = on + length / n
+				end
+			end
+		end
+		walked = walked + length
+	end
+	return on / counted
+end
+
+local WALKS = {
+	{ "Goldshire: the street is taken further round in town", 0, -9262, 166, -9262, -88, 0.75 },
+	{ "Stormwind: the trade district to the north-east", 0, -8831, 619, -8632, 818, 0.95 },
+	{ "Orgrimmar: from the gate", 1, 1660, -4350, 1500, -4420, 0.95 },
+}
+for _, w in ipairs(WALKS) do
+	local share = onStreet(w[2], w[3], w[4], w[5], w[6])
+	check(share >= w[7], w[1], ("%.0f%% on the street, wanted %.0f%%"):format(100 * share, 100 * w[7]))
+end
+
+-- Darnassus: no water counts as road, and a deck over water is road in full
+local st, water, decks, short = Grid.State(1), 0, 0, 0
+for x = 9700, 10100, st.cs do
+	for y = 2200, 2600, st.cs do
+		local best, dry, wet = coverage(st, x, y)
+		if wet and not dry and best > 0 then
+			water = water + 1
+		elseif wet and dry then
+			local k, cell = Grid.locate(st, x, y)
+			local val, z = Grid.grid(st, k), st.z[k]
+			local floors, node = { cell }, st.at[k][-(cell + 1)]
+			while node and st.at[k][node + 1] == cell do
+				floors[#floors + 1] = node
+				node = node + 1
+			end
+			local top, deck
+			for _, f in ipairs(floors) do
+				if val[f + 1] == 2 then
+					top = math.max(top or z[f + 1], z[f + 1])
+				end
+			end
+			for _, f in ipairs(floors) do
+				deck = deck or val[f + 1] == 1 and z[f + 1] > top
+			end
+			if deck then
+				decks = decks + 1
+				if best < 1 then
+					short = short + 1
+				end
+			end
+		end
+	end
+end
+check(water == 0, "Darnassus: water is not road", water .. " water cells count as road")
+check(decks > 0 and short == 0, "Darnassus: decks over water are road", short .. " of " .. decks .. " are not")
+
+os.exit(failed and 1 or 0)

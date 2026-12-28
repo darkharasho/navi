@@ -105,6 +105,20 @@ end
 Path.Unroaded = Unroaded
 -- How many times the plain walk's length a walk along roads may be.
 local ROAD_STRETCH = 1.6
+-- In a town (ns.Towns, baked beside the road edges) the streets are taken further out of the way.
+local TOWN_STRETCH = 2.5
+
+local function Stretch(map, from, to)
+\tlocal function within(t, p)
+\t\treturn t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
+\tend
+\tfor _, t in ipairs(ns.Towns or {}) do
+\t\tif within(t, from) and within(t, to) then
+\t\t\treturn TOWN_STRETCH
+\t\tend
+\tend
+\treturn ROAD_STRETCH
+end
 
 -- A drawn corner sharper than this is rounded into an arc of joints no sharper than the second, leaving each leg at
 -- most this many yards before the corner and passing at most this far inside it. A turn back on itself is kept.
@@ -956,14 +970,14 @@ local function AlongRoads(job)
 \tif not plain then
 \t\treturn plain, plainCost
 \tend
-\tjob.cap = plainCost * ROAD_STRETCH
+\tlocal stretch = Stretch(job.map, job.from, job.to)\n\tjob.cap = plainCost * stretch
 \tlocal road, cost = Capped(job, function()
 \t\treturn run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tend)
 \tjob.cap = nil
 \tlocal dress = job.dress
 \tjob.dress = nil
-\tif road and cost <= plainCost * ROAD_STRETCH and not Strays(hz, road, plain) then
+\tif road and cost <= plainCost * stretch and not Strays(hz, road, plain) then
 \t\t-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 \t\treturn dress[road](road), plainCost
 \tend
@@ -1287,15 +1301,108 @@ def solid_roads(cells, zone_cells, nav):
     return b"\n".join(lines)
 
 
+# The towns' streets. Upstream knows a capital's only from the trails players were recorded walking, which count a third,
+# two thirds or whole by how many walked there, so the line wove between them. In town:
+#   - where the terrain itself has the paving painted (paved), the paint is the street and a trail beside it, over
+#     grass, counts a third. Elsewhere the trails are the streets and keep their levels, which holds a line to the middle
+#   - a deck over water (bridge, pier, canal walk) is whole road
+#   - water is never road
+# Boxes are world yards: map, then the south, east, north and west edges.
+TOWNS = """
+	{ "Stormwind", 0, -9180, 260, -8250, 1200 },
+	{ "Ironforge", 0, -5150, -1400, -4550, -700 },
+	{ "Undercity", 0, 1200, -20, 1950, 700 },
+	{ "Orgrimmar", 1, 1350, -4850, 2100, -4100 },
+	{ "Thunder Bluff", 1, -1450, -250, -950, 450, paved = true },
+	{ "Darnassus", 1, 9532, 1880, 10238, 2938, paved = true },
+	{ "Goldshire", 0, -9720, -220, -9200, 300 },
+	{ "Lakeshire", 0, -9560, -2510, -9040, -1990 },
+	{ "Astranaar", 1, 2530, -610, 3050, -90 },
+	{ "Auberdine", 1, 6130, 260, 6650, 780 },
+	{ "Crossroads", 1, -700, -2900, -180, -2380 },
+"""
+COVERAGE_PATCH = [
+    ('''return function(Grid, map, trails)
+	local st, coverage = Grid.State(map), {}''',
+     '''local TOWNS = {''' + TOWNS + '''}
+
+return function(Grid, map, trails)
+	local st, coverage = Grid.State(map), {}
+	-- the town a cell is in
+	local function townOf(k, cell)
+		local x = st.x0 + (math.floor(k / st.ny) * st.C + math.floor(cell / st.C) + 0.5) * st.cs
+		local y = st.y0 + ((k % st.ny) * st.C + cell % st.C + 0.5) * st.cs
+		for _, t in ipairs(TOWNS) do
+			if t[2] == map and x >= t[3] and x <= t[5] and y >= t[4] and y <= t[6] then
+				return t
+			end
+		end
+	end
+	-- Every town cluster gets a record, trails or none, for its decks.
+	local all = {}
+	for cluster, trail in pairs(trails) do
+		all[cluster] = trail
+	end
+	for _, t in ipairs(TOWNS) do
+		if t[2] == map then
+			local span = st.C * st.cs
+			for cx = math.floor((t[3] - st.x0) / span), math.floor((t[5] - st.x0) / span) do
+				for cy = math.floor((t[4] - st.y0) / span), math.floor((t[6] - st.y0) / span) do
+					all[cx * st.ny + cy + 1] = all[cx * st.ny + cy + 1] or ""
+				end
+			end
+		end
+	end
+	trails = all'''),
+    ('''			local keys, records = {}, {}''',
+     '''			local val, z = Grid.grid(st, k), st.z[k]
+			for cell = 0, st.C * st.C - 1 do
+				local town = townOf(k, cell)
+				if town then
+					local floors, water = { cell }, nil
+					local sibling = at[-(cell + 1)]
+					while sibling and at[sibling + 1] == cell do
+						floors[#floors + 1] = sibling
+						sibling = sibling + 1
+					end
+					for _, node in ipairs(floors) do
+						if val[node + 1] == 2 then
+							water = math.max(water or z[node + 1], z[node + 1])
+						end
+					end
+					local painted = math.floor((paint[cell] or 0) * 63 + 0.5)
+					for _, node in ipairs(floors) do
+						if val[node + 1] == 2 then
+							nodes[node] = painted > 0 and 0 or nodes[node] and 0
+						elseif val[node + 1] == 1 and water and z[node + 1] > water then
+							nodes[node] = 63
+						elseif val[node + 1] == 1 and nodes[node] and nodes[node] > 0 then
+							nodes[node] = painted > 0 and math.max(painted, nodes[node]) or town.paved and 21 or nodes[node]
+						end
+					end
+				end
+			end
+			local keys, records = {}, {}'''),
+]
+
+
 def bake_edges(source, cells):
     """Data/RoadEdges.lua as upstream's own tool bakes it from these road cells."""
     with tempfile.TemporaryDirectory() as folder:
         archive = git(source, "archive", PIN, "Data", "Routing", "Nav", "tools")
         subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
         write(Path(folder) / "Data/RoadCells.lua", cells)
+        coverage = Path(folder) / "tools/bake_road_coverage.lua"
+        text = coverage.read_text(encoding="utf-8")
+        for old, new in COVERAGE_PATCH:
+            if text.count(old) != 1:
+                sys.exit("tools/bake_road_coverage.lua is not as the town patch expects")
+            text = text.replace(old, new)
+        coverage.write_text(text, encoding="utf-8")
         # one process a map, side by side
-        return subprocess.run(["nice", "-n", "19", "luajit", "tools/bake_roads.lua"], cwd=folder, check=True,
-                              stdout=subprocess.PIPE).stdout
+        edges = subprocess.run(["nice", "-n", "19", "luajit", "tools/bake_roads.lua"], cwd=folder, check=True,
+                               stdout=subprocess.PIPE).stdout
+    return edges + ("\n-- Where the towns are: name, map, south, east, north, west.\nns.Towns = {%s}\n" % TOWNS).encode()
 
 
 def write(path, data):
