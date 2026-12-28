@@ -155,6 +155,7 @@ function Engine.Riding()
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
+Engine.Usable = Usable
 
 function Engine.MapPoint(uiMapID, x, y)
 	local map, position = C_Map.GetWorldPosFromMapPos(uiMapID, CreateVector2D(x, y))

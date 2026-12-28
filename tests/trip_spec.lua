@@ -89,6 +89,7 @@ local function report(reason)
 end
 
 local GOAL = { map = 1, x = -3825, y = -4516 }
+local CANNOT = "I can't draw the line here, follow the map"
 
 local function go(legs, goal)
 	script.legs = legs
@@ -379,6 +380,92 @@ case("a new trip during the failure text is not ended by it", function()
 	shows("walking")
 end)
 
+case("an error while starting fails the trip and is passed on", function()
+	for _, name in ipairs({ "Go", "LoadMaps" }) do
+		reset()
+		local real, handler, passed = Engine[name], geterrorhandler, {}
+		geterrorhandler = function() return function(message) passed[#passed + 1] = message end end
+		Engine[name] = function() error("engine broke") end
+		local ok, problem = pcall(go, toBoat(200))
+		Engine[name], geterrorhandler = real, handler
+		assert(ok, problem)
+		is(#passed, 1, "errors passed on:")
+		assert(tostring(passed[1]):find("engine broke"), passed[1])
+		shows("failed", "I can't find a way there")
+		is(Trip.Active(), false)
+		run(5.2)
+		shows("idle")
+		go(toBoat(200))
+		shows("walking")
+	end
+end)
+
+---------------------------------------------------------------- steady words
+case("the instruction shows within 40 yd and goes only beyond 45", function()
+	reset()
+	go(toBoat(50))
+	local function from(yards)
+		at(0, DOCK5.x + yards, DOCK5.y)
+		report()
+	end
+	from(43)
+	shows("walking")
+	from(38)
+	shows("waiting", "Take the boat to Theramore")
+	changes = {}
+	for _ = 1, 30 do
+		from(43)
+		run(0.08)
+		from(38)
+		run(0.08)
+	end
+	is(#changes, 0, "flickered:")
+	from(46)
+	shows("walking")
+	from(43)
+	shows("walking")
+end)
+
+case("the departure time goes only beyond 45 yd", function()
+	reset()
+	local legs = toBoat(38)
+	sight(legs[2], 120)
+	script.index = 2
+	go(legs)
+	run(1.1)
+	at(0, DOCK5.x + 43, DOCK5.y)
+	run(1.1)
+	shows("waiting", "Take the boat to Theramore", "leaves in about 2 min")
+	at(0, DOCK5.x + 46, DOCK5.y)
+	run(1.1)
+	shows("waiting", "Take the boat to Theramore")
+end)
+
+case("words change at most once a second within a state, and a held change arrives", function()
+	reset()
+	local legs = toBoat(10)
+	sight(legs[2], 120)
+	go(legs)
+	run(1.5)
+	changes = {}
+	sight(legs[2], 20)
+	report()
+	shows("waiting", "Take the boat to Theramore", "leaves in under a minute")
+	sight(legs[2], 270)
+	report()
+	sight(legs[2], 200)
+	report()
+	shows("waiting", "Take the boat to Theramore", "leaves in under a minute")
+	is(#changes, 1, "changes:")
+	run(1.05)
+	shows("waiting", "Take the boat to Theramore", "leaves in about 3 min")
+	is(#changes, 2, "changes:")
+	-- a change of state does not wait
+	script.index, script.riding = 2, 292
+	report("leg")
+	shows("riding", "Sailing to Theramore")
+end)
+
 ---------------------------------------------------------------- the path and its revision
 case("the revision changes only when the path does", function()
 	reset()
@@ -439,7 +526,43 @@ case("a placeholder or unmeasured walk is not given to the line", function()
 		report("route")
 		is(snap().path, nil)
 		shows("walking")
+		run(1.8)
+		shows("walking")
+		run(0.3)
+		shows("walking", CANNOT)
+		-- the engine searching again, as its replans do, does not take the words away
+		script.searching = true
+		report("route")
+		run(1.5)
+		shows("walking", CANNOT)
+		script.searching, script.legs = false, toBoat(200)
+		report("route")
+		shows("walking")
+		is(snap().path, script.legs[1].walkPoints)
 	end
+end)
+
+case("a walk undrawable for under 2 s says nothing", function()
+	reset()
+	local legs = toBoat(200)
+	legs[1].measured = false
+	go(legs)
+	run(1.5)
+	script.legs = toBoat(200)
+	report("route")
+	run(2)
+	for _, s in ipairs(changes) do is(s.text, nil, "text:") end
+end)
+
+case("an undrawable walk still gives way to the dock's instruction", function()
+	reset()
+	local legs = toBoat(200)
+	legs[1].measured = false
+	go(legs)
+	run(2.1)
+	at(0, DOCK5.x + 30, DOCK5.y)
+	run(1.1)
+	shows("waiting", "Take the boat to Theramore")
 end)
 
 ---------------------------------------------------------------- ending
@@ -474,6 +597,44 @@ case("a trip started from the arrived change is not ended by it", function()
 	run(2)
 	shows("walking")
 	is(Trip.Active(), true)
+end)
+
+case("every listener gets every change, in order", function()
+	reset()
+	local first, later, again = {}, {}, true
+	local watching = true
+	Trip.OnChange(function(s)
+		if not watching then return end
+		first[#first + 1] = s.state
+		if s.state == "arrived" and again then
+			again = false
+			go(toBoat(200))
+		end
+	end)
+	Trip.OnChange(function(s)
+		if watching then later[#later + 1] = s.state end
+	end)
+	go(toBoat(200))
+	script.goal, script.legs = nil, nil
+	listener("arrived")
+	run(2)
+	watching = false
+	is(table.concat(later, " "), table.concat(first, " "))
+	assert(table.concat(later, " "):find("walking arrived "), table.concat(later, " "))
+	shows("walking")
+end)
+
+case("a listener's error reaches the handler and nothing else is lost", function()
+	reset()
+	local handler, passed, broken, seen = geterrorhandler, 0, true, nil
+	geterrorhandler = function() return function() passed = passed + 1 end end
+	Trip.OnChange(function() if broken then error("listener broke") end end)
+	Trip.OnChange(function(s) if broken then seen = s.state end end)
+	local ok, problem = pcall(go, toBoat(200))
+	broken, geterrorhandler = false, handler
+	assert(ok, problem)
+	assert(passed > 0, "not passed on")
+	is(seen, "walking")
 end)
 
 case("cancel, and a trip cleared from outside", function()

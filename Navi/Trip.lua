@@ -3,11 +3,14 @@
 local _, Navi = ...
 
 local Engine = Navi.Engine
+local Usable = Engine.Usable
 
-local NEAR = 40 -- yards from a dock or flight master where its instruction shows
+local NEAR, AWAY = 40, 45 -- yards from a stop where its words appear, and beyond which they go again
 local TICK = 1 -- seconds between looks of our own, for what the engine does not report
 local PATIENCE = 1 -- seconds of searching with nothing to show before saying so
 local FAILED_FOR = 5
+local REWORD = 1 -- seconds the words stand before others may replace them in the same state
+local LOST_AFTER = 2 -- seconds a walk cannot be drawn, with no search for it, before saying so
 local HEARTHSTONE = 6948
 
 local Trip = {}
@@ -18,6 +21,9 @@ local shown = { state = "idle", revision = 0 }
 local drawn -- a copy of the path's points, to tell a new path from the same one
 local active, goal, ticker, queued, starting
 local searching -- set while there is nothing to draw yet
+local lost -- set while a walk cannot be drawn
+local stop -- the dock or flight master you came near and have not yet left
+local held -- set while the words are too new to change
 local trips = 0 -- so that a timer left by an earlier trip does nothing
 
 function Trip.OnChange(fn)
@@ -32,8 +38,6 @@ function Trip.Snapshot()
 	return shown
 end
 
-local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
-
 local function Same(points)
 	if not (points and drawn) then return points == drawn end
 	if #points ~= #drawn then return false end
@@ -44,7 +48,29 @@ local function Same(points)
 	return true
 end
 
+local queue, telling = {}, false
+
+-- a listener may change the trip: every listener still gets every change, in order
+local function Tell(snapshot)
+	queue[#queue + 1] = snapshot
+	if telling then return end
+	telling = true
+	while queue[1] do
+		local news = table.remove(queue, 1)
+		for _, fn in ipairs(listeners) do
+			local ok, problem = pcall(fn, news)
+			if not ok then geterrorhandler()(problem) end
+		end
+	end
+	telling = false
+end
+
+local Refresh
+
 local function Publish(state, path, text, sub)
+	if held and state == shown.state and goal == shown.goal then
+		text, sub = shown.text, shown.sub
+	end
 	local revision = shown.revision
 	if Same(path) then
 		path = shown.path
@@ -60,8 +86,18 @@ local function Publish(state, path, text, sub)
 		and goal == shown.goal then
 		return
 	end
+	if text ~= shown.text or sub ~= shown.sub then
+		local words = {}
+		held = words
+		C_Timer.After(REWORD, function()
+			if held == words then
+				held = nil
+				Refresh()
+			end
+		end)
+	end
 	shown = { state = state, path = path, revision = revision, goal = goal, text = text, sub = sub }
-	for _, fn in ipairs(listeners) do fn(shown) end
+	Tell(shown)
 end
 
 local function Idle()
@@ -70,7 +106,7 @@ local function Idle()
 end
 
 local function Stop()
-	active, starting, searching = false, false, nil
+	active, starting, searching, lost, stop = false, false, nil, nil, nil
 	trips = trips + 1
 	if ticker then ticker:Cancel() end
 	ticker = nil
@@ -93,7 +129,14 @@ end
 
 local function Near(point)
 	local map, x, y = Engine.Position()
-	return map == point.map and (x - point.x) ^ 2 + (y - point.y) ^ 2 <= NEAR ^ 2
+	local same = stop and stop.map == point.map and stop.x == point.x and stop.y == point.y
+	local near = map == point.map and (x - point.x) ^ 2 + (y - point.y) ^ 2 <= (same and AWAY or NEAR) ^ 2
+	if near then
+		stop = point
+	elseif same then
+		stop = nil
+	end
+	return near
 end
 
 local function Riding(leg)
@@ -144,6 +187,7 @@ local function Look()
 		return "planning"
 	end
 	if leg.mode ~= "walk" then
+		lost = nil
 		if Riding(leg) then
 			local text
 			if leg.mode == "flight" then
@@ -157,7 +201,7 @@ local function Look()
 	end
 	local path
 	if Drawable(leg) then
-		path = leg.walkPoints
+		path, lost = leg.walkPoints, nil
 	elseif busy then
 		path = shown.path
 	end
@@ -165,11 +209,24 @@ local function Look()
 	if ride and ride.mode ~= "walk" and Near(ride.from) then
 		return "waiting", path, Instruction(ride)
 	end
-	if busy and not path then return "planning" end
-	return "walking", path
+	if busy then
+		-- once said, it stays through the searches that follow, until a walk can be drawn
+		if lost and not lost.long then lost = nil end
+		if not path and not lost then return "planning" end
+	elseif not path and not lost then
+		local walk = {}
+		lost = walk
+		C_Timer.After(LOST_AFTER, function()
+			if lost == walk then
+				walk.long = true
+				Refresh()
+			end
+		end)
+	end
+	return "walking", path, not path and lost and lost.long and "I can't draw the line here, follow the map" or nil
 end
 
-local function Refresh()
+function Refresh()
 	if not active or starting then return end
 	local state, path, text, sub = Look()
 	if state == "failed" then
@@ -213,19 +270,27 @@ end
 
 local listening
 
+local function Begin(point)
+	Engine.LoadMaps()
+	goal, active, searching, lost, stop = point, true, nil, nil, nil
+	trips = trips + 1
+	ticker = ticker or C_Timer.NewTicker(TICK, Refresh)
+	Engine.Go(point) -- arriving on the spot ends the trip before this returns
+end
+
 function Trip.Start(point)
 	if not listening then
 		listening = true
 		Engine.OnChange(OnEngine)
 	end
 	starting = true
-	Engine.LoadMaps()
-	goal, active, searching = point, true, nil
-	trips = trips + 1
-	ticker = ticker or C_Timer.NewTicker(TICK, Refresh)
-	Engine.Go(point) -- arriving on the spot ends the trip before this returns
+	local ok, problem = pcall(Begin, point)
 	starting = false
-	Refresh()
+	if ok then return Refresh() end
+	goal, active = point, false -- inactive, so that clearing the engine is not heard as another's doing
+	pcall(Engine.Clear)
+	Finish("failed", "I can't find a way there", FAILED_FOR)
+	geterrorhandler()(problem)
 end
 
 function Trip.Cancel()
