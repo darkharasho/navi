@@ -101,7 +101,7 @@ NAVI_ADDONS="/path/to/_forever_/Interface/AddOns" tools/install.sh   # and, if t
 ```
 
 `tools/import_engine.py` brings in the route engine. `tools/import_terrain.py` reads ground heights from your own copy
-of the game.
+of the game, and `tools/import_floors.py` the floors of its buildings, bridges and docks.
 
 </details>
 

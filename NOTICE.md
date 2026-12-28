@@ -83,4 +83,19 @@ Forever (build 1.60.1.71619) by `tools/import_terrain.py`. World of Warcraft and
 Blizzard Entertainment, Inc.; this data is not covered by Navi's licence. It is included only so that the line can
 follow the ground of the game it was read from.
 
+## Floors
+
+`Navi_Maps/Floors/` holds the heights of floors: the upward surfaces of buildings, bridges, docks and large objects that
+can be stood on. `tools/import_floors.py` works them out from the models and their places in the same installed copy
+(build 1.60.1.71619), which it only reads. What is stored is
+
+- sampled heights, a point every 1.04 yards, rounded to a tenth of a yard, and only where the walking map has a floor
+  near;
+- one bit for each 4-yard square of terrain that is cut out for a way in;
+- one bit for each 33-yard square near an object whose model that copy had not downloaded, where a floor may be missing.
+
+No model, triangle, texture, name or file number is stored, and no file of the game is copied. As with the ground
+heights, the game data this is derived from is the property of Blizzard Entertainment, Inc., it is not covered by Navi's
+licence, and it is included only so that the line can follow the floors of the game it was read from.
+
 No file from Drawcraft is included: its MIT licence says that it does not cover its terrain data.
