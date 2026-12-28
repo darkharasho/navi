@@ -31,6 +31,7 @@ local Camera, Terrain, Engine, Air = Navi.Camera, Navi.Terrain, Navi.Engine, Nav
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
+Line.frame = frame
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 
@@ -947,6 +948,20 @@ function Line.Draw(x, y, feet, now)
 end
 
 function Line.Hide() HideFrom(1) end
+
+local BESIDE_PATH = 8 -- yards from the path within which a spot takes its height
+
+-- the height the path has at a spot, where it is worked out there
+function Line.HeightAt(map, x, y)
+	if not path then return end
+	local heights = path.ground or path.z
+	local best, height = BESIDE_PATH ^ 2, nil
+	for i = path.lo or 1, path.ground and path.hi or path.n do
+		local d = path.map[i] == map and heights[i] and (path.x[i] - x) ^ 2 + (path.y[i] - y) ^ 2
+		if d and d <= best then best, height = d, heights[i] end
+	end
+	return height
+end
 
 ---------------------------------------------------------------- setting and clearing
 -- its own frame, so that the fade finishes even if the line is no longer drawn

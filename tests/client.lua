@@ -240,7 +240,10 @@ end
 
 local Texture = setmetatable({}, { __index = Region })
 Texture.__index = Texture
-function Texture:SetTexture(file) self.file = file end
+function Texture:SetTexture(file) self.file, self.atlas = file, nil end
+function Texture:SetAtlas(atlas) self.atlas, self.file = atlas, nil end
+function Texture:SetTexCoord() end
+function Texture:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function Texture:SetDrawLayer(layer, sub) self.layer, self.sublevel = layer, sub end
 -- reused, so that a spec can measure what the addon itself allocates
 function Texture:SetVertexColor(r, g, b, a)
@@ -253,6 +256,10 @@ function Texture:SetVertexOffset(i, x, y)
 	o[1], o[2] = x, y
 	self.offsets[i] = o
 end
+
+function Region:SetFont(font, size, flags) self.fontFlags = flags end
+STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
+C_Texture = { GetAtlasInfo = function() return { width = 32, height = 32 } end }
 
 function Region:CreateTexture()
 	local t = setmetatable(New(self), Texture)

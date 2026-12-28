@@ -71,6 +71,7 @@ Air.lua
 Camera.lua
 Terrain.lua
 Line.lua
+Marker.lua
 Map.lua
 Minimap.lua
 Core.lua
