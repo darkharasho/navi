@@ -233,7 +233,8 @@ end)
 
 ---------------------------------------------------------------- the player
 SLASH_NAVI1 = "/navi"
-SlashCmdList.NAVI = function()
+SlashCmdList.NAVI = function(message)
+	if (message or ""):lower():match("^%s*settings%s*$") then return Navi.Settings.Open() end
 	if not Trip.Active() then return print(INSTRUCTION) end
 	local ok, problem = pcall(Trip.Cancel)
 	if not ok then Navi.Fail("cancel", problem) end

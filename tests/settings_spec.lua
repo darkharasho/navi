@@ -1,0 +1,475 @@
+-- The settings, the panel and the minimap button, on the whole addon.
+jit.off() -- the game's Lua has no compiler
+
+local client, Navi, Settings, Line, Camera
+local say = print
+local failures = {}
+local function case(name, fn)
+	local ok, problem = pcall(fn)
+	if not ok then
+		failures[#failures + 1] = name
+		say("FAIL " .. name .. ": " .. tostring(problem))
+	else
+		say("ok   " .. name)
+	end
+end
+
+local function is(got, want, what)
+	if got ~= want then error((what or "") .. " wanted " .. tostring(want) .. ", got " .. tostring(got), 2) end
+end
+local function near(got, want, what)
+	if not (got and math.abs(got - want) < 1e-6) then
+		error((what or "") .. " wanted " .. tostring(want) .. ", got " .. tostring(got), 2)
+	end
+end
+
+---------------------------------------------------------------- what the fake client lacks for a panel and a button
+local function widgets()
+	local Region = getmetatable(UIParent)
+	local function Nothing() end
+	for _, name in ipairs({ "SetMovable", "SetClampedToScreen", "SetUserPlaced", "RegisterForDrag", "RegisterForClicks",
+		"SetHighlightTexture", "StartMoving", "StopMovingOrSizing", "SetTexCoord", "SetColorTexture",
+		"SetFixedFrameStrata", "SetFixedFrameLevel", "SetBackdrop",
+		"SetBackdropColor", "SetBackdropBorderColor", "SetValueStep", "SetObeyStepOnDrag", "SetJustifyH" }) do
+		Region[name] = Region[name] or Nothing
+	end
+	function Region:GetName() return self.name end
+	function Region:GetNumPoints() return self.point and 1 or 0 end
+	function Region:GetPoint() if self.point then return unpack(self.point) end end
+	function Region:SetParent(parent)
+		local old = self.parent and self.parent.children or {}
+		for i = #old, 1, -1 do if old[i] == self then table.remove(old, i) end end
+		self.parent = parent
+		parent.children = parent.children or {}
+		parent.children[#parent.children + 1] = self
+	end
+	function Region:IsObjectType(kind) return self.kind == kind end
+	function Region:IsProtected() return false end
+	function Region:HasFixedFrameStrata() return false end
+	function Region:HasFixedFrameLevel() return false end
+	function Region:GetRegions() return unpack(self.textures or {}) end
+	function Region:SetChecked(on) self.checked = on and true or false end
+	function Region:GetChecked() return self.checked end
+	function Region:SetMinMaxValues(low, high) self.low, self.high = low, high end
+	function Region:GetMinMaxValues() return self.low, self.high end
+	function Region:SetValue(v)
+		v = math.max(self.low, math.min(self.high, v))
+		if v == self.value then return end
+		self.value = v
+		if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v, false) end
+	end
+	function Region:GetValue() return self.value end
+
+	local create = CreateFrame
+	function CreateFrame(kind, name, parent, template)
+		local f = create(kind, name, parent)
+		f.kind, f.name, f.template = kind, name, template
+		if template == "UICheckButtonTemplate" then f.Text = f:CreateFontString() end
+		if template == "BasicFrameTemplateWithInset" then
+			f.TitleText = f:CreateFontString()
+			f.CloseButton = create("Button", nil, f)
+			f.CloseButton:SetScript("OnClick", function() f:Hide() end)
+		end
+		return f
+	end
+	function GameTooltip:SetText(text) self.lines_ = { text } end
+	function GameTooltip:AddLine(text) self.lines_[#self.lines_ + 1] = text end
+	UISpecialFrames = {}
+	Minimap = create("Frame", nil, UIParent)
+	Minimap.left, Minimap.top = 1100, 760
+	Minimap:SetSize(140, 140)
+	ColorPickerFrame = create("Frame", nil, UIParent)
+	ColorPickerFrame:Hide()
+	function ColorPickerFrame:SetupColorPickerAndShow(info)
+		self.info, self.rgb = info, { info.r, info.g, info.b }
+		info.swatchFunc()
+		self:Show()
+	end
+	function ColorPickerFrame:GetColorRGB() return unpack(self.rgb) end
+	function ColorPickerFrame:pick(r, g, b)
+		self.rgb = { r, g, b }
+		self.info.swatchFunc()
+	end
+	function ColorPickerFrame:cancel()
+		self.info.cancelFunc({ r = self.info.r, g = self.info.g, b = self.info.b })
+		self:Hide()
+	end
+end
+
+-- a fresh session, with what was saved before it
+local function session(saved, combat)
+	client = dofile("tests/client.lua")
+	widgets()
+	client.combat = combat or false
+	NaviDB, NaviSettingsFrame, LibDBIcon10_Navi, OmniGrid = saved, nil, nil, nil
+	Navi = client.login()
+	Settings, Line, Camera = Navi.Settings, Navi.Line, Navi.Camera
+	local ns = NaviPathData.ns
+	client.useZones(ns.Zones)
+	client.player.map, client.player.x, client.player.y = 0, -8833, 628
+	client.player.facing, client.camera.yaw = 0, 0
+end
+
+local function fight(on)
+	-- the game says so before lockdown begins, and after it has ended
+	if on then
+		client.fire("PLAYER_REGEN_DISABLED")
+		client.combat = true
+	else
+		client.combat = false
+		client.fire("PLAYER_REGEN_ENABLED")
+	end
+end
+
+---------------------------------------------------------------- the panel
+local function panel()
+	if not (NaviSettingsFrame and NaviSettingsFrame:IsShown()) then Settings.Toggle() end
+	return NaviSettingsFrame
+end
+
+local function control(kind, words)
+	for _, child in ipairs(panel().children) do
+		if child.kind == kind then
+			if child.Text and child.Text:GetText() == words then return child end
+			if child.text == words then return child end
+			for _, s in ipairs(child.strings or {}) do
+				if s:GetText() == words then return child end
+			end
+		end
+	end
+	error("no " .. kind .. " " .. words)
+end
+
+local function click(button) button.scripts.OnClick(button, "LeftButton") end
+local function tick(words)
+	local box = control("CheckButton", words)
+	box:SetChecked(not box:GetChecked())
+	click(box)
+end
+
+---------------------------------------------------------------- the line
+-- the shown quads of the ground line, those of the glow and of the core
+local function quads()
+	local glow, core = {}, {}
+	for _, frame in ipairs(client.frames) do
+		if frame.parent == Camera.overlay then
+			for _, t in ipairs(frame.textures or {}) do
+				if t.shown then
+					local list = t.sublevel == 1 and glow or core
+					list[#list + 1] = t
+				end
+			end
+		end
+	end
+	return glow, core
+end
+
+local function walk()
+	Navi.Trip.Start({ map = 0, x = -8700, y = 628 })
+	for _ = 1, 1200 do
+		client.step(1)
+		if #quads() > 20 then break end
+	end
+	assert(#quads() > 20, "no line drawn: " .. Camera.status)
+end
+
+local function dims()
+	client.step(1)
+	local glow, core = quads()
+	local alpha, coreAlpha, width = 0, 0, 0
+	for i, t in ipairs(glow) do
+		alpha = math.max(alpha, t.color[4])
+		-- the near end of each quad, in pixels
+		local o = t.offsets
+		if i <= 10 then
+			width = width + math.sqrt((o[4][1] + 1 - o[2][1]) ^ 2 + (o[4][2] - o[2][2]) ^ 2)
+		end
+	end
+	for _, t in ipairs(core) do coreAlpha = math.max(coreAlpha, t.color[4]) end
+	return alpha, coreAlpha, width, glow, core
+end
+
+local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
+	hideInCombat = false, friendOfFishes = false }
+
+local function defaults()
+	for key, want in pairs(DEFAULTS) do
+		local got = Settings.Get(key)
+		if type(want) == "table" then
+			for i = 1, 3 do near(got[i], want[i], key) end
+		else
+			is(got, want, key)
+		end
+	end
+end
+
+----------------------------------------------------------------
+case("a first session has the defaults, and builds no panel until asked", function()
+	session()
+	defaults()
+	is(NaviSettingsFrame, nil, "panel")
+	is(NaviPathData.ns.db.followRoads, true, "roads")
+	is(Camera.overlay:GetAlpha(), 1)
+end)
+
+case("the panel: words, order, tooltips, defaults", function()
+	session()
+	local p = panel()
+	is(p.TitleText:GetText(), "Navi")
+	local tips = {
+		{ "Prefer roads", "Follow roads where they go your way, even if it's a bit longer.", true },
+		{ "Hide in combat", "Hides the line while you're fighting.", false },
+		{ "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", false },
+	}
+	for _, t in ipairs(tips) do
+		local box = control("CheckButton", t[1])
+		is(box:GetChecked(), t[3], t[1])
+		box.scripts.OnEnter(box)
+		is(GameTooltip.lines_[#GameTooltip.lines_], t[2])
+		box.scripts.OnLeave(box)
+	end
+	local opacity, thickness = control("Slider", "Opacity"), control("Slider", "Thickness")
+	is(table.concat({ opacity.low, opacity.high, opacity.value, thickness.low, thickness.high, thickness.value }, " "),
+		"20 100 100 50 250 100")
+	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
+		control("CheckButton", "Hide in combat"), control("CheckButton", "Friend of Fishes"), control("Button", "Reset") }
+	for i = 2, #order do assert(order[i].point[3] < order[i - 1].point[3] or order[i].point[5] < order[i - 1].point[5], "order " .. i) end
+end)
+
+case("Escape and the X close it, and where it was put is kept", function()
+	session()
+	local p = panel()
+	is(UISpecialFrames[1], "NaviSettingsFrame")
+	click(p.CloseButton)
+	is(p:IsShown(), false)
+	p = panel()
+	p:ClearAllPoints()
+	p:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -50)
+	p.scripts.OnDragStop(p)
+	session(NaviDB)
+	p = panel()
+	is(table.concat({ p.point[1], p.point[3], p.point[4], p.point[5] }, " "), "TOPLEFT TOPLEFT 40 -50")
+end)
+
+case("/navi settings opens it; /navi alone does what it did", function()
+	session()
+	local printed
+	print = function(text) printed = text end
+	SlashCmdList.NAVI("")
+	print = say
+	is(printed, "Hold Alt and click a spot on your map, then follow the line.")
+	is(NaviSettingsFrame, nil)
+	SlashCmdList.NAVI(" Settings ")
+	is(NaviSettingsFrame:IsShown(), true)
+	SlashCmdList.NAVI("settings")
+	is(NaviSettingsFrame:IsShown(), true)
+end)
+
+case("every setting is saved through a reload", function()
+	session()
+	local heard = {}
+	Settings.OnChange(function(key) heard[#heard + 1] = key end)
+	Settings.Set("preferRoads", false)
+	Settings.Set("lineColor", { 1, 0, 0 })
+	Settings.Set("opacity", 40)
+	Settings.Set("thickness", 200)
+	Settings.Set("hideInCombat", true)
+	Settings.Set("friendOfFishes", true)
+	is(table.concat(heard, " "), "preferRoads lineColor opacity thickness hideInCombat friendOfFishes")
+	is(NaviDB.preferRoads, false)
+	is(NaviDB.settings.preferRoads, nil, "one record of roads")
+	session(NaviDB, true)
+	is(Settings.Get("preferRoads"), false)
+	is(NaviPathData.ns.db.followRoads, false)
+	near(Line.BLUE[1], 1)
+	near(Line.BLUE[3], 0)
+	near(Line.opacity, 0.4)
+	near(Line.thickness, 2)
+	is(Settings.Get("friendOfFishes"), true)
+	assert(NaviPathData.ns.PlanContext.SwimCost() < 3, "swim price")
+	is(Camera.overlay:GetAlpha(), 0, "reloaded in a fight")
+	is(control("CheckButton", "Prefer roads"):GetChecked(), false)
+	is(control("Slider", "Opacity").value, 40)
+end)
+
+case("damaged saves fall back to the defaults", function()
+	for _, settings in ipairs({ "nonsense", 7, {}, { lineColor = { 1, "x", 0 }, opacity = 5, thickness = 0 / 0,
+		hideInCombat = "yes", friendOfFishes = 1 }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
+		session({ settings = settings, preferRoads = "no", button = "x", panel = { "x" } })
+		defaults()
+		near(Line.BLUE[2], 0.65)
+		panel()
+		Settings.Set("opacity", 50)
+		is(Settings.Get("opacity"), 50)
+	end
+end)
+
+case("colour, opacity and thickness change the drawn quads at once, and Reset puts them back", function()
+	session()
+	walk()
+	local alpha, coreAlpha, width, glow, core = dims()
+	near(glow[1].color[1], 0.10)
+	near(glow[1].color[2], 0.65)
+	for _, t in ipairs(core) do
+		-- the pale core of the default blue, as it was: 0.35, 0.85, 1 rising to white with the pulse
+		local pulse = (t.color[1] - 0.35) / 0.65
+		near(t.color[2], 0.85 + 0.15 * pulse, "core green")
+		near(t.color[3], 1, "core blue")
+	end
+
+	click(control("Button", "Line color"))
+	ColorPickerFrame:pick(1, 0, 0)
+	glow, core = select(4, dims())
+	near(glow[1].color[1], 1)
+	near(glow[1].color[2], 0)
+	for _, t in ipairs(core) do
+		near(t.color[1], 1, "red core")
+		near(t.color[2], t.color[3], "red core, not blue")
+	end
+	ColorPickerFrame:cancel()
+	glow = select(4, dims())
+	near(glow[1].color[1], 0.10, "cancel")
+	near(glow[1].color[3], 1, "cancel")
+	near(Settings.Get("lineColor")[2], 0.65)
+
+	control("Slider", "Opacity"):SetValue(40)
+	local a, c = dims()
+	near(a, alpha * 0.4, "glow alpha")
+	near(c, coreAlpha * 0.4, "core alpha")
+
+	control("Slider", "Thickness"):SetValue(200)
+	local _, _, wide = dims()
+	assert(math.abs(wide / width - 2) < 0.05, "width " .. wide / width)
+
+	Settings.Set("lineColor", { 0, 1, 0 })
+	click(control("Button", "Reset"))
+	defaults()
+	local a2, c2, w2, g2 = dims()
+	near(a2, alpha)
+	near(c2, coreAlpha)
+	assert(math.abs(w2 / width - 1) < 0.02, "width " .. w2 / width)
+	near(g2[1].color[2], 0.65)
+	is(control("Slider", "Thickness").value, 100)
+end)
+
+case("the map's route and dot take the colour, drawn already or not", function()
+	session()
+	walk()
+	client.openMap(1429)
+	local function colours(r, g)
+		local lines = Navi.Map.layer.lines
+		assert(#lines > 0, "no map route")
+		for _, line in ipairs(lines) do
+			near(line.color[1], r)
+			near(line.color[2], g)
+		end
+		near(Navi.Map.marker.dot.color[1], r)
+		near(Navi.Map.marker.dot.color[2], g)
+	end
+	colours(0.10, 0.65)
+	Settings.Set("lineColor", { 1, 0.5, 0 })
+	colours(1, 0.5)
+end)
+
+case("hide in combat, in every order", function()
+	session()
+	walk()
+	local function shown() return Camera.overlay:GetAlpha() end
+	fight(true)
+	is(shown(), 1, "off by default")
+	tick("Hide in combat")
+	is(shown(), 0, "turned on in a fight")
+	tick("Hide in combat")
+	is(shown(), 1, "turned off in a fight")
+	tick("Hide in combat")
+	fight(false)
+	is(shown(), 1, "after the fight")
+	fight(true)
+	is(shown(), 0, "a fight")
+	client.step(5)
+	is(shown(), 0, "stays hidden while drawn")
+	Navi.Trip.Cancel()
+	fight(false)
+	is(shown(), 1, "trip ended in a fight")
+	fight(true)
+	-- nothing is planned until the fight ends
+	Navi.Trip.Start({ map = 0, x = -8700, y = 628 })
+	client.step(60)
+	is(shown(), 0, "trip started in a fight")
+	fight(false)
+	is(shown(), 1)
+	walk()
+	fight(true)
+	client.step(1)
+	is(shown(), 0)
+	fight(false)
+	is(shown(), 1)
+	assert(Camera.overlay:IsShown() and #quads() > 20, "the line did not come back")
+	assert(Navi.Trip.Active(), "routing")
+end)
+
+case("changing roads or swims plans again, and an unchanged one does not", function()
+	session()
+	local ns, plans = NaviPathData.ns, 0
+	local changed = ns.TravelPolicyChanged
+	ns.TravelPolicyChanged = function() plans = plans + 1 return changed() end
+	click(control("Button", "Reset"))
+	is(plans, 0, "nothing changed")
+	tick("Prefer roads")
+	is(plans, 1)
+	is(ns.db.followRoads, false)
+	tick("Friend of Fishes")
+	is(plans, 2)
+end)
+
+case("the minimap button: its name, place, tooltip, click and drag", function()
+	session()
+	local b = LibDBIcon10_Navi
+	assert(b and b.parent == Minimap, "no button")
+	b.scripts.OnEnter(b)
+	is(table.concat(GameTooltip.lines_, "/"), "Navi/Click for settings")
+	click(b)
+	is(NaviSettingsFrame:IsShown(), true)
+	click(b)
+	is(NaviSettingsFrame:IsShown(), false)
+	local function at() return b.point[4], b.point[5] end
+	local mx, my = Minimap:GetCenter()
+	local scale = Minimap:GetEffectiveScale()
+	b.scripts.OnDragStart(b)
+	GetCursorPosition = function() return mx * scale, (my + 100) * scale end
+	b.scripts.OnUpdate(b, 0.1)
+	b.scripts.OnDragStop(b)
+	is(b.scripts.OnUpdate, nil, "idle after a drag")
+	local x, y = at()
+	near(x, 0)
+	near(y, 75)
+	session(NaviDB)
+	b = LibDBIcon10_Navi
+	x, y = at()
+	near(x, 0)
+	near(y, 75)
+	click(control("Button", "Reset"))
+	near(select(2, at()), 75, "Reset leaves it")
+end)
+
+case("Omni gathers the button, and it still opens the panel", function()
+	local file = io.open(os.getenv("HOME") .. "/Documents/GitHub/omni/Omni/Omni.lua")
+	if not file then return say("     Omni is not here: skipped") end
+	local source = file:read("*a")
+	file:close()
+	session()
+	issecurevariable = function() return false end
+	OmniDB = nil
+	assert(loadstring(source, "Omni.lua"))()
+	client.fire("PLAYER_LOGIN")
+	client.step(120)
+	local b = LibDBIcon10_Navi
+	is(b.parent, OmniGrid, "not gathered")
+	click(b)
+	is(NaviSettingsFrame:IsShown(), true)
+end)
+
+if #failures > 0 then
+	print(#failures .. " failed")
+	os.exit(1)
+end

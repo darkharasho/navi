@@ -30,11 +30,13 @@ local CHOICES = {
 
 -- Upstream prices a swim by its time, about 1.5 of land, and so sends you down a coast to save seconds. 3 is the most its
 -- walking map takes. A walk's planned time counts its water at this price too.
+-- Engine.LongSwims gives the engine's own price back.
 local SWIM = 3
-local swimCost = ns.PlanContext.SwimCost
-function ns.PlanContext.SwimCost() return math.max(SWIM, swimCost()) end
+local swimCost, longSwims = ns.PlanContext.SwimCost, false
+function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
 
 ns.Init(function()
+	ns.db.followRoads = not (NaviDB and NaviDB.preferRoads == false)
 	for key, value in pairs(CHOICES) do
 		ns.db[key] = value
 	end
@@ -385,6 +387,22 @@ function Engine.TakeFlight()
 		end
 	end
 	return false
+end
+
+-- a trip under way is planned again
+function Engine.LongSwims(on)
+	on = on and true or false
+	if on == longSwims then return end
+	longSwims = on
+	ns.TravelPolicyChanged()
+end
+
+-- Stands in for the roads branch's function of this name, which replaces it: NaviDB.preferRoads is the one record.
+function Engine.PreferRoads(on)
+	NaviDB = NaviDB or {}
+	NaviDB.preferRoads = on and true or false
+	ns.db.followRoads = NaviDB.preferRoads
+	ns.TravelPolicyChanged()
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end

@@ -22,9 +22,15 @@ the product, and having nothing to learn matters as much as the line.
 ## Non-goals (first version)
 
 - Quest guides, nearby services, farming routes, multiple stops, corpse runs, dungeons and raids.
-- An arrow, compass, step list, tracker section, minimap button or settings page.
+- An arrow, compass, step list or tracker section.
 - An API for other addons, and translations. Text is English.
 - Publishing. It is built for the owner to use; keep it publishable, but do not release it as part of this work.
+
+## Settings
+
+The owner asked for a settings icon: one small, plain panel with nothing to learn, opened by a round minimap button
+(`LibDBIcon10_Navi`, so Omni gathers it) or `/navi settings`. It has: prefer roads, line color, opacity, thickness,
+hide in combat, Friend of Fishes (long swims; off, so Navi tells people to swim off) and Reset. Changes show at once.
 
 ## Anti-goals
 

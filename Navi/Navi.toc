@@ -73,3 +73,5 @@ Terrain.lua
 Line.lua
 Map.lua
 Core.lua
+Settings.lua
+Button.lua
