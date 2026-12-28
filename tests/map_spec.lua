@@ -71,6 +71,7 @@ end
 local function world(u, v) return -8000 - 3000 * v, 1500 - 3000 * u end
 
 local function altClick(u, v, button)
+	client.step(1) -- separate clicks are never in one frame
 	client.point(u, v)
 	client.keys.alt = true
 	local took = client.click(button)
@@ -161,6 +162,7 @@ case("Alt-click within 12 screen units of the marker cancels; farther away picks
 		client.openMap()
 		altClick(0.3, 0.3)
 		client.cursor.x = client.cursor.x + 11.5
+		client.step(1)
 		client.keys.alt = true
 		is(client.click(), true, "taken")
 		client.keys.alt = false
@@ -169,6 +171,7 @@ case("Alt-click within 12 screen units of the marker cancels; farther away picks
 
 		altClick(0.3, 0.3)
 		client.cursor.x = client.cursor.x + 12.5
+		client.step(1)
 		client.keys.alt = true
 		client.click()
 		client.keys.alt = false
@@ -189,7 +192,9 @@ case("a secret cursor picks nothing and errors nowhere", function()
 	is(Trip.Active(), false)
 
 	client.secret(false)
+	client.step(1)
 	client.click()
+	client.step(1)
 	client.secret("cursor")
 	client.click()
 	client.secret(false)
@@ -207,6 +212,21 @@ case("Alt-click on one of the map's own pins goes to the spot under the cursor",
 	goalIs(0, world(0.4, 0.6))
 end)
 
+case("a pin that passes its click on to the canvas picks once, in either order", function()
+	for _, order in ipairs({ "pin first", "canvas first" }) do
+		client.openMap()
+		client.point(0.4, 0.6)
+		client.step(1)
+		client.keys.alt = true
+		client.clickPin(order)
+		is(Trip.Active(), true, order)
+		client.step(1)
+		client.clickPin(order)
+		is(Trip.Active(), false, order .. ", the next click on the marker")
+		client.keys.alt = false
+	end
+end)
+
 ---------------------------------------------------------------- Questie
 local function icon(fields)
 	local f = CreateFrame("Button", nil, client.canvas)
@@ -216,6 +236,7 @@ local function icon(fields)
 end
 
 local function press(focus, key)
+	client.step(1)
 	client.foci = { focus }
 	client.keys[key or "alt"] = true
 	client.fire("GLOBAL_MOUSE_DOWN", "LeftButton")
@@ -299,12 +320,28 @@ case("on the stitched map the route runs on across both continents", function()
 	is(far > 1.3, true, "drawn past the hidden map's edge")
 end)
 
--- one of OpenMap's pins: Alt-click deletes it, unless something of ours is over it
-local function pin(u, v, data)
-	local p = CreateFrame("Button", nil, client.canvas)
+-- OpenMap's icons hang off the scroll container, beside the canvas: pinRoot, a frame a set, a cell, the pin
+local function pinRoot()
+	if not client.pinRoot then
+		client.pinRoot = CreateFrame("Frame", nil, WorldMapFrame.ScrollContainer)
+	end
+	return client.pinRoot
+end
+
+local function icon_of_openmap(u, v, data)
+	local set = CreateFrame("Frame", nil, pinRoot())
+	local cell = CreateFrame("Frame", nil, set)
+	local p = CreateFrame("Button", nil, cell)
 	p:SetSize(16, 16)
 	p:SetFrameLevel(320)
-	p.ctrlClick, p.u, p.v, p.data = true, u, v, data
+	p.u, p.v, p.data, p.look, p.Icon = u, v, data, {}, p:CreateTexture()
+	return p
+end
+
+-- one Alt-click deletes: a map pin of the player's, or the marker of the waypoint
+local function pin(u, v, data)
+	local p = icon_of_openmap(u, v, data)
+	p.ctrlClick = true
 	return p
 end
 
@@ -314,6 +351,7 @@ local function hover(p)
 end
 
 local function release(button)
+	client.step(1)
 	local shield = Map.shield
 	shield.mouseOver = true
 	shield:GetScript("OnMouseDown")(shield, button or "LeftButton")
@@ -346,17 +384,55 @@ case("with Alt held over an OpenMap pin a shield takes the click, and the trip g
 	is(Map.shield:IsShown(), false, "gone when the cursor leaves")
 end)
 
-case("the shield covers only what Alt-click would delete", function()
+case("OpenMap's other icons give way too, and the trip goes to the spot under the cursor", function()
 	openMap()
 	client.openMap()
-	local p = pin(0.25, 0.35)
-	p.ctrlClick = nil
+	local flight = icon_of_openmap(0.25, 0.35)
 	client.keys.alt = true
-	hover(p)
-	is(Map.shield and Map.shield:IsShown() or false, false, "a flight point")
+	hover(flight)
+	is(Map.shield and Map.shield:IsVisible() or false, true, "covered")
+	release()
+	goalIs(1, 7000 - 4000 * 0.4, 2000 - 4000 * 0.3)
+end)
+
+case("nothing else is covered, and Ctrl is left to OpenMap", function()
+	openMap()
+	client.openMap()
+	client.keys.alt = true
+	local other = CreateFrame("Button", nil, client.canvas)
+	other.u, other.v = 0.2, 0.2
+	hover(other)
+	is(Map.shield and Map.shield:IsShown() or false, false, "another addon's frame")
 	client.keys.ctrl = true
 	hover(pin(0.25, 0.35))
-	is(Map.shield and Map.shield:IsShown() or false, false, "Ctrl is OpenMap's delete")
+	is(Map.shield and Map.shield:IsShown() or false, false, "Ctrl")
+end)
+
+case("a shield left up does nothing without Alt alone, and goes", function()
+	openMap()
+	client.openMap()
+	for _, keys in ipairs({ {}, { "alt", "shift" }, { "alt", "ctrl" } }) do
+		client.keys.alt = true
+		hover(pin(0.25, 0.35))
+		is(Map.shield:IsShown(), true, "up")
+		client.keys.alt = false -- and nothing says so
+		for _, key in ipairs(keys) do client.keys[key] = true end
+		release()
+		is(Trip.Active(), false, "no trip with " .. table.concat(keys, "+"))
+		is(Map.shield:IsShown(), false, "hidden with " .. table.concat(keys, "+"))
+		for _, key in ipairs(keys) do client.keys[key] = false end
+	end
+end)
+
+case("a forbidden frame under the cursor is not read", function()
+	openMap()
+	client.openMap()
+	local forbidden = setmetatable({ IsForbidden = function() return true end }, {
+		__index = function(_, key) error("read " .. key .. " of a forbidden frame") end,
+	})
+	client.foci = { forbidden }
+	client.key("alt", true)
+	hover(forbidden)
 end)
 
 ---------------------------------------------------------------- the route
@@ -562,10 +638,7 @@ end)
 
 case("OpenMap's marker of the camera's waypoint is transparent too, and takes no shield", function()
 	openMap()
-	local set = CreateFrame("Frame", nil, client.canvas)
 	local marker = pin(0.5, 0.5)
-	marker.parent = set
-	set.children = { marker }
 	local saved = pin(0.6, 0.6, { map = 1430, x = 0.6, y = 0.6 })
 	client.openMap()
 	altClick(0.9, 0.5)
@@ -580,18 +653,65 @@ case("OpenMap's marker of the camera's waypoint is transparent too, and takes no
 	is(marker:GetAlpha(), 1, "restored")
 end)
 
-case("OpenMap's marker made after we hear of the waypoint is still hidden", function()
+case("OpenMap's marker is found on its own view in combat", function()
 	openMap()
+	local view = CreateFrame("Frame", nil, WorldMapFrame.ScrollContainer)
+	pinRoot().parent = view -- as S.Rehost moves it
+	view.children = { pinRoot() }
+	table.remove(WorldMapFrame.ScrollContainer.children)
+	local marker = pin(0.5, 0.5)
+	Camera.Owns = function() return true end
 	client.openMap()
 	altClick(0.9, 0.5)
-	local marker
-	local openmap = CreateFrame("Frame")
-	openmap:RegisterEvent("USER_WAYPOINT_UPDATED")
-	openmap:SetScript("OnEvent", function() marker = marker or pin(0.5, 0.5) end)
-	Camera.Owns = function() return true end
-	client.fire("USER_WAYPOINT_UPDATED") -- once: nothing will say so again
 	client.step(2)
 	is(marker:GetAlpha(), 0, "marker")
+end)
+
+-- how often the children of a frame are asked for
+local function walks(frame)
+	local count = { 0 }
+	local children = frame.GetChildren
+	frame.GetChildren = function(self)
+		count[1] = count[1] + 1
+		return children(self)
+	end
+	return count
+end
+
+case("OpenMap's marker made with nothing more said is still found", function()
+	openMap()
+	pinRoot()
+	Camera.Owns = function() return true end
+	client.openMap()
+	altClick(0.9, 0.5)
+	client.step(5)
+	local marker = pin(0.5, 0.5)
+	run(1.1)
+	is(marker:GetAlpha(), 0, "marker")
+end)
+
+case("the walk for OpenMap's marker is rare, skips the canvas, and ends once it is found", function()
+	openMap()
+	local root = walks(pinRoot())
+	local art = walks(client.canvas)
+	Camera.Owns = function() return true end
+	client.openMap()
+	altClick(0.9, 0.5)
+	for _ = 1, 30 do
+		client.fire("USER_WAYPOINT_UPDATED")
+		client.step(1)
+	end
+	is(root[1] <= 1, true, "walks in half a second without a marker: " .. root[1])
+	pin(0.5, 0.5)
+	run(1.1)
+	local found = root[1]
+	for _ = 1, 30 do
+		client.fire("USER_WAYPOINT_UPDATED")
+		client.step(1)
+	end
+	run(2)
+	is(root[1], found, "walks after it was found")
+	is(art[1], 0, "walks of the canvas")
 end)
 
 ---------------------------------------------------------------- with the real engine

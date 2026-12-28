@@ -319,13 +319,13 @@ local MAP_LEFT, MAP_TOP = 100, 700
 WorldMapFrame = CreateFrame("Frame")
 WorldMapFrame.shown = false
 WorldMapFrame.mapID = 1429
-local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+WorldMapFrame.ScrollContainer = CreateFrame("Frame", nil, WorldMapFrame)
+WorldMapFrame.ScrollContainer.mouseOver = true
+-- the canvas is the scroll container's child; other addons put frames beside it
+local canvas = CreateFrame("Frame", nil, WorldMapFrame.ScrollContainer)
 canvas:SetSize(1000, 667)
 canvas.left, canvas.top = MAP_LEFT, MAP_TOP
 client.canvas = canvas
-
-WorldMapFrame.ScrollContainer = CreateFrame("Frame", nil, WorldMapFrame)
-WorldMapFrame.ScrollContainer.mouseOver = true
 
 function client.zoom(k)
 	canvas.scale, canvas.left, canvas.top = k, MAP_LEFT / k, MAP_TOP / k
@@ -366,7 +366,7 @@ end
 local clickHandlers, pinHandlers
 clickHandlers, WorldMapFrame.AddCanvasClickHandler = Registry()
 pinHandlers, WorldMapFrame.AddGlobalPinMouseActionHandler = Registry()
-MapCanvasMixin = { MouseAction = { Down = 1, Up = 2, Click = 3 } }
+MapCanvasMixin = { MouseAction = { Up = 1, Down = 2, Click = 3 } }
 
 local function Invoke(list, ...)
 	for _, handler in ipairs(list) do
@@ -391,6 +391,16 @@ end
 -- a press, release or click on one of the map's own pins
 function client.pinAction(action, button)
 	return Invoke(pinHandlers, MapCanvasMixin.MouseAction[action], button or "LeftButton")
+end
+
+-- A whole left click on one of the map's pins, in one frame. A pin that passes its clicks on (as the
+-- super-trackable ones do above zone level) sends the same click to the canvas, before or after its own handling.
+function client.clickPin(passes)
+	if passes == "canvas first" then client.click() end
+	client.pinAction("Down")
+	client.pinAction("Up")
+	client.pinAction("Click")
+	if passes == "pin first" then client.click() end
 end
 
 function GetCursorPosition() return S(client.cursor.x * UI_SCALE, "cursor"), S(client.cursor.y * UI_SCALE, "cursor") end

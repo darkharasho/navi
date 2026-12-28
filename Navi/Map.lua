@@ -16,6 +16,7 @@ local THICK, MARKER, RIM = 3, 12, 16
 local PRIORITY = 200 -- ahead of the map's waypoint pin (90) and OpenMap's pin dropping (100)
 local LOOK = 0.5 -- seconds between looks for a plan that changed with nothing said
 local ART = 10 -- frame levels over OpenMap's stitched art, past its icons
+local SEEK = 1 -- seconds between walks of OpenMap's frames while its waypoint marker is not found
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local PIN = "WaypointLocationPinTemplate"
 
@@ -29,7 +30,9 @@ local kept, keptFor -- the legs last planned, and the destination they lead to
 local drawnFor -- what the drawing on the map was made from
 local since = 0
 local hidden = {} -- pins made transparent
-local theirs, seek -- OpenMap's marker of the waypoint, and whether to look for it
+local theirs -- OpenMap's marker of the waypoint, once found
+local unfound = 0 -- seconds since it was last looked for in vain
+local picked -- when the last pick was made
 
 -- OpenMap's API while its stitched map is the one shown
 local function Stitched()
@@ -61,6 +64,10 @@ local function OnMarker()
 end
 
 local function Pick(uiMap, x, y)
+	-- a pin that passes its click on has the canvas hear it too, in the same frame
+	local now = GetTime()
+	if now == picked then return end
+	picked = now
 	if OnMarker() then return Trip.Cancel() end
 	if not (Usable(uiMap) and Usable(x) and Usable(y)) then return end
 	local map, wx, wy = Engine.MapPoint(uiMap, x, y)
@@ -116,11 +123,22 @@ local function OnIconPress()
 	end
 end
 
----------------------------------------------------------------- OpenMap's pins
--- OpenMap deletes its pins on Alt-click, from the pin's own script. While Alt is held over one, a frame of ours
--- lies over it and takes the click instead.
-local function Deletable(frame)
-	return type(frame) == "table" and frame.ctrlClick == true and type(frame.u) == "number" and type(frame.v) == "number"
+---------------------------------------------------------------- OpenMap's icons
+-- OpenMap's icons take their clicks in their own scripts, and Alt-click deletes its pins. While Alt alone is held
+-- over one, a frame of ours lies over it and takes the click instead.
+local function OpenMapIcon(frame)
+	return type(frame) == "table" and not (frame.IsForbidden and frame:IsForbidden())
+		and type(frame.u) == "number" and type(frame.v) == "number"
+		and type(frame.look) == "table" and type(frame.Icon) == "table"
+end
+
+-- A pin that Alt-click would delete is itself the place; any other icon is only in the way of the spot under
+-- the cursor.
+local function PickIcon(icon)
+	local api = OpenMapAPI
+	if not api then return end
+	if icon.ctrlClick then return PickStitched(api, icon.u, icon.v) end
+	PickCursor()
 end
 
 local function Shield(frame)
@@ -129,17 +147,21 @@ local function Shield(frame)
 		shield:Hide()
 		shield:EnableMouse(true)
 		shield:SetScript("OnLeave", shield.Hide)
-		shield:SetScript("OnMouseDown", function(self, button) self.pressed = button == "LeftButton" end)
+		shield:SetScript("OnMouseDown", function(self, button)
+			-- the release of Alt may have gone unheard
+			if not AltOnly() then return self:Hide() end
+			self.pressed = button == "LeftButton"
+		end)
 		shield:SetScript("OnMouseUp", function(self, button)
-			local pin, api = self.pin, OpenMapAPI
-			if button == "LeftButton" and self.pressed and pin and api and self:IsMouseOver() then
-				PickStitched(api, pin.u, pin.v)
+			if not AltOnly() then return self:Hide() end
+			if button == "LeftButton" and self.pressed and self.icon and self:IsMouseOver() then
+				PickIcon(self.icon)
 			end
 			self.pressed = false
 		end)
 		Map.shield = shield
 	end
-	shield.pin, shield.pressed = frame, false
+	shield.icon, shield.pressed = frame, false
 	shield:ClearAllPoints()
 	shield:SetAllPoints(frame)
 	shield:SetFrameStrata(frame:GetFrameStrata())
@@ -147,8 +169,8 @@ local function Shield(frame)
 	shield:Show()
 end
 
-local function OverPin(frame)
-	if not (OpenMapAPI and AltOnly() and Deletable(frame)) then return end
+local function OverIcon(frame)
+	if not (Stitched() and AltOnly() and OpenMapIcon(frame)) then return end
 	-- the marker of the waypoint we are using stands for nothing of the player's
 	if frame == theirs and Camera.Owns() then return end
 	Shield(frame)
@@ -158,7 +180,7 @@ local function OnModifier()
 	if not AltOnly() then
 		if shield then shield:Hide() end
 	elseif not (shield and shield:IsShown()) then
-		OverPin(GetMouseFoci()[1])
+		OverIcon(GetMouseFoci()[1])
 	end
 end
 
@@ -173,24 +195,30 @@ local function Hide(pin)
 	pin:SetAlpha(0)
 end
 
--- OpenMap draws the waypoint itself: the one pin of its own that it deletes on Alt-click and holds no note
-local function FindTheirs(frame)
+-- OpenMap draws the waypoint itself: the one pin of its own that it deletes on Alt-click and holds no note.
+-- Its icons hang off the scroll container, beside the canvas (on a view of its own there in combat); the canvas
+-- holds only art and the map's pins.
+local function FindTheirs(frame, skip)
 	for _, child in ipairs({ frame:GetChildren() }) do
-		if not child:IsForbidden() then
+		if child ~= skip and not child:IsForbidden() then
 			if child.ctrlClick == true and child.data == nil and child.u then return child end
-			local found = FindTheirs(child)
+			local found = FindTheirs(child, skip)
 			if found then return found end
 		end
 	end
 end
 
--- `search` only from our OnUpdate: during the event OpenMap may not have made its marker yet
-local function HideWaypoint(search)
+-- `elapsed` only from our OnUpdate, which is where OpenMap's marker is looked for: after every handler of the
+-- event that made it, and for one made with nothing said, again after a while
+local function HideWaypoint(elapsed)
 	if not Camera.Owns() then return Unhide() end
 	for pin in world:EnumeratePinsByTemplate(PIN) do Hide(pin) end
-	if search and seek and Stitched() then
-		seek = false
-		theirs = theirs or FindTheirs(world:GetCanvas())
+	if elapsed and not theirs and Stitched() then
+		unfound = unfound + elapsed
+		if unfound >= SEEK then
+			unfound = 0
+			theirs = FindTheirs(world.ScrollContainer, world:GetCanvas())
+		end
 	end
 	if theirs then Hide(theirs) end
 end
@@ -390,12 +418,11 @@ local function OnUpdate(_, elapsed)
 		since = 0
 		if Planned() ~= drawnPlan then Draw() end
 	end
-	HideWaypoint(true)
+	HideWaypoint(elapsed)
 end
 
 local function Refresh()
 	if not world:IsVisible() then return end
-	seek = true
 	Draw()
 	if Trip.Active() then HideWaypoint() end
 end
@@ -437,6 +464,7 @@ local function Build()
 
 	local events = CreateFrame("Frame", nil, layer)
 	events:SetScript("OnShow", function(self)
+		unfound = SEEK
 		-- registered anew each time, to come after the map's own waypoint pin is made
 		self:RegisterEvent("USER_WAYPOINT_UPDATED")
 		Refresh()
@@ -446,7 +474,6 @@ local function Build()
 		if shield then shield:Hide() end
 	end)
 	events:SetScript("OnEvent", function()
-		seek = true
 		if Trip.Active() then HideWaypoint() end
 	end)
 	if events:IsVisible() then events:RegisterEvent("USER_WAYPOINT_UPDATED") end
@@ -461,7 +488,7 @@ local function Build()
 			OnIconPress()
 		end
 	end)
-	GameTooltip:HookScript("OnShow", function(tooltip) OverPin(tooltip:GetOwner()) end)
+	GameTooltip:HookScript("OnShow", function(tooltip) OverIcon(tooltip:GetOwner()) end)
 
 	Trip.OnChange(OnTrip)
 	OnTrip()
