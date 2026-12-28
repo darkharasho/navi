@@ -114,6 +114,13 @@ function Terrain.Floor(map, x, y, near, reach)
 	local ri, rj = south < 0.5 and 0 or 1, east < 0.5 and 0 or 1
 	local ref, any = At(data, map, i + ri, j + rj, near / STEP, top / STEP)
 	local height
+	if not ref then
+		-- a point on the seam between two triangles may have been missed: a floor at two other corners covers the cell
+		local one = At(data, map, i + 1 - ri, j + rj, near / STEP, top / STEP)
+		local two = At(data, map, i + ri, j + 1 - rj, near / STEP, top / STEP)
+		local three = At(data, map, i + 1 - ri, j + 1 - rj, near / STEP, top / STEP)
+		if one and (two or three) or two and three then ref = one or two end
+	end
 	if ref then
 		local along = Corner(data, map, i + 1 - ri, j + rj, ref)
 		local across = Corner(data, map, i + ri, j + 1 - rj, ref)

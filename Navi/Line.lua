@@ -472,7 +472,10 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
 	local going = moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY
 	-- the true floor, where the floors are known: the walking map only says which
-	local stands, known = True(map, x, y, going and feetFloor or nil, walk or distance <= BY and line or nil, LOSE)
+	-- the route's height is a guess: it says which floor to start on, not that the one followed is wrong
+	local says = walk
+	if not (going and feetFloor) then says = walk or distance <= BY and line or nil end
+	local stands, known = True(map, x, y, going and feetFloor or nil, says, LOSE)
 	local exact = known and stands or nil
 	feetFloor = exact
 	local target, source
@@ -509,9 +512,10 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		local was = target
 		if source ~= feetSource then
 			if feetSource == "floor" then
-				was = exact
+				was = exact or target
 			elseif feetSource == "terrain" then
-				was = terrain
+				-- the floors and the terrain are both exact: what parts them is the ground itself
+				was = source == "floor" and target or terrain
 			elseif feetSource == "line" then
 				was = line
 			else

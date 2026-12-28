@@ -144,7 +144,8 @@ local CLIMB = 3.5 -- yards a floor may rise in a stride
 -- are known.
 local function Under(map, x, y, followed)
 	if followed and Terrain.Floor then
-		local height, known = Terrain.Floor(map, x, y, followed, CLIMB)
+		-- the highest within a stride's climb
+		local height, known = Terrain.Floor(map, x, y, followed + CLIMB, 0)
 		if known and height then return height, height end
 	end
 	local height = Terrain.Height(map, x, y)

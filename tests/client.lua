@@ -614,7 +614,7 @@ C_EncodingUtil = {
 		return ffi.string(buffer, length - pad)
 	end,
 	DecompressString = function(source)
-		local buffer, size = ffi.new("unsigned char[65536]"), ffi.new("unsigned long[1]", 65536)
+		local buffer, size = ffi.new("unsigned char[1048576]"), ffi.new("unsigned long[1]", 1048576)
 		if zlib.uncompress(buffer, size, source, #source) ~= 0 then return nil end
 		return ffi.string(buffer, tonumber(size[0]))
 	end,

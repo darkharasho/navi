@@ -5,7 +5,7 @@ Everything it writes is generated: never edit it by hand, change this script and
 
 A floor is a surface of what the client collides with (buildings, their furnishings, and objects placed on the land)
 that faces up and can be stood on. It is sampled on a lattice 1/512 of a tile apart, and kept where the walking map
-(Navi_Maps/Nav) has a floor near it, where it is not simply the terrain, and where there is room over it.
+(Navi_Maps/Nav) has a floor near it or it joins on to one that has, where it is not simply the terrain, and where there is room over it.
 
 Layout: a chunk is 32x32 points, counted south and east from the continent's north-west corner like the terrain's,
 and 4x4 of them make a block, keyed row * 256 + column. A block is base64 of zlib of: 16 offsets (uint32, 0 for a
@@ -35,6 +35,8 @@ SPACE = TILE / POINTS
 CHUNK = 32  # points a side of a chunk
 UPRIGHT = 0.64  # the upward part of a normal that can be stood on: about 50 degrees
 REACH = 5  # yards a floor may be from a floor the walking map has at or beside its cell
+FAR = 24  # the same for floors joined to one that near: a bridge the walking map's wide cells cut across
+JOINED = 1.3  # yards neighbouring points of one floor differ by at most
 MERGE = 0.5  # yards: surfaces this close are one
 HEADROOM = 1.7  # yards of room a floor needs under the floor above
 SAME = 0.35  # yards: a floor this near the terrain is the terrain
@@ -387,7 +389,7 @@ def raster(points, triangles, row, column, floors, size, found):
         area = (bu - au) * (cv - av) - (cu - au) * (bv - av)
         if abs(area) < 1e-9:
             continue
-        under, over = min(az, bz, cz) - REACH, max(az, bz, cz) + REACH
+        under, over = min(az, bz, cz) - FAR, max(az, bz, cz) + FAR
         # nowhere near a floor the walking map has: a roof, or the inside of a rock
         if not any(under <= z <= over
                    for gx in range(math.floor((MID - (top + high) * SPACE) / size) - 1,
@@ -505,17 +507,58 @@ def work(job):
         points, triangles = loaded[file, is_model]
         raster(move(points, matrix, scale, origin), triangles, row, column, floors, size, found)
     dry, wet = grounds(files.read(adt)) if adt else ({}, {})
-    records = {}
+    spots, seeds = {}, []
     for point, values in found.items():
         u, v = divmod(point, POINTS)
+        values = keep(values, height(dry, u, v), height(wet, u, v))
+        if not values:
+            continue
         x, y = MID - (row * POINTS + u) * SPACE, MID - (column * POINTS + v) * SPACE
         gx, gy = math.floor(x / size), math.floor(y / size)
         near = [z for a in (-1, 0, 1) for b in (-1, 0, 1) for z in floors.get((gx + a, gy + b), ())]
-        values = [z for z in keep(values, height(dry, u, v), height(wet, u, v))
-                  if any(abs(z - other) <= REACH for other in near)]
-        if values:
-            records.setdefault((u // CHUNK, v // CHUNK), {})[u % CHUNK * CHUNK + v % CHUNK] = values
-    return number, {(row * 16 + r, column * 16 + c): pack(spots) for (r, c), spots in records.items()}
+        spots[point] = values
+        seeds += [(point, z) for z in values if any(abs(z - other) <= REACH for other in near)]
+    records = {}
+    for point, values in filled(joined(spots, seeds)).items():
+        u, v = divmod(point, POINTS)
+        records.setdefault((u // CHUNK, v // CHUNK), {})[u % CHUNK * CHUNK + v % CHUNK] = sorted(values)
+    return number, {(row * 16 + r, column * 16 + c): pack(one) for (r, c), one in records.items()}
+
+
+def joined(spots, seeds):
+    """of the floors at the points of a tile, those there is a way onto: the seeds and all that join on to them"""
+    out = {}
+    for point, z in seeds:
+        out.setdefault(point, set()).add(z)
+    while seeds:
+        point, z = seeds.pop()
+        v = point % POINTS
+        for other, inside in ((point - POINTS, True), (point + POINTS, True), (point - 1, v > 0),
+                              (point + 1, v < POINTS - 1)):
+            for height in spots.get(other, ()) if inside else ():
+                if abs(height - z) <= JOINED and height not in out.get(other, ()):
+                    out.setdefault(other, set()).add(height)
+                    seeds.append((other, height))
+    return out
+
+
+def filled(spots):
+    """the floors with the points filled that the seams between triangles left out: a floor on both sides of one"""
+    add = {}
+    for point, values in spots.items():
+        for step in (1, POINTS):
+            middle, other = point + step, point + 2 * step
+            if other not in spots or (step == 1 and point % POINTS > POINTS - 3):
+                continue
+            for z in values:
+                for far in spots[other]:
+                    height = (z + far) / 2
+                    if abs(z - far) <= 2 * JOINED and all(abs(height - one) > MERGE + JOINED / 2
+                                                          for one in spots.get(middle, ())):
+                        add.setdefault(middle, {})[round(height)] = height
+    for point, values in add.items():
+        spots[point] = set(spots.get(point, ())) | set(values.values())
+    return spots
 
 
 def block(records):

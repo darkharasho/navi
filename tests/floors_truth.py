@@ -15,7 +15,27 @@ import import_floors as floors  # noqa: E402
 
 EVERY = 0.1  # yards
 STEP_UP = 0.8  # yards one can be taken up by at once
+SLOPE = 1.25  # yards a yard the ground can be walked up: about 50 degrees
 CELL = 4  # yards, of the lookup over the triangles
+HOLE = floors.TILE / 128  # yards a side of a square a hole in the terrain is cut in
+BODY = 0.3  # yards about a spot the character rests on, which the seams between triangles do not let through
+
+
+def holes(data, row, column):
+    """the squares of a tile, HOLE yards a side, where the terrain is left out for a way in"""
+    for name, start, _ in floors.chunks(data):
+        if name != b"MCNK":
+            continue
+        flags, x, y = struct.unpack_from("<III", data, start)
+        if flags & 0x10000:
+            bits = struct.unpack_from("<Q", data, start + 0x14)[0]
+            cut = [(r, c) for r in range(8) for c in range(8) if bits >> (r * 8 + c) & 1]
+        else:
+            bits = struct.unpack_from("<H", data, start + 0x3C)[0]
+            cut = [(r * 2 + a, c * 2 + b) for r in range(4) for c in range(4) if bits >> (r * 4 + c) & 1
+                   for a in (0, 1) for b in (0, 1)]
+        for r, c in cut:
+            yield row * 128 + y * 8 + r, column * 128 + x * 8 + c
 
 
 class World:
@@ -30,11 +50,13 @@ class World:
         wanted = {(row, column) for x0, x1, y0, y1 in boxes
                   for row in range(int((floors.MID - x1) / floors.TILE), int((floors.MID - x0) / floors.TILE) + 1)
                   for column in range(int((floors.MID - y1) / floors.TILE), int((floors.MID - y0) / floors.TILE) + 1)}
-        self.grid, self.ground, loaded, seen = {}, {}, {}, set()
+        self.grid, self.ground, self.holed, loaded, seen = {}, {}, set(), {}, set()
         for row, column in sorted(wanted):
             adt = struct.unpack_from("<I", data, at + (row * 64 + column) * 32)[0]
             if adt and files.find(casc, adt):
-                self.ground[row, column] = floors.grounds(files.read(adt))[0]
+                tile = files.read(adt)
+                self.ground[row, column] = floors.grounds(tile)[0]
+                self.holed.update(holes(tile, row, column))
             for thing in tiles.get((row, column), ()):
                 file, matrix, scale, origin, is_model = thing
                 if (file, origin, matrix) in seen:
@@ -61,6 +83,8 @@ class World:
                 self.grid.setdefault((i, j), []).append(corners)
 
     def terrain(self, x, y):
+        if (int((floors.MID - x) / HOLE), int((floors.MID - y) / HOLE)) in self.holed:
+            return None
         u, v = (floors.MID - x) / floors.TILE, (floors.MID - y) / floors.TILE
         found = self.ground.get((int(u), int(v)))
         if found:
@@ -87,8 +111,11 @@ def walk(world, z, points):
         length = math.hypot(x1 - x0, y1 - y0)
         for k in range(int(length / EVERY)):
             x, y = x0 + (x1 - x0) * k * EVERY / length, y0 + (y1 - y0) * k * EVERY / length
-            here = world.over(x, y)
-            under = [h for h in here if h <= z + STEP_UP]
+            here = [h for dx, dy in ((0, 0), (BODY, 0), (-BODY, 0), (0, BODY), (0, -BODY))
+                    for h in world.over(x + dx, y + dy)]
+            ground = world.terrain(x, y)
+            # terrain steeper than one can walk is a wall, a kerb of a triangle is a step
+            under = [h for h in here if h <= z + STEP_UP and (ground is None or h != ground or h <= z + SLOPE * EVERY)]
             if under:
                 z = max(under)
             yield x, y, z
