@@ -63,7 +63,7 @@ local function OnMarker()
 	return (mx * k - x) ^ 2 + (my * k - y) ^ 2 <= NEAR ^ 2
 end
 
-local function Pick(uiMap, x, y)
+local function TryPick(uiMap, x, y)
 	-- a pin that passes its click on has the canvas hear it too, in the same frame
 	local now = GetTime()
 	if now == picked then return end
@@ -73,6 +73,16 @@ local function Pick(uiMap, x, y)
 	local map, wx, wy = Engine.MapPoint(uiMap, x, y)
 	if map then Trip.Start({ map = map, x = wx, y = wy }) end
 end
+
+-- an error in anything of ours is recorded and ends the trip, not thrown at the game every frame
+local function Guarded(fn)
+	return function(...)
+		local ok, problem = pcall(fn, ...)
+		if not ok then Navi.Fail("map", problem) end
+	end
+end
+
+local Pick = Guarded(TryPick)
 
 -- a place on OpenMap's stitched world
 local function PickStitched(api, u, v)
@@ -133,11 +143,12 @@ local function OpenMapIcon(frame)
 end
 
 -- A pin that Alt-click would delete is itself the place; any other icon is only in the way of the spot under
--- the cursor.
+-- the cursor. So is the marker of the waypoint we are using, which stands for nothing of the player's: it is
+-- the one of those pins that holds no note.
 local function PickIcon(icon)
 	local api = OpenMapAPI
 	if not api then return end
-	if icon.ctrlClick then return PickStitched(api, icon.u, icon.v) end
+	if icon.ctrlClick and not (icon.data == nil and Camera.Owns()) then return PickStitched(api, icon.u, icon.v) end
 	PickCursor()
 end
 
@@ -171,8 +182,6 @@ end
 
 local function OverIcon(frame)
 	if not (Stitched() and AltOnly() and OpenMapIcon(frame)) then return end
-	-- the marker of the waypoint we are using stands for nothing of the player's
-	if frame == theirs and Camera.Owns() then return end
 	Shield(frame)
 end
 
@@ -410,7 +419,7 @@ end
 
 ---------------------------------------------------------------- keeping up
 -- runs only while a trip is on and the map is open
-local function OnUpdate(_, elapsed)
+local OnUpdate = Guarded(function(_, elapsed)
 	since = since + elapsed
 	if State() ~= drawnFor then
 		Draw()
@@ -419,15 +428,15 @@ local function OnUpdate(_, elapsed)
 		if Planned() ~= drawnPlan then Draw() end
 	end
 	HideWaypoint(elapsed)
-end
+end)
 
-local function Refresh()
+local Refresh = Guarded(function()
 	if not world:IsVisible() then return end
 	Draw()
 	if Trip.Active() then HideWaypoint() end
-end
+end)
 
-local function OnTrip()
+local OnTrip = Guarded(function()
 	if Trip.Active() then
 		layer:SetScript("OnUpdate", OnUpdate)
 	else
@@ -437,7 +446,7 @@ local function OnTrip()
 		if shield then shield:Hide() end
 	end
 	Refresh()
-end
+end)
 
 local function Build()
 	world = WorldMapFrame

@@ -11,6 +11,7 @@ local PATIENCE = 1 -- seconds of searching with nothing to show before saying so
 local FAILED_FOR = 5
 local REWORD = 1 -- seconds the words stand before others may replace them in the same state
 local LOST_AFTER = 2 -- seconds a walk cannot be drawn, with no search for it, before saying so
+local IN_COMBAT = "I'll find the way after this fight"
 local HEARTHSTONE = 6948
 
 local Trip = {}
@@ -22,6 +23,7 @@ local drawn -- a copy of the path's points, to tell a new path from the same one
 local active, goal, ticker, queued, starting
 local searching -- set while there is nothing to draw yet
 local lost -- set while a walk cannot be drawn
+local fighting -- set by a pick made in combat, until the fight ends
 local stop -- the dock or flight master you came near and have not yet left
 local held -- set while the words are too new to change
 local trips = 0 -- so that a timer left by an earlier trip does nothing
@@ -106,7 +108,7 @@ local function Idle()
 end
 
 local function Stop()
-	active, starting, searching, lost, stop = false, false, nil, nil, nil
+	active, starting, searching, lost, stop, fighting = false, false, nil, nil, nil, nil
 	trips = trips + 1
 	if ticker then ticker:Cancel() end
 	ticker = nil
@@ -177,6 +179,11 @@ end
 
 local function Look()
 	if Paused() then return "paused" end
+	if fighting then
+		-- nothing is planned in combat, so whatever the engine has to show is no answer yet
+		if InCombatLockdown() then return "planning", nil, IN_COMBAT end
+		fighting = nil
+	end
 	local plan, index = Engine.Plan()
 	local busy, problem = Engine.Status()
 	local leg = plan and plan.legs[index]
@@ -226,7 +233,7 @@ local function Look()
 	return "walking", path, not path and lost and lost.long and "I can't draw the line here, follow the map" or nil
 end
 
-function Refresh()
+local function Update()
 	if not active or starting then return end
 	local state, path, text, sub = Look()
 	if state == "failed" then
@@ -234,7 +241,7 @@ function Refresh()
 		Engine.Clear()
 		return Finish("failed", "I can't find a way there", FAILED_FOR)
 	end
-	if state ~= "planning" then
+	if state ~= "planning" or text then
 		searching = nil
 	elseif not searching then
 		local search = {}
@@ -249,6 +256,11 @@ function Refresh()
 		text = "Finding the way..."
 	end
 	Publish(state, path, text, sub)
+end
+
+function Refresh()
+	local ok, problem = pcall(Update)
+	if not ok then Navi.Fail("trip", problem) end
 end
 
 -- The engine reports from inside its own work, some of it halfway through: look once it is done.
@@ -273,6 +285,7 @@ local listening
 local function Begin(point)
 	Engine.LoadMaps()
 	goal, active, searching, lost, stop = point, true, nil, nil, nil
+	fighting = InCombatLockdown()
 	trips = trips + 1
 	ticker = ticker or C_Timer.NewTicker(TICK, Refresh)
 	Engine.Go(point) -- arriving on the spot ends the trip before this returns
@@ -289,6 +302,7 @@ function Trip.Start(point)
 	if ok then return Refresh() end
 	goal, active = point, false -- inactive, so that clearing the engine is not heard as another's doing
 	pcall(Engine.Clear)
+	Navi.Record("trip: " .. tostring(problem))
 	Finish("failed", "I can't find a way there", FAILED_FOR)
 	geterrorhandler()(problem)
 end

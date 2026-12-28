@@ -1,0 +1,22 @@
+# Navi
+
+A World of Warcraft: Forever addon by darkharasho. Pick a spot on your map and follow a line on the ground to it.
+
+## Using it
+
+- Hold **Alt** and click a spot on your world map. The line appears on the ground and on the map. Follow it.
+- When there is something else to do, such as taking a boat or a flight, a line of text near the top of the screen
+  says what.
+- To stop, Alt-click the destination marker or type `/navi`. Alt-click somewhere else to go there instead.
+
+The line is drawn over the picture, so it does not hide behind buildings, trees or characters.
+
+## Installing
+
+Copy the `Navi` and `Navi_Maps` folders into your game's `_forever_/Interface/AddOns` folder and restart the game.
+
+## Licence and credits
+
+GPL-3.0-or-later ([LICENSE](LICENSE)). Routes, travel data and walking maps come from
+[Shortest Path Forever](https://github.com/cjber/shortest-path-forever) by cjber. The camera method comes from
+Drawcraft's published write-up. Everything bundled and what it is built from is listed in [NOTICE.md](NOTICE.md).

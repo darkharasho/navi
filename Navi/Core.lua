@@ -1,0 +1,224 @@
+-- Connects the parts: a trip starts the camera and draws the line, and everything is put back when it ends.
+local _, Navi = ...
+
+local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
+
+local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
+local CANNOT = "I can't draw the line here, follow the map"
+local CANNOT_AFTER, CANNOT_FOR = 5, 5 -- seconds the camera fails before saying so, and the words stay
+local STRAY, STRAYED_FOR, REPLAN_APART = 15, 1, 3 -- yards off the line, and seconds
+local ERRORS_KEPT, MESSAGE_LENGTH = 20, 300
+
+local driver = CreateFrame("Frame")
+local running, fading, failing
+local goal -- of the trip being driven
+local applied -- revision of the path the line has
+local report -- of the trip under way; it lives in NaviDB, so a reload keeps it
+local began, frames, solved, planned, settled
+local undrawn, said, strayed, replanned = 0, false, 0, nil
+local copied = 0 -- the engine's errors already recorded
+
+---------------------------------------------------------------- what is recorded
+local function Record(message)
+	NaviDB = NaviDB or {}
+	NaviDB.errors = NaviDB.errors or {}
+	local errors = NaviDB.errors
+	message = tostring(message):sub(1, MESSAGE_LENGTH)
+	if errors[#errors] == message then return end
+	errors[#errors + 1] = message
+	while #errors > ERRORS_KEPT do table.remove(errors, 1) end
+end
+Navi.Record = Record
+
+local function CopyEngineErrors()
+	while copied < #Engine.errors do
+		copied = copied + 1
+		Record(Engine.errors[copied])
+	end
+end
+
+local function Done(result)
+	if not report then return end
+	report.result, report.seconds = result, math.floor(GetTime() - began + 0.5)
+	report = nil
+end
+
+local function Legs()
+	if not report or settled then return end
+	local plan = Engine.Plan()
+	if not plan then return end
+	local modes = {}
+	for i, leg in ipairs(plan.legs) do modes[i] = leg.mode end
+	report.legs = table.concat(modes, " "):sub(1, 100)
+	settled = not Engine.Status()
+end
+
+local function Round(value, places)
+	local k = 10 ^ places
+	return math.floor(value * k + 0.5) / k
+end
+
+---------------------------------------------------------------- ending
+local function Try(label, fn, ...)
+	local ok, problem = pcall(fn, ...)
+	if not ok then Record(label .. ": " .. tostring(problem)) end
+end
+
+-- takes everything down and gives the waypoint back; each step runs whatever became of the others
+local function Stop(result)
+	Done(result)
+	running, fading, goal, applied = false, false, nil, nil
+	driver:SetScript("OnUpdate", nil)
+	Try("line", Line.SetPath)
+	Try("camera", Camera.Stop)
+	CopyEngineErrors()
+end
+
+-- An error anywhere ends the trip, once: nothing that failed is left running to fail again.
+function Navi.Fail(label, problem)
+	Record(label .. ": " .. tostring(problem))
+	if failing then return end
+	failing = true
+	Done("error")
+	Try("trip", Trip.Cancel)
+	Stop("error")
+	Try("text", Prompt.Hide)
+	failing = false
+end
+
+---------------------------------------------------------------- every frame of a trip
+-- the yards the player is off the line, when it can be drawn
+local function DrawLine(s, usable)
+	-- the new path goes in here, so that no frame is left between the old line and the new
+	if not fading and s.revision ~= applied then
+		Line.SetPath(s.path, s.revision)
+		applied = s.revision
+	end
+	if usable then
+		local map, x, y = Camera.Player()
+		if x then return Line.Draw(x, y, Engine.Feet(map, x, y), GetTime()) end
+	end
+	Line.Hide()
+end
+
+local function Watch(s, dt, off)
+	local status = Camera.status
+	if s.path and not fading and (status == "blocked" or status == "lost") then
+		undrawn = undrawn + dt
+		if undrawn >= CANNOT_AFTER and not said then
+			said = true
+			Prompt.Flash(CANNOT, CANNOT_FOR)
+		end
+	else
+		undrawn = 0
+	end
+	-- the engine looks for a walk left behind only every few seconds
+	if off and off > STRAY and s.path and not fading and not InCombatLockdown() then
+		strayed = strayed + dt
+		local now = GetTime()
+		if strayed >= STRAYED_FOR and (not replanned or now - replanned >= REPLAN_APART) then
+			replanned = now
+			Engine.Replan()
+		end
+	else
+		strayed = 0
+	end
+end
+
+local function Measure(s, usable, drawing)
+	local planning = Engine.PlanningTime()
+	local spent = planning - planned
+	planned = planning
+	if not report then return end
+	report.planMs = math.max(report.planMs, Round(spent, 2))
+	report.drawMs = math.max(report.drawMs, Round(drawing, 2))
+	if s.path then
+		frames = frames + 1
+		if usable then solved = solved + 1 end
+		report.frames, report.solved = frames, Round(solved / frames, 3)
+	end
+end
+
+local function Keep(s, dt, off, usable, drawing)
+	CopyEngineErrors()
+	Watch(s, dt, off)
+	Measure(s, usable, drawing)
+end
+
+local function Frame(_, dt)
+	local s = Trip.Snapshot()
+	local start = debugprofilestop()
+	local ok, usable = pcall(Camera.Update, dt)
+	if not ok then return Navi.Fail("camera", usable) end
+	local off
+	ok, off = pcall(DrawLine, s, usable)
+	if not ok then return Navi.Fail("line", off) end
+	local problem
+	ok, problem = pcall(Keep, s, dt, off, usable, debugprofilestop() - start)
+	if not ok then Navi.Fail("trip", problem) end
+end
+
+---------------------------------------------------------------- the trip
+local function Begin(to)
+	Done("replaced")
+	if fading then
+		fading = false
+		Line.SetPath()
+	end
+	goal, applied = to, nil
+	undrawn, said, strayed, replanned = 0, false, 0, nil
+	began, frames, solved, planned, settled = GetTime(), 0, 0, Engine.PlanningTime(), false
+	NaviDB = NaviDB or {}
+	report = { result = "walking", legs = "", seconds = 0, frames = 0, solved = 0, planMs = 0, drawMs = 0 }
+	NaviDB.report = report
+	Camera.Start()
+	running = true
+	driver:SetScript("OnUpdate", Frame)
+end
+
+local function Faded()
+	if fading then Stop("arrived") end
+end
+
+local ENDED = { idle = true, arrived = true, failed = true }
+
+local function Changed(s)
+	if s.text then Prompt.Show(s.text, s.sub) else Prompt.Hide() end
+	if s.text == CANNOT then said = true end
+	if not ENDED[s.state] then
+		if not running or s.goal ~= goal then Begin(s.goal) end
+		Legs()
+	elseif s.state == "arrived" then
+		if running then
+			Done("arrived")
+			fading = true
+			Line.FadeOut(Faded)
+		end
+	elseif s.state == "failed" then
+		Stop("failed")
+	elseif running and not fading then
+		-- idle follows arrival at once, while the line is still fading
+		Stop("cancelled")
+	end
+end
+
+Trip.OnChange(function(s)
+	local ok, problem = pcall(Changed, s)
+	if not ok then Navi.Fail("trip", problem) end
+end)
+
+---------------------------------------------------------------- the player
+SLASH_NAVI1 = "/navi"
+SlashCmdList.NAVI = function()
+	if Trip.Active() then return Trip.Cancel() end
+	print(INSTRUCTION)
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LOGOUT")
+events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_LOGOUT" then return CopyEngineErrors() end
+	NaviDB, NaviCharDB = NaviDB or {}, NaviCharDB or {}
+	Try("map", Map.Init)
+end)

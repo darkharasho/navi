@@ -593,10 +593,8 @@ local function waypointPin()
 	return p
 end
 
+-- the trip's own frames run the camera
 local function camera()
-	local driver = CreateFrame("Frame")
-	driver:SetScript("OnUpdate", function(_, dt) Camera.Update(dt) end)
-	Camera.Start()
 	run(0.5)
 	is(client.waypoint ~= nil, true, "the camera has placed its waypoint")
 end
@@ -631,12 +629,13 @@ case("a waypoint of the player's own is never hidden", function()
 	client.openMap()
 	client.step(5)
 	is(p:GetAlpha(), 1, "no trip")
+	Camera.Update = function() return false end -- it places no waypoint of its own
 	altClick(0.9, 0.5)
 	client.step(5)
 	is(p:GetAlpha(), 1, "a trip the camera has not started for")
 end)
 
-case("OpenMap's marker of the camera's waypoint is transparent too, and takes no shield", function()
+case("OpenMap's marker of the camera's waypoint is transparent too", function()
 	openMap()
 	local marker = pin(0.5, 0.5)
 	local saved = pin(0.6, 0.6, { map = 1430, x = 0.6, y = 0.6 })
@@ -645,12 +644,24 @@ case("OpenMap's marker of the camera's waypoint is transparent too, and takes no
 	camera()
 	is(marker:GetAlpha(), 0, "marker")
 	is(saved:GetAlpha(), 1, "the player's pin")
-	client.keys.alt = true
-	hover(marker)
-	is(Map.shield and Map.shield:IsShown() or false, false)
-	client.keys.alt = false
 	Trip.Cancel()
 	is(marker:GetAlpha(), 1, "restored")
+end)
+
+case("Alt-click on OpenMap's marker of the camera's waypoint goes to the spot under the cursor", function()
+	openMap()
+	local marker = pin(0.5, 0.5)
+	client.openMap()
+	altClick(0.9, 0.5)
+	camera()
+	local waypoint = C_Map.GetUserWaypoint()
+	client.keys.alt = true
+	hover(marker)
+	is(Map.shield and Map.shield:IsVisible() or false, true, "covered")
+	release()
+	client.keys.alt = false
+	goalIs(1, 5400, 800) -- the cursor's spot on zone 1430
+	is(C_Map.GetUserWaypoint(), waypoint, "the waypoint was left alone")
 end)
 
 case("OpenMap's marker is found on its own view in combat", function()

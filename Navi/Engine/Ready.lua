@@ -157,6 +157,18 @@ end
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 Engine.Usable = Usable
 
+-- Searches again now if the walk under way has been left, rather than at the engine's next timed look.
+function Engine.Replan()
+	if not ns.JourneyGoal() then return end
+	local flying = UnitOnTaxi("player")
+	ns.JourneySearch.Replan(ns.CurrentRide(), Usable(flying) and flying, false, false)
+end
+
+-- the milliseconds spent planning, in all
+function Engine.PlanningTime()
+	return ns.Path.work.cpu
+end
+
 function Engine.MapPoint(uiMapID, x, y)
 	local map, position = C_Map.GetWorldPosFromMapPos(uiMapID, CreateVector2D(x, y))
 	if not (Usable(map) and Usable(position)) then return end
