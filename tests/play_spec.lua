@@ -413,11 +413,17 @@ for _, broken in ipairs(BROKEN) do
 		is(Trip.Active(), false)
 		assert(calls >= 1 and calls <= 4, "called " .. calls .. " times")
 		is(handled, 0, "sent to the game's error window:")
-		local found = 0
+		-- once for each part that met it: the sign, the reminder and the minimap look at the engine too
+		local found, by = 0, {}
 		for _, message in ipairs(NaviDB.errors or {}) do
-			if message:find("broke " .. broken[1], 1, true) then found = found + 1 end
+			if message:find("broke " .. broken[1], 1, true) then
+				found = found + 1
+				local part = message:match("^%a+")
+				assert(not by[part], "recorded twice: " .. message)
+				by[part] = true
+			end
 		end
-		assert(found >= 1 and found <= 2, "recorded " .. found .. " times")
+		assert(found >= 1 and found <= 4, "recorded " .. found .. " times")
 		restored()
 		is(quads(), 0)
 		is(updating(), 0, "frames updating:")
