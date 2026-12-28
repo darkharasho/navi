@@ -133,6 +133,11 @@ function Camera.Body()
 	return view.pivot * CROWN, view.wide
 end
 
+-- the height the camera turns about, in yards over the feet, and how far down it looks
+function Camera.Pose()
+	return view.pivot, view.pitch
+end
+
 ---------------------------------------------------------------- solving
 -- one marker reading: what it stands on relative to the player's feet, where it was drawn, and what is taken as known
 local seen = { ax = 0, ay = 0, az = 0, sx = 0, sy = 0, yaw = 0, dist = 0, pivot = 0 }

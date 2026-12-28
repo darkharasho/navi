@@ -1143,6 +1143,9 @@ function Line.Draw(x, y, feet, now)
 				Prepare(segment, map, now)
 			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
+			if Navi.Jumps then
+				Navi.Watched(Navi.Jumps.See, path, segment, map, x, y, standing, feetSource, feetDoubt ~= nil, feet, now)
+			end
 			Stand(x, y)
 			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
 			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
