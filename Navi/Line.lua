@@ -21,15 +21,31 @@ Navi.Line = Line
 
 function Line.hidden() return false end
 
-local Camera = Navi.Camera
+local Camera, Terrain = Navi.Camera, Navi.Terrain
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 
+local FLOOR = 4 -- yards the terrain may be from the walking height and still be the ground walked on
+local STEEP = 1.5 -- yards a yard, more than can be walked up or down
+local WALKABLE = 1.2 -- yards a yard, the steepest slope that can
+local BLEND = 0.5 -- yards a yard, how fast the line leaves the terrain for the walking height and returns
+local FILL = 160 -- terrain heights looked up in a frame
+local LEAD = 30 -- yards past the end of the line that heights are kept ready
+local KEEP = 5 -- samples behind the player that heights start from
+local SIDE = 0.55 -- yards either side of the middle where the ground's slope across the line is taken
+local BY = 8 -- yards off the line within which the feet go by what it does there
+local MOST, EASE = 0.15, 4 -- yards the feet move in a frame at most, and a second while settling on a new height
+local LEFT = 10 -- yards between frames that are a jump, not a walk
+local AWAY = 0.5 -- seconds without a frame after which the feet start over
+
 ---------------------------------------------------------------- the path, a sample a yard
-local path -- arrays: map, x, y, z (false if unknown), arc (yards along), nx, ny (left), start and stop of its stretch
+-- arrays: map, x, y, z (the route's height, false if unknown), arc (yards along), nx, ny (left), start and stop of
+-- its stretch, leg (which of the route's straight lines it is on). Over terrain, ground holds the heights drawn at
+-- and on whether that is the terrain; they are worked out as the player nears, from sample lo to hi.
+local path
 local revision
 local progress -- index of the sample the player is at
 local absent -- the continent the path was found to have nothing on
@@ -67,6 +83,7 @@ local function Stretch(points, first, last, offset)
 	end
 	local z, length, map = Heights(points, along, first, last), along[last], points[first].map
 	local head, leg = #path.x + 1, first
+	local started -- the leg the newest sample is on
 	local count = floor(length)
 	if length - count > 1e-6 then count = count + 1 end
 	for i = 0, count do
@@ -77,6 +94,13 @@ local function Stretch(points, first, last, offset)
 		local t = span > 0 and (d - along[leg]) / span or 0
 		local height = z[leg] and z[leg] + (z[min(leg + 1, last)] - z[leg]) * t
 		Add(map, p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, height, offset + d)
+		if started ~= leg then
+			started = leg
+			local l, to = #path.legs + 1, min(leg + 1, last)
+			path.legs[l] = { first = #path.x, from = p, to = points[to], fromZ = z[leg], toZ = z[to] }
+		end
+		path.leg[#path.x] = #path.legs
+		path.legs[#path.legs].last = #path.x
 	end
 	local tail = #path.x
 	for i = head, tail do
@@ -95,7 +119,7 @@ local function Stretch(points, first, last, offset)
 end
 
 local function Resample(points)
-	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, start = {}, stop = {} }
+	path = { map = {}, x = {}, y = {}, z = {}, arc = {}, nx = {}, ny = {}, start = {}, stop = {}, leg = {}, legs = {} }
 	local first, offset = 1, 0
 	for i = 1, #points do
 		if i == #points or points[i + 1].map ~= points[i].map then
@@ -103,6 +127,123 @@ local function Resample(points)
 			first = i + 1
 		end
 	end
+end
+
+---------------------------------------------------------------- the ground
+local function Near(t, z) return not z or abs(t - z) <= FLOOR end
+
+-- whether both ends of a leg are on the terrain and it can be walked all the way between: then the whole leg is on
+-- the ground, however far the straight line between its ends runs over or under it
+local function Walked(leg, map)
+	local from, to = Terrain.Height(map, leg.from.x, leg.from.y), Terrain.Height(map, leg.to.x, leg.to.y)
+	if not (from and to and leg.fromZ and Near(from, leg.fromZ) and Near(to, leg.toZ)) then return false end
+	local t, last = path.terrain, from
+	for i = leg.first, leg.last do
+		if not t[i] or abs(t[i] - last) > STEEP then return false end
+		last = t[i]
+	end
+	return abs(to - last) <= STEEP
+end
+
+-- how the terrain rises to the line's left, a yard: the ribbon leans with it
+local function Across(i, map)
+	local x, y, nx, ny = path.x[i], path.y[i], path.nx[i] * SIDE, path.ny[i] * SIDE
+	local left, right = Terrain.Height(map, x + nx, y + ny), Terrain.Height(map, x - nx, y - ny)
+	if not (left and right) then return 0 end
+	return max(-1, min(1, (left - right) / (2 * SIDE)))
+end
+
+local function Level(leg)
+	local ground, on, z, t = path.ground, path.on, path.z, path.terrain
+	local walked = Walked(leg, path.map[leg.first])
+	for i = leg.first, leg.last do
+		local before = i > path.lo and i > path.start[i] and ground[i - 1] or nil
+		on[i] = t[i] and (walked or Near(t[i], z[i])) and true or false
+		path.across[i] = on[i] and Across(i, path.map[i]) or 0
+		if on[i] then
+			ground[i] = t[i]
+			-- coming back to the terrain: the samples before climb to meet it
+			local short = before and not on[i - 1] and t[i] - before or 0
+			local k, lift = i - 1, abs(short) - BLEND
+			while lift > 0 and k >= path.lo and k >= path.start[i] and not on[k] and ground[k] do
+				ground[k] = ground[k] + (short > 0 and lift or -lift)
+				k, lift = k - 1, lift - BLEND
+			end
+		elseif z[i] then
+			local height = z[i]
+			if before then
+				local off = before - (z[i - 1] or before)
+				height = height + (off > 0 and max(0, off - BLEND) or min(0, off + BLEND))
+				height = max(before - STEEP, min(before + STEEP, height))
+			end
+			ground[i] = height
+		else
+			ground[i] = before or false
+		end
+	end
+end
+
+-- works the heights out from a little behind the player to past the end of the line, a few each frame
+local function Prepare(segment, map)
+	local first = max(path.start[segment], segment - KEEP)
+	if not path.lo or segment < path.lo or first > path.hi + 1 then
+		path.lo = path.legs[path.leg[first]].first
+		path.hi, path.filled = path.lo - 1, path.lo - 1
+	end
+	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stop[segment], FILL
+	while path.hi < last and (path.hi < segment or path.arc[path.hi] < need) do
+		local leg = path.legs[path.leg[path.hi + 1]]
+		while path.filled < leg.last and budget > 0 do
+			local i = path.filled + 1
+			path.terrain[i] = Terrain.Height(map, path.x[i], path.y[i]) or false
+			path.filled, budget = i, budget - 1
+		end
+		if path.filled < leg.last then return end
+		Level(leg)
+		path.hi = leg.last
+	end
+end
+
+-- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
+-- the terrain where that is the same floor, else go by the line or the walking map, and never step.
+local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff
+
+local function Feet(map, x, y, walk, segment, fraction, distance, now)
+	local terrain = Terrain and Terrain.Height(map, x, y)
+	local heights = path.ground or path.z
+	local line, on = nil, false
+	if not path.ground or (path.hi and segment >= path.lo and segment <= path.hi) then
+		local a = heights[segment]
+		local b = segment < path.stop[segment] and (not path.ground or segment < path.hi) and heights[segment + 1]
+		line = a and (b and a + (b - a) * fraction or a) or nil
+		on = b and terrain and distance <= BY and path.on[segment] and path.on[segment + 1]
+			and abs(terrain - line) <= FLOOR + distance -- a slope may part them, a bridge more than that
+	end
+	local target, source
+	-- where the walking map does not know the floor, the route's height stands in for it
+	if terrain and (on or Near(terrain, walk or line)) then
+		target, source = terrain, "terrain"
+	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR) then
+		target, source = line, "line"
+	else
+		target, source = walk or line, "walk"
+	end
+	if not target then return 0 end
+
+	local off = 0
+	local moved = feetMap == map and sqrt((x - feetX) ^ 2 + (y - feetY) ^ 2)
+	if moved and moved <= LEFT and now >= feetTime and now - feetTime <= AWAY then
+		off = feetOff
+		local change = target - feetTarget
+		-- only ground that can be walked moves the feet fast, and only as fast as they cross it
+		if source ~= feetSource or abs(change) > max(MOST, source == "terrain" and WALKABLE * moved or 0) then
+			off, change = off - change, 0
+		end
+		local settle = min(EASE * (now - feetTime), max(MOST - abs(change), 0))
+		off = off > 0 and max(0, off - settle) or min(0, off + settle)
+	end
+	feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
+	return target + off
 end
 
 ---------------------------------------------------------------- quads
@@ -141,9 +282,12 @@ local function Section(s, i, t, feet)
 	local j = t > 0 and i + 1 or i
 	local x, y = path.x[i] + (path.x[j] - path.x[i]) * t, path.y[i] + (path.y[j] - path.y[i]) * t
 	local nx, ny = path.nx[i] + (path.nx[j] - path.nx[i]) * t, path.ny[i] + (path.ny[j] - path.ny[i]) * t
-	local z = path.z[i] and path.z[i] + (path.z[j] - path.z[i]) * t - feet or 0
+	local heights = path.ground or path.z
+	local z = heights[i] and heights[i] + (heights[j] - heights[i]) * t - feet or 0
+	local across = path.across
+	local lean = across and across[i] and across[i] + ((across[j] or across[i]) - across[i]) * t or 0
 	local r, u, d = Camera.View(x, y, z)
-	local lr, lu, ld = Camera.View(x + nx, y + ny, z)
+	local lr, lu, ld = Camera.View(x + nx, y + ny, z + lean)
 	s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8] = r, u, d, lr - r, lu - u, ld - d, nx, ny
 end
 
@@ -275,15 +419,13 @@ local function Nearest(i, x, y)
 end
 
 local function Ribbon(segment, fraction, feet, now)
+	Line.feet = feet -- the height the line is drawn from
 	local arc, last = path.arc, path.stop[segment]
 	local at = arc[segment]
 	if fraction > 0 then at = at + fraction * (arc[segment + 1] - at) end
 	local from, to = at + START, min(arc[last], at + REACH)
-	if not feet then
-		local z = path.z[segment]
-		if z and fraction > 0 then z = z + (path.z[segment + 1] - z) * fraction end
-		feet = z or 0
-	end
+	local heights = path.ground or path.z
+	if path.ground then last = min(last, path.hi or 0) end
 
 	local i = segment
 	while i < last and arc[i + 1] <= from do i = i + 1 end
@@ -304,7 +446,7 @@ local function Ribbon(segment, fraction, feet, now)
 			local mid, t = (a + b) / 2, (ta + tb) / 2
 			local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
 			local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
-			local z = path.z[i] and path.z[i] + (path.z[i + 1] - path.z[i]) * t or feet
+			local z = heights[i] and heights[i] + (heights[i + 1] - heights[i]) * t or feet
 			-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
 			local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
 			if not twisted and not Line.hidden(x, y, z) then
@@ -339,7 +481,11 @@ function Line.Draw(x, y, feet, now)
 		end
 		width, height = Camera.overlay:GetWidth(), Camera.overlay:GetHeight()
 		if (feet == nil or Usable(feet)) and Usable(width) and Usable(height) then
-			Ribbon(segment, fraction, feet, now)
+			if Terrain and Terrain.Has(map) then
+				if not path.ground then path.ground, path.on, path.terrain, path.across = {}, {}, {}, {} end
+				Prepare(segment, map)
+			end
+			Ribbon(segment, fraction, Feet(map, x, y, feet, segment, fraction, distance, now), now)
 		end
 	end
 	HideFrom(used + 1)
