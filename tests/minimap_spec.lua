@@ -36,6 +36,7 @@ local function start()
 	Engine.Status = function() return false end
 	Engine.Replan = function() end
 	Engine.Riding = function() end
+	script.send = function(reason) listener(reason or "times") end
 	script.report = function(reason)
 		listener(reason or "times")
 		client.step(2)
@@ -257,6 +258,42 @@ case("a new path is drawn, not the old one's place along it", function()
 	matches(leg.walkPoints, "replanned")
 end)
 
+case("a path that crosses itself is followed through the crossing", function()
+	-- north, round a loop, and west back across the first stretch at north 30
+	local corners = { { 0, 0 }, { 60, 0 }, { 60, -30 }, { 30, -30 }, { 30, 40 } }
+	go({ walk(corners) })
+	local function check(north, west, from, what)
+		client.player.x, client.player.y = X + north, Y + west
+		run(0.1)
+		local ahead = { { north, west } }
+		for i = from, #corners do ahead[#ahead + 1] = corners[i] end
+		matches(points(ahead), what)
+	end
+	for north = 4, 56, 4 do check(north, 0, 2, "first time through, north " .. north) end
+	for west = -4, -28, -4 do check(60, west, 3, "top, west " .. west) end
+	for north = 56, 34, -4 do check(north, -30, 4, "coming back, north " .. north) end
+	for west = -28, 36, 4 do check(30, west, 5, "across, west " .. west) end
+end)
+
+case("after a replan that starts behind the player, no frame draws back to the start", function()
+	go({ walk({ { 0, 0 }, { 200, 0 } }) })
+	client.player.x = X + 80
+	run(0.2)
+	local before = Trip.Snapshot().revision
+	script.legs = { walk({ { 60, 0 }, { 80, 0 }, { 80, -50 } }) }
+	script.send("route")
+	local frames = 0
+	for _ = 1, 30 do
+		client.step(1)
+		for _, s in ipairs(lines()) do
+			assert(min(s[2], s[4]) >= -1e-6, "frame " .. frames .. " draws behind the player, to " .. min(s[2], s[4]))
+		end
+		frames = frames + 1
+	end
+	assert(Trip.Snapshot().revision > before, "no new path")
+	matches(points({ { 80, 0 }, { 80, -50 } }), "replanned")
+end)
+
 case("another continent's part is left out", function()
 	local leg = walk({ { 0, 0 }, { 30, 0 }, { 30, 30, 1 }, { 60, 30, 1 } })
 	go({ leg })
@@ -304,6 +341,37 @@ end
 local function here(what)
 	assert(#lines() > 0 and Small.goal.rim:IsShown(), what .. ": not drawn")
 end
+
+case("an error drawing the minimap turns only it off, for that trip", function()
+	go({ walk({ { 0, 0 }, { 50, 0 } }) })
+	local radius = C_Minimap.GetViewRadius
+	C_Minimap.GetViewRadius = function() error("boom") end
+	client.player.x = X + 1
+	run(0.5)
+	assert(Trip.Active(), "the trip ended")
+	gone("broken")
+	assert(not Small.frame:GetScript("OnUpdate"), "still running")
+	assert(#NaviDB.errors == 1 and NaviDB.errors[1]:match("^minimap: .*boom"), tostring(NaviDB.errors[1]))
+	local quads = 0
+	for _, frame in ipairs(client.frames) do
+		if frame.parent == Navi.Camera.overlay then
+			for _, t in ipairs(frame.textures or {}) do
+				if t.shown then quads = quads + 1 end
+			end
+		end
+	end
+	assert(quads > 0, "the ground line went too")
+	C_Minimap.GetViewRadius = radius
+	script.report()
+	Navi.Settings.Set("minimap", false)
+	Navi.Settings.Set("minimap", true)
+	run(0.5)
+	gone("same trip")
+	Trip.Cancel()
+	go({ walk({ { 0, 0 }, { 50, 0 } }) })
+	here("the next trip")
+	NaviDB.errors = nil
+end)
 
 case("everything goes on cancel and on arrival, and comes back with a new trip", function()
 	gone("no trip")

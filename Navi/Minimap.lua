@@ -163,6 +163,22 @@ local function Onward(i, far)
 	return low
 end
 
+-- yards along the path to its place nearest the player, for the moments a new path is not yet the ground line's
+local function NearestPlace(path, map)
+	local at, least = 0, math.huge
+	for i = 2, #path do
+		local p, q = path[i - 1], path[i]
+		if p.map == map and q.map == map then
+			local dx, dy = q.x - p.x, q.y - p.y
+			local span = dx * dx + dy * dy
+			local t = span > 0 and max(0, min(1, ((px - p.x) * dx + (py - p.y) * dy) / span)) or 0
+			local off = (p.x + t * dx - px) ^ 2 + (p.y + t * dy - py) ^ 2
+			if off < least then at, least = along[i - 1] + t * (along[i] - along[i - 1]), off end
+		end
+	end
+	return at
+end
+
 -- the walk from `at` yards along it, the first piece starting at the player
 local function Walk(path, map, at, reach)
 	local started = false
@@ -236,7 +252,9 @@ local function Draw()
 		return Clear()
 	end
 	local shape = GetMinimapShape and GetMinimapShape() == "SQUARE" or false
-	local at = s.path and Line.At(x, y, GetTime(), s.revision) or 0
+	if s.path and s.path ~= measured then Measure(s.path) end
+	px, py = x, y
+	local at = s.path and (Line.At(x, y, GetTime(), s.revision) or NearestPlace(s.path, map)) or 0
 	local goal, stop = s.goal, s.state ~= "planning" and Stop() or nil
 	local stopMap, stopX, stopY = stop and stop.map, stop and stop.x, stop and stop.y
 	local blue = Line.BLUE
@@ -252,13 +270,12 @@ local function Draw()
 	drawn.path, drawn.goal, drawn.stopMap, drawn.stopX, drawn.stopY = s.path, goal, stopMap, stopX, stopY
 	drawn.r, drawn.g, drawn.b = r, g, b
 
-	px, py, turnCos, turnSin, square = x, y, cos(facing), sin(facing), shape
+	turnCos, turnSin, square = cos(facing), sin(facing), shape
 	halfW, halfH = width / 2, height / 2
 	scale.x, scale.y = halfW / radius, halfH / radius
 
 	used = 0
 	if s.path then
-		if s.path ~= measured then Measure(s.path) end
 		-- a square face shows further into its corners than the view's radius
 		Walk(s.path, map, at, radius * 1.5)
 	end
@@ -268,17 +285,35 @@ local function Draw()
 	Mark(stopDot, map, stopMap, stopX, stopY)
 end
 
+local broken -- the goal of a trip whose drawing here went wrong
+
+-- only the minimap's route is given up, until the next trip
+local function GiveUp(problem)
+	Navi.Record("minimap: " .. tostring(problem))
+	broken = Trip.Snapshot().goal
+	frame:SetScript("OnUpdate", nil)
+	-- whatever the failed drawing had got as far as showing
+	for _, pool in ipairs({ edges, cores }) do
+		for _, line in ipairs(pool) do line:Hide() end
+	end
+	shown = 0
+	HideDot(goalDot)
+	HideDot(stopDot)
+	drawn.path, drawn.x = nil, nil
+end
+
 local function OnUpdate(_, elapsed)
 	since = since + elapsed
 	if since < EVERY - 1e-6 then return end
 	since = 0
 	local ok, problem = pcall(Draw)
-	if not ok then Navi.Fail("minimap", problem) end
+	if not ok then GiveUp(problem) end
 end
 
 -- takes the drawing up or down with the trip and the player's switch
 function Small.Refresh()
-	if Navi.Settings.Get("minimap") and DRAWN[Trip.Snapshot().state] then
+	local s = Trip.Snapshot()
+	if Navi.Settings.Get("minimap") and DRAWN[s.state] and s.goal ~= broken then
 		since = EVERY -- drawn on the next frame
 		frame:SetScript("OnUpdate", OnUpdate)
 	else
