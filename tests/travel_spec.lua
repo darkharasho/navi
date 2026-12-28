@@ -7,6 +7,7 @@ local RUN = 7
 
 local client, Navi, ns, Engine, Trip, Camera, Flights
 local told, flashes, taken, chosen, printed
+local disk -- the saved files: as the last logout or /reload wrote them
 
 local function is(got, want, message)
 	if got ~= want then
@@ -41,6 +42,7 @@ end
 -- saved: what the client has on disk; before: run between loading the client and logging in
 local function start(saved, before)
 	client = dofile("tests/client.lua")
+	disk, taken = saved or {}, {}
 	OpenMapAPI, OpenMapCharDB, Questie, TaxiFrame = nil, nil, nil, nil
 	if saved then
 		NaviDB, NaviCharDB = copy(saved.NaviDB), copy(saved.NaviCharDB)
@@ -50,6 +52,14 @@ local function start(saved, before)
 	Navi = client.login()
 	ns, Engine, Trip, Camera, Flights = NaviPathData.ns, Navi.Engine, Navi.Trip, Navi.Camera, Navi.Flights
 	client.useZones(ns.Zones)
+	-- a flight may only be bought with a proven plan and nothing being searched
+	client.onTake = function(slot)
+		local plan = Engine.Plan()
+		if Engine.Goal() then
+			assert(plan and not plan.provisional and not Engine.Status(), "bought on an unproven plan")
+		end
+		taken[#taken + 1] = slot
+	end
 	told, flashes = {}, {}
 	Trip.OnChange(record)
 	local flash = Navi.Prompt.Flash
@@ -254,7 +264,7 @@ case("what an old OpenMap saved, unlearned points and all, is left out", functio
 	start()
 	OpenMapCharDB = openMap()
 	OpenMapCharDB.worldmap.flightsKnownV = nil
-	is(Flights.Import(), 2, "no version:")
+	is(Flights.Import(), 0, "no version:")
 	start()
 	OpenMapCharDB = openMap()
 	OpenMapCharDB.worldmap.flightsKnownV = 1
@@ -305,7 +315,6 @@ local function flightMap(slots)
 	function GetTaxiMapID() return 1414 end
 	function GetNumRoutes() return 0 end
 	function DrawOneHopLines() end
-	function TakeTaxiNode(slot) taken[#taken + 1] = slot end
 	local STATE = { CURRENT = 0, REACHABLE = 1, DISTANT = 2 }
 	C_TaxiMap.GetAllTaxiNodes = function()
 		local nodes = {}
@@ -349,7 +358,6 @@ end
 
 local function flightTrip()
 	start()
-	taken = {}
 	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
 	atAstranaar()
 	until_(120, function()
@@ -403,7 +411,6 @@ end)
 
 case("no trip, or a trip given up: nothing is chosen", function()
 	start()
-	taken = {}
 	gossip()
 	openFlightMap(AT_ASTRANAAR)
 	is(#chosen + #taken, 0)
@@ -416,7 +423,6 @@ end)
 
 case("next leg not a flight: nothing is chosen", function()
 	start()
-	taken = {}
 	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
 	begin(STORMWIND, GOLDSHIRE)
 	routed()
@@ -425,9 +431,152 @@ case("next leg not a flight: nothing is chosen", function()
 	is(#chosen + #taken, 0)
 end)
 
+-- The one rule about money: a flight is bought only with a trip under way, a proven plan with nothing being searched,
+-- the flight next, and Shift not held at any point of the visit. Both kinds of flight master.
+local function talk(kind)
+	client.npc = "flightmaster"
+	if kind == "gossip" then
+		gossip()
+		client.fire("GOSSIP_CLOSED", false)
+	end
+	openFlightMap(AT_ASTRANAAR)
+end
+
+local function again()
+	client.fire("TAXI_NODE_STATUS_CHANGED")
+	client.fire("TAXIMAP_OPENED", 0)
+	run(3)
+end
+
+local function shift(down) client.key("shift", down) end
+
+for _, kind in ipairs({ "gossip", "direct" }) do
+	case("Shift at the " .. kind .. " flight master's opening, then let go: never bought that visit", function()
+		flightTrip()
+		shift(true)
+		talk(kind)
+		shift(false)
+		run(2)
+		again()
+		is(#taken, 0, "bought after a Shift click:")
+		closeFlightMap()
+		run(2)
+		talk(kind)
+		run(1)
+		is(#taken, 1, "the next visit:")
+	end)
+
+	case("Shift let go just before the " .. kind .. " flight map shows: not bought", function()
+		flightTrip()
+		shift(true)
+		run(0.2)
+		shift(false)
+		run(0.2)
+		talk(kind)
+		run(2)
+		again()
+		is(#taken, 0)
+	end)
+
+	case("Shift pressed while the " .. kind .. " flight map is open, before the plan is proven: not bought", function()
+		start()
+		for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+		atAstranaar()
+		talk(kind)
+		shift(true)
+		run(0.2)
+		shift(false)
+		run(60)
+		is(#taken, 0)
+	end)
+
+	case("a " .. kind .. " flight map opened before the plan is proven: bought once it is, and once", function()
+		start()
+		for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+		atAstranaar()
+		talk(kind)
+		is(#taken, 0, "at once:")
+		again()
+		until_(60, function() return #taken > 0 end, "the flight")
+		again()
+		is(#taken, 1)
+	end)
+
+	case("a " .. kind .. " flight map closed, or its trip given up, before the proof: nothing bought", function()
+		for _, how in ipairs({ "closed", "given up" }) do
+			start()
+			for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+			atAstranaar()
+			talk(kind)
+			if how == "closed" then closeFlightMap() else Trip.Cancel() end
+			run(60)
+			client.fire("TAXI_NODE_STATUS_CHANGED")
+			is(#taken, 0, how .. ":")
+		end
+	end)
+end
+
+case("a flight map opened on the first plan with the flight in it: not bought until that is proven", function()
+	start()
+	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+	atAstranaar()
+	for _ = 1, 60 * 60 do
+		if modes():find("flight") then break end
+		client.step(1)
+	end
+	assert(Engine.Status(), "proven already: the spec needs the plan before the proof")
+	openFlightMap(AT_ASTRANAAR) -- onTake fails a flight bought now
+	again()
+	until_(60, function() return #taken > 0 end, "the flight")
+	is(#taken, 1)
+end)
+
+case("Shift tapped between the gossip and a slow flight map: not bought", function()
+	flightTrip()
+	client.npc = "flightmaster"
+	gossip()
+	shift(true)
+	shift(false)
+	client.fire("GOSSIP_CLOSED", false)
+	run(3)
+	openFlightMap(AT_ASTRANAAR)
+	run(1)
+	again()
+	is(#taken, 0)
+end)
+
+case("a Shift-click on someone else does not stop the next flight master", function()
+	flightTrip()
+	client.npc = "innkeeper"
+	shift(true)
+	gossip()
+	shift(false)
+	client.fire("GOSSIP_CLOSED", false)
+	run(5)
+	client.npc = "flightmaster"
+	openFlightMap(AT_ASTRANAAR)
+	run(1)
+	is(#taken, 1)
+end)
+
+case("a flight you pick yourself is named as the client tells it, and otherwise only as flying", function()
+	local leg = flightTrip()
+	client.taxi = true
+	run(1)
+	is(snap().text, "Flying", "nothing told:")
+	client.taxi = false
+	run(3)
+	openFlightMap(AT_ASTRANAAR)
+	closeFlightMap()
+	TakeTaxiNode(slotOf(64))
+	client.taxi = true
+	run(1)
+	is(snap().text, "Flying to " .. ns.TaxiNodes[64].name:match("^[^,]*"))
+	assert(leg.to.id ~= 64)
+end)
+
 case("opening a flight map learns the points, plans again with them, and ends the asking", function()
 	start()
-	taken = {}
 	atAstranaar()
 	routed()
 	until_(120, function() return asked() == 1 end, "the asking")
@@ -560,8 +709,8 @@ case("getting off early: the trip is planned again from there", function()
 	assert(snap().state ~= "riding", "sailing again")
 end)
 
-case("walking and then stopping on a pier beside the lane is not boarding", function()
-	toDock()
+-- six runs up and down a stretch of the boat's own path, stopping at each end
+local function pierLaps()
 	local leg = legNow()
 	local route = ns.Routes[leg.route]
 	sight(leg, 100)
@@ -580,6 +729,23 @@ case("walking and then stopping on a pier beside the lane is not boarding", func
 		run(3)
 	end
 	neverSaid("riding")
+end
+
+case("walking and then stopping on a pier beside the lane is not boarding", function()
+	toDock()
+	pierLaps()
+end)
+
+case("a speed the game withholds: running beside the lane is not boarding, and the boat still is", function()
+	toDock()
+	client.secret("speed")
+	local dock = legNow().from
+	pierLaps()
+	place(dock.map, dock.x, dock.y)
+	until_(30, function() return legNow().mode == "boat" end, "the boat again")
+	local carry = board()
+	carry(30000)
+	is(snap().text, "Sailing to Menethil Harbor")
 end)
 
 case("a zeppelin says it is flying, and the trip does not flicker back to walking after it", function()
@@ -689,19 +855,9 @@ local function restored()
 	is(client.tracked, true, "tracked:")
 end
 
--- /reload: saved data is written, the addon starts again, and the game keeps its waypoint, clock and player
-local function reload(crash)
+local function restart()
 	local was = client
-	local saved
-	local function keep()
-		saved = copy({ NaviDB = NaviDB, NaviCharDB = NaviCharDB, NaviEngineDB = NaviEngineDB,
-			NaviEngineCharDB = NaviEngineCharDB })
-	end
-	if not crash then
-		client.fire("PLAYER_LOGOUT")
-	end
-	keep()
-	start(saved, function()
+	start(disk, function()
 		client.clock = was.clock
 		client.player, client.camera = was.player, was.camera
 		client.waypoint, client.tracked = was.waypoint, was.tracked
@@ -709,6 +865,18 @@ local function reload(crash)
 		client.faction, client.race, client.raceID = was.faction, was.race, was.raceID
 	end)
 end
+
+-- /reload or a logout and login: the saved files are written, the addon starts again, and the game keeps its
+-- waypoint, clock and player
+local function reload()
+	client.fire("PLAYER_LOGOUT")
+	disk = copy({ NaviDB = NaviDB, NaviCharDB = NaviCharDB, NaviEngineDB = NaviEngineDB,
+		NaviEngineCharDB = NaviEngineCharDB })
+	restart()
+end
+
+-- a crash or disconnect: nothing is written, so what comes back is what the last logout wrote
+local function crash() restart() end
 
 case("reload while walking: same goal, the line, the marker, and /navi still cancels", function()
 	start()
@@ -771,6 +939,83 @@ case("reload with no waypoint of your own leaves none behind", function()
 	is(C_Map.HasUserWaypoint(), false, "Navi's pin after the cancel:")
 end)
 
+local function ownAt(x, y)
+	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(1429, x, y))
+	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+end
+
+local function at_(x, y, message)
+	local point = C_Map.GetUserWaypoint()
+	assert(point, message .. ": no waypoint")
+	is(("%.3f %.3f"):format(point.position.x, point.position.y), ("%.3f %.3f"):format(x, y), message)
+end
+
+local function tripWithPin()
+	begin(STORMWIND, GOLDSHIRE)
+	routed()
+	until_(20, function() return Camera.Owns() end, "Navi's pin")
+end
+
+case("logout mid-trip, then a crash: the waypoint you set since is not overwritten", function()
+	start()
+	ownWaypoint()
+	tripWithPin()
+	reload()
+	Trip.Cancel() -- before the engine brings the trip back
+	ownAt(0.6, 0.6)
+	crash()
+	at_(0.6, 0.6, "yours")
+end)
+
+case("a crash mid-trip: Navi's pin is never taken for your waypoint", function()
+	start()
+	reload() -- a saved file from before the trip
+	tripWithPin()
+	crash()
+	is(C_Map.HasUserWaypoint(), false, "Navi's pin left behind:")
+end)
+
+case("a logout, then a crash in the trip it resumed: your waypoint comes back, not Navi's later pin", function()
+	start()
+	ownWaypoint()
+	tripWithPin()
+	reload()
+	until_(20, function() return Camera.Owns() and snap().path ~= nil end, "Navi's pin again")
+	walkPath(150)
+	crash()
+	restored()
+	until_(20, function() return Camera.Owns() end, "Navi's pin once more")
+	Trip.Cancel()
+	run(1)
+	restored()
+end)
+
+case("no waypoint of your own: a logout and then a crash leave none", function()
+	start()
+	tripWithPin()
+	reload()
+	until_(20, function() return Camera.Owns() and snap().path ~= nil end, "Navi's pin again")
+	walkPath(150)
+	crash()
+	is(C_Map.HasUserWaypoint(), false)
+	until_(20, function() return Camera.Owns() end, "Navi's pin once more")
+	Trip.Cancel()
+	run(1)
+	is(C_Map.HasUserWaypoint(), false, "after the cancel:")
+end)
+
+case("a restart that fails is noted, and the trip is still planned", function()
+	start()
+	begin(STORMWIND, GOLDSHIRE)
+	routed()
+	local clear = ns.ClearJourney
+	ns.ClearJourney = function() error("boom") end
+	Engine.Restart()
+	ns.ClearJourney = clear
+	assert(table.concat(Engine.errors, "\n"):find("boom"), "not noted: " .. table.concat(Engine.errors, "\n"))
+	until_(30, function() return snap().path ~= nil end, "the line")
+end)
+
 case("a cancelled trip does not come back after a reload", function()
 	start()
 	begin(STORMWIND, GOLDSHIRE)
@@ -812,9 +1057,24 @@ case("reload on a boat: the riding words first, then the landing and the rest of
 	neverSaid("failed")
 end)
 
+case("two reloads in quick succession on a boat: still aboard", function()
+	toDock()
+	local carry = board()
+	carry(70000)
+	reload()
+	run(0.5)
+	reload()
+	told = {}
+	until_(20, function() return Trip.Active() end, "the trip back")
+	until_(2, function() return #told > 0 end, "words")
+	is(told[1], "riding: Sailing to Menethil Harbor")
+end)
+
 case("reload on a flight: the riding words first, then the line on landing", function()
 	local leg = flightTrip()
 	local goal = Engine.Goal()
+	openFlightMap(AT_ASTRANAAR)
+	closeFlightMap()
 	client.taxi = true
 	local a, b = ns.TaxiNodes[28], ns.TaxiNodes[leg.to.id]
 	local function fly(t) place(1, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) end

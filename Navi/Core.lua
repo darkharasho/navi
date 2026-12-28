@@ -247,7 +247,9 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGOUT" then
 		-- the waypoint set now is ours, and would be taken for the player's after a reload
 		NaviCharDB = NaviCharDB or {}
-		NaviCharDB.waypoint, NaviCharDB.ride = Camera.Saved(), Trip.Saved()
+		NaviCharDB.waypoint = Camera.Saved()
+		-- with no trip yet, what was kept is still waiting for the engine to bring its trip back
+		if Trip.Active() then NaviCharDB.ride = Trip.Saved() end
 		return CopyEngineErrors()
 	end
 	NaviDB, NaviCharDB = NaviDB or {}, NaviCharDB or {}
@@ -255,7 +257,7 @@ events:SetScript("OnEvent", function(_, event)
 		-- before any trip starts the camera again, which would save what it finds
 		local saved = NaviCharDB.waypoint
 		NaviCharDB.waypoint = nil
-		if saved then Try("waypoint", Camera.Restore, saved) end
+		Try("waypoint", Camera.Restore, saved)
 		return
 	end
 	Try("flights", Flights.Import)

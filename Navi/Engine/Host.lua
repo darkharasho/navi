@@ -14,6 +14,7 @@ local function Record(label, message)
 	local errors = Engine.errors
 	if #errors < ERRORS_KEPT then errors[#errors + 1] = label .. ": " .. tostring(message) end
 end
+Engine.Record = Record
 
 local function Checked(label, ok, ...)
 	if not ok then Record(label, (...)) end

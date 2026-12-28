@@ -298,6 +298,7 @@ case("on the flight or boat", function()
 	local legs = toFlight(10)
 	script.index = 2
 	go(legs)
+	Navi.Ride.Bound("Crossroads") -- the client told where, as the flight was bought
 	taxiing = true
 	run(1.1)
 	shows("riding", "Flying to Crossroads")

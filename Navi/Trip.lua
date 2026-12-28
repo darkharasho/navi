@@ -205,7 +205,8 @@ local function Look()
 	-- no walking line is drawn from a transport, whatever the engine makes of where you are
 	if ride then
 		lost, fighting = nil, nil
-		return "riding", nil, ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
+		local text = ride.place and ("%s to %s"):format(UNDER_WAY[ride.mode], ride.place)
+		return "riding", nil, text or UNDER_WAY[ride.mode]
 	end
 	if landing then return "planning" end
 	if fighting then
@@ -356,6 +357,7 @@ end
 
 function Trip.Cancel()
 	local was = active
+	if NaviCharDB then NaviCharDB.ride = nil end -- a ride kept for a trip not yet brought back
 	Stop()
 	if was then Engine.Clear() end
 	Idle()

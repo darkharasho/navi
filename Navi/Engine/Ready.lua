@@ -10,7 +10,7 @@ ns.Path.budget = 2
 
 local CHOICES = {
 	journey = true,
-	autoTaxi = false, -- Flights.lua turns it on while there is a trip
+	autoTaxi = false, -- the gossip line only; Flights.lua turns it on while there is a trip
 	arrivalDistance = 8,
 	offPathTolerance = 15,
 	taxiRoute = false, -- no line on the flight map
@@ -138,7 +138,7 @@ function Engine.Restart()
 	restarting = true
 	local ok, problem = pcall(ns.ClearJourney)
 	restarting = false
-	if not ok then Record("restart", problem) end
+	if not ok then Engine.Record("restart", problem) end
 	ns.StartJourney(goal)
 end
 
@@ -225,6 +225,37 @@ end
 
 function Engine.AutoTaxi(on)
 	ns.db.autoTaxi = on
+end
+
+-- A flight costs money, so upstream is never told where to fly: the flight is bought here and nowhere else.
+local destinationAt = ns.TaxiDestination
+function ns.TaxiDestination() return nil end
+
+-- Buys the trip's flight at the open flight map, if the plan is proven, nothing is being searched and the next leg is
+-- that flight. True once bought. Who may ask, and when, is Flights.lua's business.
+function Engine.TakeFlight()
+	local plan, index = ns.JourneyPlan()
+	if not plan or plan.provisional then return end
+	local pending, _, _, loading, _, replanning = ns.JourneyStatus()
+	if pending or loading or replanning then return end
+	local uiMap = GetTaxiMapID and GetTaxiMapID()
+	local nodes = uiMap and C_TaxiMap.GetAllTaxiNodes(uiMap) or {}
+	local origin
+	for _, node in ipairs(nodes) do
+		if node.state == Enum.FlightPathState.Current then
+			if origin or not node.slotIndex or TaxiNodeGetType(node.slotIndex) ~= "CURRENT" then return end
+			origin = node.nodeID
+		end
+	end
+	local destination = origin and destinationAt({ plan.legs[index], plan.legs[index + 1] }, origin)
+	for _, node in ipairs(nodes) do
+		local slot = node.slotIndex
+		if destination and node.nodeID == destination and node.state == Enum.FlightPathState.Reachable
+			and slot and slot >= 1 and slot <= NumTaxiNodes() and TaxiNodeGetType(slot) == "REACHABLE" then
+			TakeTaxiNode(slot)
+			return true
+		end
+	end
 end
 
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end

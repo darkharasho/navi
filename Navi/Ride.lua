@@ -23,6 +23,8 @@ local planned, plannedAt -- the next ride the plan had
 local last -- where you were at the last look
 local carried, still, off = 0, 0, 0
 local ended, endedAt
+local bound, boundAt -- where the flight just bought goes
+local BOUND = 30 -- seconds it takes at most to be in the air, so that a flight nobody bought borrows no name
 
 local function Spot(point)
 	return { map = point.map, x = point.x, y = point.y }
@@ -45,12 +47,12 @@ local function Look()
 	local map, x, y = Engine.Position()
 	if not map then return end
 	local own = GetUnitSpeed("player")
-	own = Usable(own) and own or 0
 	local before = last
 	last = { at = now, map = map, x = x, y = y }
 	if not before or before.map ~= map or now - before.at > GAP then return end
 	local speed = math.sqrt((x - before.x) ^ 2 + (y - before.y) ^ 2) / (now - before.at)
-	return (speed - own > CARRIED or speed > FAST) and "carried" or "still"
+	-- with your own speed withheld, only what no one on foot reaches counts
+	return (speed > FAST or Usable(own) and speed - own > CARRIED) and "carried" or "still"
 end
 
 local function Board(leg)
@@ -67,14 +69,19 @@ local function Land(how)
 	return nil, was, how
 end
 
-local function Fly(leg)
-	local flight = leg and leg.mode == "flight" and leg or nil
+local function Fly()
 	if not (aboard and aboard.mode == "flight") then
 		aboard = { mode = "flight" }
 	end
-	if flight and not aboard.place then aboard.place = Engine.PlaceName(flight) end
+	if bound and GetTime() - boundAt < BOUND then aboard.place = bound end
+	bound = nil
 	planned, last = nil, nil
 	return aboard
+end
+
+-- A flight has been bought to here; nil when the client would not say.
+function Ride.Bound(place)
+	bound, boundAt = place, GetTime()
 end
 
 -- The plan and the step it is at, and whether you are on a taxi. Returns the ride you are on; once, when it ends,
@@ -82,7 +89,7 @@ end
 function Ride.Update(plan, index, flying)
 	local leg = plan and plan.legs[index]
 	if leg and leg.mode == "walk" then leg = plan.legs[index + 1] end
-	if flying then return Fly(leg) end
+	if flying then return Fly() end
 	if aboard and aboard.mode == "flight" then return Land("arrived") end
 
 	if leg and leg.route and leg.mode ~= "lift" then

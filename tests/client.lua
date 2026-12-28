@@ -15,6 +15,8 @@ client.tracked, client.quest = false, 0
 client.race, client.mounted, client.form = "Human", false, nil
 client.combat, client.instance = false, false
 client.instanceID, client.taxi = 0, false
+client.npc = nil -- the GUID of whoever you are talking to
+client.onTake = nil -- hears the flight bought
 client.noise = 0 -- standard deviation of the marker's position, px
 client.markerHidden = false
 client.clock = 0
@@ -26,7 +28,7 @@ client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WAR
 local Secret = {} -- arithmetic on these errors, as in the game
 local secret = false
 -- client.secret(true) hides everything; client.secret("facing") only that kind of value:
--- position, facing, zoom, marker, waypoint, quest, form or cursor
+-- position, facing, zoom, marker, waypoint, quest, form, cursor or speed
 local function S(v, kind)
 	if v ~= nil and (secret == true or secret == kind) then return setmetatable({}, Secret) end
 	return v
@@ -290,6 +292,7 @@ client.frames = frames
 UIParent, WorldFrame, SlashCmdList = New(), New(), {}
 
 function hooksecurefunc(object, name, hook)
+	if type(object) == "string" then object, name, hook = _G, object, name end
 	assert(type(object[name]) == "function", "hooksecurefunc: no function " .. tostring(name))
 	local original = object[name]
 	local function after(args, ...)
@@ -604,7 +607,7 @@ function GetFramerate() return 1 / FRAME end
 function GetServerTime() return 1800000000 + math.floor(client.clock) end
 function geterrorhandler() return function(message) error(message, 0) end end
 -- the player's own speed, which a transport adds nothing to
-function GetUnitSpeed() return client.player.speed or 0, 7 end
+function GetUnitSpeed() return S(client.player.speed or 0, "speed"), 7 end
 function UnitPosition()
 	return S(client.player.x, "position"), S(client.player.y, "position"), 0, S(client.player.map, "position")
 end
@@ -612,13 +615,15 @@ function UnitClass() return client.class, client.class end
 function UnitFactionGroup() return client.faction end
 function UnitLevel() return client.level end
 function UnitName() return "Tester" end
-function UnitGUID() end
+function UnitGUID() return client.npc end
 function UnitExists() return false end
 function UnitIsPlayer() return false end
 function UnitIsUnit() return false end
 function UnitCanAttack() return false end
 function UnitIsDeadOrGhost() return false end
 function UnitOnTaxi() return client.taxi end
+function TakeTaxiNode(slot) if client.onTake then client.onTake(slot) end end
+function TaxiNodeName() end
 function UnitInVehicle() return false end
 function IsFlying() return false end
 function IsFalling() return false end
