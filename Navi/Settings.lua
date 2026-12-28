@@ -14,11 +14,12 @@ local DEFAULTS = {
 	minimap = true,
 	friendOfFishes = false,
 	topMessage = "floating",
+	wayToBody = true,
 	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
 local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
 local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
-	"friendOfFishes", "followQuests", "topMessage" }
+	"friendOfFishes", "followQuests", "wayToBody", "topMessage" }
 
 local Settings = {}
 Navi.Settings = Settings
@@ -80,6 +81,7 @@ local APPLY = {
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
+	wayToBody = function() Navi.Corpse.SetOn(Settings.Get("wayToBody")) end,
 	topMessage = function() return Navi.Prompt.SetStyle(Settings.Get("topMessage")) end,
 	followQuests = function() Navi.Quests.SetOn(Settings.Get("followQuests")) end,
 }
@@ -232,7 +234,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 452)
+	panel:SetSize(240, 480)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -251,11 +253,12 @@ local function Build()
 	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
 	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
 	Checkbox("followQuests", "Follow my quests", "Draws the way to your next quest objective.", -270)
-	Styles(-302)
+	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -298)
+	Styles(-330)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -412)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -440)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

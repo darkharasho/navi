@@ -23,6 +23,13 @@ client.markerHidden = false
 client.clock = 0
 client.attempts = 0 -- calls to C_Map.SetUserWaypoint
 client.uiMap = 1429
+client.dead, client.ghost = false, false
+client.corpse = nil -- where the body lies: map, x, y
+client.corpseKnown = true -- whether the game says where
+-- what the game's marker is on while a ghost: "waypoint" when one that is tracked goes before the corpse, "corpse" when
+-- nothing does, "quest" when only a tracked quest does, "nothing" when it is not shown at all
+client.ghostMarker = "corpse"
+client.ground = nil -- function(map, x, y): the height of the ground, for a marker higher or lower than the player
 client.level, client.faction, client.class, client.raceID = 60, "Alliance", "WARRIOR", 1
 
 ---------------------------------------------------------------- secret values
@@ -58,6 +65,7 @@ client.maps = {
 	[1429] = { continent = 0, north = -8000, west = 1500, size = 3000 },
 	[1430] = { continent = 1, north = 7000, west = 2000, size = 4000 },
 }
+client.parents = {} -- by map, the one it is part of
 local function ToWorld(uiMap, mx, my)
 	local m = client.maps[uiMap]
 	return m.north - (m.height or m.size) * my, m.west - (m.width or m.size) * mx
@@ -100,7 +108,9 @@ C_Map = {
 		if m and m.continent == continent then return uiMap, Vector(ToMap(uiMap, x, y)) end
 	end,
 	GetMapInfo = function(uiMap)
-		if client.maps[uiMap] then return { mapID = uiMap, mapType = 3, name = "Zone " .. uiMap } end
+		if client.maps[uiMap] then
+			return { mapID = uiMap, mapType = 3, name = "Zone " .. uiMap, parentMapID = client.parents[uiMap] or 0 }
+		end
 	end,
 	GetMapInfoAtPosition = function() end,
 	GetWorldPosFromMapPos = function(uiMap, pos)
@@ -133,11 +143,28 @@ C_Map = {
 }
 
 Enum = {
-	SuperTrackingType = { Quest = 0, UserWaypoint = 1 },
+	SuperTrackingType = { Quest = 0, UserWaypoint = 1, Corpse = 2 },
 	CompressionMethod = { Zlib = 1 },
 	UIMapType = { Continent = 2, Zone = 3 },
 	SpellBookSpellBank = { Player = 0 },
 	FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 },
+}
+-- whether the game's marker is on the corpse
+function client.corpseTracked()
+	if not (client.ghost and client.corpse) or client.ghostMarker == "nothing" then return false end
+	if client.ghostMarker == "corpse" then return true end
+	if client.quest ~= 0 then return false end
+	return client.ghostMarker == "quest" or not client.tracked
+end
+C_DeathInfo = {
+	-- nothing for a map the body is not on
+	GetCorpseMapPosition = function(uiMap)
+		local body, m = client.corpse, client.maps[uiMap]
+		if not (body and m and client.corpseKnown and (client.dead or client.ghost)) or m.continent ~= body.map then return end
+		local x, y = ToMap(uiMap, body.x, body.y)
+		if x < 0 or x > 1 or y < 0 or y > 1 then return end
+		return Vector(S(x, "corpse"), S(y, "corpse"))
+	end,
 }
 C_SuperTrack = {
 	SetSuperTrackedUserWaypoint = function(on)
@@ -152,6 +179,7 @@ C_SuperTrack = {
 	end,
 	-- a selected quest takes the marker even while the waypoint stays tracked
 	GetHighestPrioritySuperTrackingType = function()
+		if client.corpseTracked() then return Enum.SuperTrackingType.Corpse end
 		if client.quest ~= 0 then return Enum.SuperTrackingType.Quest end
 		if client.tracked then return Enum.SuperTrackingType.UserWaypoint end
 	end,
@@ -488,7 +516,7 @@ end
 function UnitRace() return client.race, client.race, client.raceID end
 function IsMounted() return client.mounted end
 function GetShapeshiftFormID() return S(client.form, "form") end
-function IsInInstance() return client.instance end
+function IsInInstance() return client.instance, client.instance and (client.instanceType or "party") or "none" end
 function InCombatLockdown() return client.combat end
 function UnitAffectingCombat() return client.combat end
 function IsMouseButtonDown(button)
@@ -551,6 +579,8 @@ function SuperTrackedFrame:UpdateAlpha() self:SetAlpha(1) end
 
 local pointed -- the tracked waypoint as of the end of the last frame
 local function Target()
+	if client.corpseTracked() then return client.corpse end
+	if client.ghost and client.ghostMarker == "nothing" then return end
 	local p = client.tracked and client.quest == 0 and client.waypoint
 	if not p then return end
 	local x, y = ToWorld(p.uiMapID, p.position.x, p.position.y)
@@ -560,7 +590,12 @@ end
 local function PlaceMarker()
 	marker.valid = pointed ~= nil and drawn ~= nil
 	if not marker.valid then return end
-	local x, y, d = Project(drawn, pointed.x, pointed.y, 0)
+	local rise = 0
+	if client.ground then
+		local map = client.player.map
+		rise = client.ground(map, pointed.x, pointed.y) - client.ground(map, drawn.x, drawn.y)
+	end
+	local x, y, d = Project(drawn, pointed.x, pointed.y, rise)
 	marker.clamped = d < 0.3 or x < 0 or x > W or y < 0 or y > H
 	x, y = math.max(0, math.min(W, x)), math.max(0, math.min(H, y))
 	if client.noise > 0 then x, y = x + client.noise * Gauss(), y + client.noise * Gauss() end
@@ -677,7 +712,26 @@ function UnitExists() return false end
 function UnitIsPlayer() return false end
 function UnitIsUnit() return false end
 function UnitCanAttack() return false end
-function UnitIsDeadOrGhost() return false end
+function UnitIsDeadOrGhost() return S(client.dead or client.ghost, "dead") end
+function UnitIsGhost() return S(client.ghost, "dead") end
+function client.die()
+	client.dead = true
+	client.corpse = { map = client.player.map, x = client.player.x, y = client.player.y }
+	client.fire("PLAYER_DEAD")
+end
+-- the spirit released, to stand at a graveyard
+function client.release(x, y)
+	client.dead, client.ghost = false, true
+	client.player.x, client.player.y = x, y
+	client.fire("PLAYER_ALIVE")
+	client.fire("SUPER_TRACKING_CHANGED")
+end
+function client.revive()
+	local was = client.ghost
+	client.dead, client.ghost, client.corpse = false, false, nil
+	client.fire(was and "PLAYER_UNGHOST" or "PLAYER_ALIVE")
+	client.fire("SUPER_TRACKING_CHANGED")
+end
 function UnitOnTaxi() return client.taxi end
 function TakeTaxiNode(slot) if client.onTake then client.onTake(slot) end end
 function TaxiNodeName() end

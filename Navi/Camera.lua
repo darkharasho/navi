@@ -134,15 +134,15 @@ function Camera.Body()
 end
 
 ---------------------------------------------------------------- solving
--- one marker reading: the waypoint relative to the player, where it was drawn, and what is taken as known
-local seen = { ax = 0, ay = 0, sx = 0, sy = 0, yaw = 0, dist = 0, pivot = 0 }
+-- one marker reading: what it stands on relative to the player's feet, where it was drawn, and what is taken as known
+local seen = { ax = 0, ay = 0, az = 0, sx = 0, sy = 0, yaw = 0, dist = 0, pivot = 0 }
 
 local function Miss(yaw, pitch, dist, pivot)
 	local cy, sy, cp, sp = cos(yaw), sin(yaw), cos(pitch), sin(pitch)
-	local x, y = seen.ax, seen.ay
+	local x, y, z = seen.ax, seen.ay, seen.az - pivot
 	local right = x * sy - y * cy
-	local up = x * sp * cy + y * sp * sy - pivot * cp
-	local depth = x * cp * cy + y * cp * sy + pivot * sp + dist
+	local up = x * sp * cy + y * sp * sy + z * cp
+	local depth = x * cp * cy + y * cp * sy - z * sp + dist
 	if depth < 0.05 then return end
 	return view.w / 2 + view.focal * right / depth - seen.sx, view.h / 2 + view.focal * up / depth - seen.sy
 end
@@ -278,6 +278,11 @@ local seenQuest
 local clock, retakenAt, ownedSince = 0, nil, nil
 local blocked, unreadable = false, false
 local placed, newest = {}, 0 -- our recent pins, in map terms
+-- Whether a tracked waypoint goes before the corpse is decided inside the client, so it is asked for and seen.
+local body -- the player's corpse while they are a ghost: map, x, y, and Rise, its height over the feet at a spot
+local onBody = false -- the marker stays on it whatever is tracked, so it is read there
+local patience = 0 -- frames the waypoint is still given to take the marker
+local owed = false -- the player's quest was let go for the marker, and no pin of ours says so
 
 local function PlainPoint(point)
 	if not Usable(point) then return end
@@ -299,11 +304,18 @@ local function Tracked()
 	return Usable(tracked) and tracked or false
 end
 
-local function Leading()
-	if not C_SuperTrack.GetHighestPrioritySuperTrackingType then return true end
-	local kind = C_SuperTrack.GetHighestPrioritySuperTrackingType()
-	return not Usable(kind) or kind == Enum.SuperTrackingType.UserWaypoint
+-- what the game's marker is on, as far as it says
+local function Kind()
+	local kind = C_SuperTrack.GetHighestPrioritySuperTrackingType and C_SuperTrack.GetHighestPrioritySuperTrackingType()
+	return Usable(kind) and kind or nil
 end
+
+local function Leading()
+	local kind = Kind()
+	return kind == nil or kind == Enum.SuperTrackingType.UserWaypoint
+end
+
+local function OnCorpse() return Kind() == Enum.SuperTrackingType.Corpse end
 
 -- Our pins carry a mark in their last places, so that one left by a crash, which saves nothing, is still known.
 local GRID, MARK_X, MARK_Y = 1e4, 0.137, 0.731
@@ -404,7 +416,10 @@ local function Choose(px, py, transform, yaw)
 end
 
 local function Plant(px, py, transform, yaw)
-	if not C_Map.CanSetUserWaypointOnMap(transform.uiMap) then return end
+	if not C_Map.CanSetUserWaypointOnMap(transform.uiMap) then
+		onBody = body ~= nil and OnCorpse()
+		return
+	end
 	local aimed = view.yaw
 	Aim(yaw, view.pitch)
 	local spot = Choose(px, py, transform, yaw)
@@ -414,7 +429,8 @@ local function Plant(px, py, transform, yaw)
 	spot.x, spot.y = transform.World(spot.mx, spot.my)
 	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
 	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
-	if not Leading() then C_SuperTrack.SetSuperTrackedQuestID(0) end
+	if not Leading() and not OnCorpse() then C_SuperTrack.SetSuperTrackedQuestID(0) end
+	patience = SETTLE
 	ours = { uiMap = transform.uiMap, x = spot.mx, y = spot.my }
 	newest = newest % REMEMBERED + 1
 	placed[newest] = ours
@@ -425,27 +441,51 @@ local function Plant(px, py, transform, yaw)
 	}
 end
 
-local function Restore(waypoint)
-	if waypoint then
-		if held.map then
-			C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(held.map, held.x, held.y, held.z))
-		else
-			C_Map.ClearUserWaypoint()
-		end
-		C_SuperTrack.SetSuperTrackedUserWaypoint(held.map and held.tracked or false)
+local function RestoreWaypoint()
+	if held.map then
+		C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(held.map, held.x, held.y, held.z))
+	else
+		C_Map.ClearUserWaypoint()
 	end
+	C_SuperTrack.SetSuperTrackedUserWaypoint(held.map and held.tracked or false)
+end
+
+local function Restore(waypoint)
+	if waypoint then RestoreWaypoint() end
 	if held.quest and held.quest ~= 0 then C_SuperTrack.SetSuperTrackedQuestID(held.quest) end
+end
+
+-- true when the marker is to be read on the corpse, or a waypoint of ours is still given time to take it from there
+local function LeftToCorpse(state)
+	if not (body and OnCorpse()) then
+		if onBody then onBody, anchor = false, nil end
+		return false
+	end
+	if onBody then return true end
+	if not ours or state == "unreadable" then return false end
+	anchor = nil
+	patience = patience - 1
+	if patience <= 0 then
+		RestoreWaypoint()
+		ours, onBody, owed, blocked, retakenAt = nil, true, true, false, clock
+	end
+	return true
 end
 
 -- true when the waypoint is ours to read or to move; false while it must be left alone
 local function Own()
 	local state = Note()
+	if LeftToCorpse(state) then
+		unreadable = false
+		return false
+	end
 	unreadable = state == "unreadable"
 	if unreadable then
 		anchor, ownedSince = nil, nil
 		return false
 	end
-	if not ours then return true end
+	-- after the corpse the waypoint is not tried again at once
+	if not ours then return not (body and retakenAt and clock - retakenAt < RETRY) end
 	if state == "ours" and Tracked() and Leading() then
 		ownedSince = ownedSince or clock
 		if clock - ownedSince >= HELD then blocked = false end
@@ -466,6 +506,7 @@ local offset, lastPitch, pull = 0, nil, nil
 local known, sinceSolve = false, 0
 local tries = 0 -- places looked at without reading the waypoint
 local settled -- the pitch last seen with nothing in the way
+local away = false -- the corpse the marker is on is out of view
 
 local function StartOver()
 	offset, pull, lastPitch, settled, known = 0, nil, nil, nil, false
@@ -474,7 +515,7 @@ end
 local function Forget()
 	StartOver()
 	anchor, last, gathering = nil, nil, nil
-	sinceSolve, tries = 0, 0
+	sinceSolve, tries, away = 0, 0, false
 	zoom = {}
 end
 
@@ -504,8 +545,9 @@ local function ReadCamera(left)
 	local bearing = atan2(seen.ay, seen.ax)
 	if not yaw then yaw, pitch = SolveAngles(bearing - SIDE, 0.35) end
 	if not yaw then yaw, pitch = SolveAngles(bearing + SIDE, 0.35) end
-	-- the left button turns the camera on its own, so then there is nothing to expect
-	if not known or left or last.left then return yaw, pitch, nil, true, true end
+	-- the left button turns the camera on its own, so then there is nothing to expect; and a corpse is too far off
+	-- to say how near the camera is
+	if not known or left or last.left or anchor.body then return yaw, pitch, nil, true, true end
 
 	-- Something in the way pushes the camera in without changing the zoom setting. Read the marker a second
 	-- way, with the yaw we expect and the distance unknown.
@@ -539,14 +581,20 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 	if left and not right then lead = 0 end
 	local solved, unclear = false, false
 
-	if anchor and anchor.uiMap ~= transform.uiMap then anchor = nil end
+	away = false
+	if anchor and not anchor.body and anchor.uiMap ~= transform.uiMap then anchor = nil end
 	if anchor then
 		if anchor.wait > 0 then
 			anchor.wait = anchor.wait - 1
 		else
 			local sx, sy, clamped = Marker()
-			if sx and not clamped and last then
-				seen.ax, seen.ay = anchor.x - last.x, anchor.y - last.y
+			local rise = 0
+			if anchor.body then
+				rise = last and anchor.body.Rise(transform.continent, last.x, last.y)
+				away = clamped or false
+			end
+			if sx and not clamped and last and rise then
+				seen.ax, seen.ay, seen.az = anchor.x - last.x, anchor.y - last.y, rise
 				seen.sx, seen.sy, seen.dist, seen.pivot = sx, sy, last.drawn, view.pivot
 				local yaw, pitch, dist, keepYaw, keepPitch = ReadCamera(left)
 				if yaw then
@@ -561,7 +609,8 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 					Aim(yaw + lead, pitch + 0.75 * nod)
 
 					local setting = zoom[1]
-					if right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL
+					-- a ghost may be a wisp, or stand otherwise than in life
+					if not body and right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL
 							-- the height is not the standing one while off the ground
 							and not (Navi.Air and Navi.Air.Falling()) then
 						seen.yaw = last.facing
@@ -573,7 +622,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 				end
 			end
 			-- pushed in, a marker near the middle says nothing about how far: move the waypoint aside
-			local blind = (pull or unclear) and OffCentre(view.yaw) < OFF_CENTRE
+			local blind = not anchor.body and (pull or unclear) and OffCentre(view.yaw) < OFF_CENTRE
 			if solved and not blind and sx > view.w * EDGE_X and sx < view.w * (1 - EDGE_X) and sy > view.h * EDGE_Y and sy < view.h * (1 - EDGE_Y) then
 				anchor.bad = 0
 			else
@@ -624,6 +673,9 @@ function Camera.Update(dt)
 	view.pivot, view.wide = Height(key, guess), wide
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
+	if onBody and not anchor and body.map == transform.continent then
+		anchor = { x = body.x, y = body.y, body = body, wait = SETTLE, bad = 0 }
+	end
 	local solved = Track(px, py, transform, facing, drawn, dt, key, guess)
 	if owned and NeedsMove(px, py) then
 		-- a waypoint given up without ever being read: look somewhere else
@@ -645,7 +697,7 @@ function Camera.Update(dt)
 		anchor = nil
 	end
 	local usable = known and fresh and not unreadable
-	Camera.status = (blocked or unreadable) and "blocked" or not fresh and "lost" or "ok"
+	Camera.status = (blocked or unreadable) and "blocked" or not fresh and (away and "away" or "lost") or "ok"
 	return usable
 end
 
@@ -656,7 +708,7 @@ local function HideMarker()
 	if hooked or not (SuperTrackedFrame and SuperTrackedFrame.UpdateAlpha) then return end
 	hooked = true
 	hooksecurefunc(SuperTrackedFrame, "UpdateAlpha", function(marker)
-		if started then marker:SetAlpha(0) end
+		if started and not onBody then marker:SetAlpha(0) end
 	end)
 end
 
@@ -667,6 +719,7 @@ function Camera.Start()
 	held, ours, seenQuest = { tracked = false }, nil, nil
 	Note()
 	retakenAt, ownedSince, blocked, unreadable = nil, nil, false, false
+	body, onBody, owed = nil, false, false
 	Forget()
 	Camera.status = "ok"
 	overlay:Show()
@@ -675,11 +728,24 @@ end
 function Camera.Stop()
 	if not started then return end
 	-- with no pin of ours nothing was changed; an unreadable one may not be ours to overwrite
-	if ours then Restore(Note() ~= "unreadable") end
+	if ours then Restore(Note() ~= "unreadable") elseif owed then Restore(false) end
 	started, held, ours, blocked = false, nil, nil, false
+	body, onBody, owed = nil, false, false
 	Forget()
 	Camera.status = "ok"
 	overlay:Hide()
+end
+
+-- The player is a ghost and their body lies there, or nil when that is over. Called after Start.
+function Camera.Corpse(spot)
+	if not started or spot == body then return end
+	body = spot
+	if onBody then onBody, anchor = false, nil end
+end
+
+-- what the camera is read from: "waypoint", "corpse", or nothing yet
+function Camera.Marker()
+	return onBody and "corpse" or ours and "waypoint" or nil
 end
 
 -- At login: the player's saved waypoint comes back, and a pin of ours goes, unless the player has since set their own.

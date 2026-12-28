@@ -33,6 +33,7 @@ local stop -- the dock or flight master you came near and have not yet left
 local docked -- the boat, zeppelin or tram step whose stop you have reached and not yet left
 local held -- set while the words are too new to change
 local landing -- set between getting off and planning from there
+local body -- the way back to your body, shown in place of all else: goal, path, text
 local trips = 0 -- so that a timer left by an earlier trip does nothing
 
 function Trip.OnChange(fn)
@@ -96,7 +97,10 @@ local function SameInfo(a, b)
 end
 
 local function Publish(state, path, text, sub, info)
-	if held and state == shown.state and goal == shown.goal then
+	local goal = goal
+	if body then
+		goal, state, path, text, sub, info = body.goal, "walking", body.path, body.text, nil, nil
+	elseif held and state == shown.state and goal == shown.goal then
 		text, sub, info = shown.text, shown.sub, shown.info
 	end
 	local revision = shown.revision
@@ -158,11 +162,7 @@ local function NoWay()
 end
 
 local function Paused()
-	local dead, instance = UnitIsDeadOrGhost("player"), IsInInstance()
-	if Usable(dead) and dead then return true end
-	if not (Usable(instance) and instance) then return false end
-	local id = select(8, GetInstanceInfo())
-	return not (Usable(id) and id == TRAM)
+	return Engine.Down() or Engine.Inside()
 end
 
 local function Near(point)
@@ -438,6 +438,27 @@ end
 function Refresh()
 	local ok, problem = pcall(Update)
 	if not ok then Navi.Fail("trip", problem) end
+end
+
+-- Shows the way back to your body, or a change to it, over whatever trip waits; nil ends it.
+function Trip.Lead(way)
+	body = way
+	if body then
+		Publish()
+	elseif active then
+		Refresh()
+	else
+		Idle()
+	end
+end
+
+-- the legs being shown and the one under way: the walk to your body, else the engine's plan
+function Trip.Plan()
+	if not body then return Engine.Plan() end
+	if not body.plan or body.plan.legs[1].walkPoints ~= body.path then
+		body.plan = { legs = { { mode = "walk", from = body.path[1], to = body.goal, walkPoints = body.path, measured = true } } }
+	end
+	return body.plan, 1
 end
 
 -- The engine reports from inside its own work, some of it halfway through: look once it is done.

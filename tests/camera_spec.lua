@@ -752,6 +752,175 @@ test("Origin is the camera", function()
 	assert(math.abs(z - (c.camera.pivot + d * sin(p))) < 0.05)
 end)
 
+---------------------------------------------------------------- the player's corpse
+-- As a ghost, `ahead` yards from the body and `aside` off the way to it, which is `rise` yards over the feet. off: how
+-- wrong Navi is about that height.
+local function ghost(which, ahead, rise, off)
+	local w = world()
+	local c = w.client
+	local body = { map = 0, x = c.player.x + ahead * cos(1.2), y = c.player.y + ahead * sin(1.2) }
+	c.ghost, c.corpse, c.ghostMarker = true, body, which
+	c.ground = function(_, x, y) return x == body.x and y == body.y and rise or 0 end
+	w.body = { map = 0, x = body.x, y = body.y, Rise = function() return rise + (off or 0) end }
+	w.start = function()
+		w.Camera.Start()
+		w.Camera.Corpse(w.body)
+	end
+	return w
+end
+
+local function ghostly(w, step, from)
+	w.start()
+	local errors = {}
+	for i = 1, 600 do
+		step(w.client, i)
+		w.client.step(1)
+		if i > (from or 20) then
+			assert(w.usable, "camera not usable at frame " .. i .. " (" .. w.Camera.status .. ")")
+			errors[#errors + 1] = miss(w)
+		end
+	end
+	table.sort(errors)
+	return errors[floor(#errors * 0.95)]
+end
+
+local function turning(c, i)
+	c.mouse.right = true
+	set(c, 1.2 + 0.4 * sin(i / 40), 0.3 + 0.1 * sin(i / 30))
+	c.player.x = c.player.x + RUN * cos(c.player.facing) * (i % 120 < 60 and 1 or -1)
+	c.player.y = c.player.y + RUN * sin(c.player.facing) * (i % 120 < 60 and 1 or -1)
+end
+
+test("the corpse's marker: the camera from 40 to 1500 yards off", function()
+	for _, ahead in ipairs({ 40, 60, 100, 300, 700, 1500 }) do
+		-- near and high up it would be off the top of the screen
+		for _, rise in ipairs({ 0, ahead < 100 and 3 or 12, -8 }) do
+			local w = ghost("corpse", ahead, rise)
+			w.client.noise = 0.16
+			local got = ghostly(w, turning)
+			print(string.format("     %4d yd, %+3d up: p95 %.2f px", ahead, rise, got))
+			assert(got < 8, "p95 " .. got)
+			assert(w.Camera.status == "ok")
+		end
+	end
+end)
+
+test("the corpse's height taken 3 yards wrong matters less the farther it is", function()
+	local before = math.huge
+	for _, ahead in ipairs({ 40, 100, 300, 700, 1500 }) do
+		local got = ghostly(ghost("corpse", ahead, 0, 3), turning)
+		print(string.format("     %4d yd: p95 %.2f px", ahead, got))
+		assert(got < before, "no better")
+		before = got
+	end
+	assert(before < 6, "far off: " .. before)
+end)
+
+test("tilted down past 26 degrees, a body far off on level ground is over the top of the screen", function()
+	for _, tilt in ipairs({ 0.45, 0.5 }) do
+		local w = ghost("corpse", 700, 0)
+		w.start()
+		set(w.client, 1.2, tilt)
+		w.client.step(60)
+		assert(w.usable == (tilt < 0.47) and w.Camera.status == (w.usable and "ok" or "away"), w.Camera.status)
+	end
+end)
+
+test("a wall behind the camera is not noticed from the corpse, and the camera is right again without it", function()
+	local w = ghost("corpse", 300, 0)
+	w.start()
+	set(w.client, 1.2, 0.3)
+	w.client.step(60)
+	w.client.camera.collision = 6
+	w.client.step(60)
+	print(string.format("     12 yd pushed in to 6: %.0f px", miss(w)))
+	assert(w.usable)
+	w.client.camera.collision = nil
+	w.client.step(60)
+	assert(miss(w) < 1, miss(w))
+end)
+
+test("the waypoint, where it goes before the corpse, is used as in life", function()
+	local w = ghost("waypoint", 300, 12, 40)
+	assert(ghostly(w, turning) < 6)
+	assert(w.Camera.Owns() and w.Camera.Marker() == "waypoint", tostring(w.Camera.Marker()))
+	assert(SuperTrackedFrame.alpha == 0, "the game's marker shows on Navi's waypoint")
+	w.Camera.Stop()
+	assert(w.client.waypoint == nil)
+end)
+
+test("where the corpse goes first the player's waypoint and quest are given back", function()
+	for _, which in ipairs({ "corpse", "quest" }) do
+		local w = ghost(which, 300, 0)
+		C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(1429, 0.3, 0.4))
+		C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+		w.client.quest = 77
+		assert(ghostly(w, turning) < 6)
+		assert(w.Camera.Marker() == "corpse", tostring(w.Camera.Marker()))
+		assert(not w.Camera.Owns(), "the waypoint is Navi's")
+		assert(w.client.waypoint.position.x == 0.3 and w.client.tracked, "the player's waypoint")
+		assert(w.Camera.Focus() == 77, "the quest")
+		assert(w.client.attempts < 6, "set the waypoint " .. w.client.attempts .. " times")
+		assert(SuperTrackedFrame.alpha == 1, "the game's own marker is hidden")
+		w.Camera.Stop()
+		assert(w.client.quest == 77, "the quest was not given back")
+		assert(w.client.waypoint.position.x == 0.3 and w.client.tracked)
+	end
+end)
+
+test("on a map that takes no waypoint the corpse's marker still does", function()
+	local w = ghost("corpse", 200, 0)
+	C_Map.CanSetUserWaypointOnMap = function() return false end
+	assert(ghostly(w, turning) < 6)
+	assert(w.Camera.Marker() == "corpse" and w.client.attempts == 0)
+end)
+
+test("looking away from the body loses the camera, and looking back finds it", function()
+	local w = ghost("corpse", 200, 0)
+	w.start()
+	set(w.client, 1.2, 0.3)
+	w.client.step(30)
+	assert(w.usable)
+	set(w.client, 1.2 + math.pi)
+	w.client.step(60)
+	assert(not w.usable and w.Camera.status == "away", w.Camera.status)
+	set(w.client, 1.2)
+	w.client.step(30)
+	assert(w.usable and miss(w) < 6 and w.Camera.status == "ok")
+end)
+
+test("no marker at all, or a height that is not known: no camera and no error", function()
+	local w = ghost("nothing", 200, 0)
+	w.start()
+	w.client.step(120)
+	assert(not w.usable and w.Camera.status == "lost", w.Camera.status)
+	w = ghost("corpse", 200, 0)
+	w.body.Rise = function() end
+	w.start()
+	w.client.step(120)
+	assert(not w.usable and w.Camera.status == "lost", w.Camera.status)
+end)
+
+test("nothing is learnt of the character's height as a ghost", function()
+	for _, which in ipairs({ "corpse", "waypoint" }) do
+		NaviDB = nil
+		local w = ghost(which, 2000, 0)
+		w.client.camera.pivot = 2.4
+		w.start()
+		play(w, 60)
+		assert(not (NaviDB and NaviDB.height), "learnt")
+	end
+end)
+
+test("alive again the camera goes back to its own waypoint", function()
+	local w = ghost("corpse", 200, 0)
+	ghostly(w, turning)
+	w.client.ghost, w.client.corpse = false, nil
+	w.Camera.Corpse(nil)
+	w.client.step(30)
+	assert(w.usable and w.Camera.Owns() and miss(w) < 6)
+end)
+
 test("loading makes no globals and leaves no OnUpdate", function()
 	local client = dofile("tests/client.lua")
 	local before = {}
