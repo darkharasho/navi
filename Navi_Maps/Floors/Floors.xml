@@ -1,0 +1,14 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<Script file="Floors0_01.lua"/>
+	<Script file="Floors0_02.lua"/>
+	<Script file="Floors0_03.lua"/>
+	<Script file="Floors0_04.lua"/>
+	<Script file="Floors0_05.lua"/>
+	<Script file="Floors1_01.lua"/>
+	<Script file="Floors1_02.lua"/>
+	<Script file="Floors1_03.lua"/>
+	<Script file="Floors1_04.lua"/>
+	<Script file="Floors1_05.lua"/>
+	<Script file="Floors1_06.lua"/>
+	<Script file="Floors1_07.lua"/>
+</Ui>
