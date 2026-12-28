@@ -1516,8 +1516,8 @@ end
 \t\t\tlocal C, a, b = st.C, cellOf(st, ku, from), cellOf(st, kv, to)
 \t\t\tlocal dx = floor(kv / st.ny) * C + floor(b / C) - floor(ku / st.ny) * C - floor(a / C)
 \t\t\tlocal dy = kv % st.ny * C + b % C - ku % st.ny * C - a % C
-\t\t\tlocal d = here and abs(dx) <= 1 and abs(dy) <= 1 and DIRECTION[(dx + 1) * 3 + dy + 1]
-\t\t\tlocal price = d and ns.Climb.Price(here, from, to, d) or 0
+\t\t\tlocal d = abs(dx) <= 1 and abs(dy) <= 1 and DIRECTION[(dx + 1) * 3 + dy + 1]
+\t\t\tlocal price = d and ns.Climb.Price(here, from, to, d, there) or 0
 \t\t\tif price >= wall then
 \t\t\t\treturn 56, 0
 \t\t\tend
@@ -1934,7 +1934,7 @@ def bake_edges(source, cells, engine, root):
         # a record of Climbs is longer than any of upstream's own
         replaced(folder / "tools/nav_encoding.lua", [
             ('ffi.new("unsigned char[16384]"), ffi.new("unsigned long[1]", 16384)',
-             'ffi.new("unsigned char[65536]"), ffi.new("unsigned long[1]", 65536)')])
+             'ffi.new("unsigned char[1048576]"), ffi.new("unsigned long[1]", 1048576)')])
         # one process a map, side by side
         edges = subprocess.run(["nice", "-n", "19", "luajit", "tools/bake_roads.lua"], cwd=folder, check=True,
                                stdout=subprocess.PIPE).stdout

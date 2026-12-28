@@ -2,8 +2,8 @@
 -- cliffs, walls and the sides of stairs. This holds which of their steps cannot be climbed (Navi_Maps/Climbs, written
 -- by tools/import_climbs.py) for the engine to price, and checks and mends the drawn line against the true ground.
 --
--- A cluster's record: the number of nodes (2 bytes); a byte a node, its cell's steepness class 0-4, and for a cell's
--- first node 8 or 16 more where a line over it has to be looked at (steep ground, a floor); a byte a cell with the
+-- A cluster's record: the number of nodes (2 bytes); a byte a node, its cell's steepness class 0-4, or 5 where it is on
+-- ground too steep to stand on, which nobody gets to but by falling, and for a cell's first node 8 or 16 more where a line over it has to be looked at (steep ground, a floor); a byte a cell with the
 -- directions in which nobody gets to the next cell's first node, and one with those that are steep; then 5 bytes for
 -- each other such step: node, direction (8 more where nobody gets there), the node it leads to.
 local _, Navi = ...
@@ -18,7 +18,7 @@ ns.Climb = Climb
 
 -- What a yard of ground costs over a flat one, by its class, and in yards what a steep step costs and one that nobody
 -- can take: that is only for where there is no other way.
-Climb.CLASS = { [0] = 1, 1.3, 1.8, 3, 5 }
+Climb.CLASS = { [0] = 1, 1.3, 1.8, 3, 5, 5 }
 Climb.STEEP, Climb.WALL = 60, 1500
 
 local records = Terrain.Cache(24)
@@ -67,8 +67,12 @@ function Climb.Of(map, k)
 	return record
 end
 
--- 2 for a step nobody can take, 1 for a steep one, 0 for any other: from node u to v in direction d
-function Climb.Step(record, u, v, d)
+-- 2 for a step nobody can take, 1 for a steep one, 0 for any other: from node u to v in direction d, where v is in the
+-- cluster of the record there, if that is another. Either may be false.
+function Climb.Step(record, u, v, d, there)
+	if there == nil then there = record end
+	if there and (byte(there.raw, v + 3) or 0) % 8 == 5 then return 2 end
+	if not record then return 0 end
 	local to = record.links[u * 8 + d]
 	if to and to[v] then return to[v] end
 	if u >= record.cells or v >= record.cells then return 0 end
@@ -81,7 +85,7 @@ end
 function Climb.Ground(record, node) return Climb.CLASS[(byte(record.raw, node + 3) or 0) % 8] or 1 end
 
 local PRICE = { [0] = 0, Climb.STEEP, Climb.WALL }
-function Climb.Price(record, u, v, d) return PRICE[Climb.Step(record, u, v, d)] end
+function Climb.Price(record, u, v, d, there) return PRICE[Climb.Step(record, u, v, d, there)] end
 
 -- true where this is news
 local function Learn(map, k, u, v, d)
@@ -585,9 +589,8 @@ local WINDOWS = { 30, 80, 200 } -- cells of the walk before and after such a ste
 function Climb.Around(st, P, price)
 	if not Climb.Has(st.map) then return end
 	local C, cs, ny, cellOf = st.C, st.cs, st.ny, Grid.cellOf
-	local function Impossible(k, node, target, d)
-		local record = Climb.Of(st.map, k)
-		return record and Climb.Step(record, node, target, d) == 2
+	local function Impossible(k, node, tk, target, d)
+		return Climb.Step(Climb.Of(st.map, k), node, target, d, Climb.Of(st.map, tk)) == 2
 	end
 	local clusters, nodes = { unpack(P.k) }, { unpack(P.n) }
 	local function At(k, node)
@@ -601,7 +604,7 @@ function Climb.Around(st, P, price)
 		for i = 2, #clusters do
 			local d = abs(gx[i] - gx[i - 1]) <= 1 and abs(gy[i] - gy[i - 1]) <= 1
 				and Grid.DIRECTION[(gx[i] - gx[i - 1] + 1) * 3 + gy[i] - gy[i - 1] + 1]
-			if d and not left[clusters[i - 1] * BIG + nodes[i - 1]] and Impossible(clusters[i - 1], nodes[i - 1], nodes[i], d) then
+			if d and not left[clusters[i - 1] * BIG + nodes[i - 1]] and Impossible(clusters[i - 1], nodes[i - 1], clusters[i], nodes[i], d) then
 				first = i
 				break
 			end
@@ -640,11 +643,11 @@ function Climb.Around(st, P, price)
 							for e = 1, Grid.neighbours(st, k, node, x, y, DX[d], DY[d], true, K, V, cost) do
 								local v = K[e] * BIG + V[e]
 								local free = cost[e] == 0
-								if not done[v] and not (free and Impossible(k, node, V[e], d)) then
+								if not done[v] and not (free and Impossible(k, node, K[e], V[e], d)) then
 									local yards = free and (d < 4 and 1 or 1.41422) * cs or cost[e]
 									local here, there = Climb.Of(st.map, k), Climb.Of(st.map, K[e])
 									local c = g[u] + yards * price(K[e], V[e]) * (there and Climb.Ground(there, V[e]) or 1)
-										+ (free and here and Climb.Price(here, node, V[e], d) or 0)
+										+ (free and Climb.Price(here, node, V[e], d, there) or 0)
 									if not g[v] or c < g[v] then
 										g[v], parent[v] = c, u
 										local ox, oy = abs(tx - gx[b]), abs(ty - gy[b])

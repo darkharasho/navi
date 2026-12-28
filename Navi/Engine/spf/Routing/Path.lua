@@ -3021,8 +3021,8 @@ function Path.BakeRoadEdges(map)
 			local C, a, b = st.C, cellOf(st, ku, from), cellOf(st, kv, to)
 			local dx = floor(kv / st.ny) * C + floor(b / C) - floor(ku / st.ny) * C - floor(a / C)
 			local dy = kv % st.ny * C + b % C - ku % st.ny * C - a % C
-			local d = here and abs(dx) <= 1 and abs(dy) <= 1 and DIRECTION[(dx + 1) * 3 + dy + 1]
-			local price = d and ns.Climb.Price(here, from, to, d) or 0
+			local d = abs(dx) <= 1 and abs(dy) <= 1 and DIRECTION[(dx + 1) * 3 + dy + 1]
+			local price = d and ns.Climb.Price(here, from, to, d, there) or 0
 			if price >= wall then
 				return 56, 0
 			end

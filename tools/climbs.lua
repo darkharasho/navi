@@ -240,7 +240,7 @@ for k = part, st.D.nx * st.ny - 1, parts do
 			local kind = 0
 			if val[node + 1] == 1 or val[node + 1] == 3 then
 				local here = Standing(k, node, cx, cy, z[node + 1])
-				if here and here.ground then kind = class[c] end
+				if here and here.ground then kind = here.sheer and 5 or class[c] end
 				for d = 0, 7 do
 					local K, V, cost = {}, {}, {}
 					for e = 1, G.neighbours(st, k, node, gx0 + cx, gy0 + cy, DX[d], DY[d], true, K, V, cost) do
@@ -260,8 +260,10 @@ for k = part, st.D.nx * st.ny - 1, parts do
 									return Flood(#here.on, x0, x1, y0, y1, gentle, true)
 								end
 								local bit = 0 -- 1 too hard to like, 2 impossible
-								if yonder.sheer or not Way(true) then
-									bit = not yonder.sheer and Way(false) and 1 or 2
+								if yonder.sheer then
+									walls = walls + 1 -- said once, by its class
+								elseif not Way(true) then
+									bit = Way(false) and 1 or 2
 									if Unknown(X0 + (cx + 0.5) * cs, Y0 + (cy + 0.5) * cs) then bit = 0 end
 								end
 								if bit > 0 then
