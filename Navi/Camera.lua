@@ -5,6 +5,7 @@ local _, Navi = ...
 
 local sin, cos, tan, rad, exp, abs, max, min, sqrt, pi =
 	math.sin, math.cos, math.tan, math.rad, math.exp, math.abs, math.max, math.min, math.sqrt, math.pi
+local atan2 = math.atan2
 
 local AHEAD, SIDE = 20, rad(20) -- where the waypoint goes: yards out, and off straight ahead
 local NEAREST, FARTHEST = 12, 32
@@ -16,6 +17,8 @@ local ZOOM_EASE = 0.110
 local PULLED = rad(1) -- yaw disagreement that means the camera has been pushed in
 local RELEASED = 0.3 -- yards short of the zoom at which it is out again
 local OFF_CENTRE = 2 -- yards to the side the waypoint must be for its marker to show the distance
+local CHECK = 0.5 -- seconds between tests of a pull-in from the other side
+local DIFFERS = 1.5 -- yards apart the two sides may put the camera
 
 -- Height the camera turns about, in yards above the feet. Gnome and Night Elf are measured, others guessed.
 local PIVOT = { Gnome = 0.99, NightElf = 2.26, Dwarf = 1.35, Human = 1.8, Orc = 1.9, Scourge = 1.7, Troll = 2.1, Tauren = 2.3 }
@@ -26,6 +29,8 @@ local READINGS, MIDDLE = 100, 0.5 -- readings per sample, and how far their midd
 local PLACE_SIZE, APART = 15, 30
 local AGREE, PLAUSIBLE = 0.25, 0.8
 local KEPT = 6
+local SEARCH = rad(70) -- how far round to try next when the waypoint cannot be seen
+local REMEMBERED = 64 -- pins of ours, so one put back later is not taken for the player's
 
 local Camera = { status = "ok" }
 Navi.Camera = Camera
@@ -186,8 +191,11 @@ local function HeightKey()
 	local _, race = UnitRace("player")
 	local mounted = IsMounted()
 	if not (Usable(race) and Usable(mounted)) then return end
-	local form = GetShapeshiftFormID and GetShapeshiftFormID()
-	local stance = mounted and "mount" or (Usable(form) and form and "form" .. form) or "foot"
+	local form
+	if GetShapeshiftFormID then form = GetShapeshiftFormID() end
+	-- an unreadable form must not be taken for no form
+	if canaccessvalue and not canaccessvalue(form) then return end
+	local stance = mounted and "mount" or form and "form" .. form or "foot"
 	return race .. ":" .. stance, (PIVOT[race] or 1.8) + (mounted and MOUNTED or 0)
 end
 
@@ -250,13 +258,14 @@ local function AddReading(key, guess, map, x, y, height)
 end
 
 ---------------------------------------------------------------- the waypoint
-local started, writing = false, false
+local started = false
 local held -- what the player had, and gets back
 local ours -- the waypoint we placed, in map terms
 local anchor -- the same in world terms, while the marker can be read against it
 local seenQuest
 local clock, retakenAt, ownedSince = 0, nil, nil
-local blocked = false
+local blocked, unreadable = false, false
+local placed, newest = {}, 0 -- our recent pins, in map terms
 
 local function PlainPoint(point)
 	if not Usable(point) then return end
@@ -268,7 +277,9 @@ end
 
 local function Quest()
 	local quest = C_SuperTrack.GetSuperTrackedQuestID()
-	return Usable(quest) and quest or 0
+	if Usable(quest) then return quest end
+	if canaccessvalue and not canaccessvalue(quest) then return end
+	return 0
 end
 
 local function Tracked()
@@ -282,56 +293,80 @@ local function Leading()
 	return not Usable(kind) or kind == Enum.SuperTrackingType.UserWaypoint
 end
 
--- note anything the player or another addon has tracked since; true while our waypoint still leads
-local function Check()
-	local quest = Quest()
-	if quest ~= seenQuest then
-		held.quest, seenQuest = quest, quest
-	end
-	local uiMap, x, y, z = PlainPoint(C_Map.GetUserWaypoint())
-	local same = uiMap == ours.uiMap and abs(x - ours.x) < 1e-4 and abs(y - ours.y) < 1e-4
-	if uiMap and not same then
-		held.map, held.x, held.y, held.z, held.tracked = uiMap, x, y, z, Tracked()
-	end
-	return same and Tracked() and Leading()
+local function Matches(pin, uiMap, x, y)
+	return pin.uiMap == uiMap and abs(pin.x - x) < 1e-4 and abs(pin.y - y) < 1e-4
 end
 
-local function Plant(px, py, transform, yaw)
+local function PlacedByUs(uiMap, x, y)
+	for _, pin in pairs(placed) do
+		if Matches(pin, uiMap, x, y) then return true end
+	end
+	return false
+end
+
+-- note anything the player or another addon has tracked since; says whose the waypoint is now
+local function Note()
+	local quest = Quest()
+	if quest and quest ~= seenQuest then
+		held.quest, seenQuest = quest, quest
+	end
+	local exists = C_Map.HasUserWaypoint()
+	local uiMap, x, y, z = PlainPoint(C_Map.GetUserWaypoint())
+	if not uiMap then
+		if not Usable(exists) or exists then return "unreadable" end
+		-- cleared before we ever placed one: there is nothing to give back
+		if not ours then held.map, held.x, held.y, held.z, held.tracked = nil, nil, nil, nil, false end
+		return "gone"
+	end
+	if ours and Matches(ours, uiMap, x, y) then return "ours" end
+	if PlacedByUs(uiMap, x, y) then return "stale" end
+	held.map, held.x, held.y, held.z, held.tracked = uiMap, x, y, z, Tracked()
+	return "theirs"
+end
+
+local function Plant(px, py, transform, yaw, first)
 	if not C_Map.CanSetUserWaypointOnMap(transform.uiMap) then return end
-	for side = 1, -1, -2 do
+	for turn = 1, -1, -2 do
+		local side = turn * first
 		local x = px + AHEAD * cos(yaw + side * SIDE)
 		local y = py + AHEAD * sin(yaw + side * SIDE)
 		local mx, my = transform.Map(x, y)
 		if mx > 0 and mx < 1 and my > 0 and my < 1 then
-			writing = true
 			C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, mx, my))
 			C_SuperTrack.SetSuperTrackedUserWaypoint(true)
 			if not Leading() then C_SuperTrack.SetSuperTrackedQuestID(0) end
-			writing = false
 			ours = { uiMap = transform.uiMap, x = mx, y = my }
-			seenQuest = Quest()
-			anchor = { x = x, y = y, uiMap = transform.uiMap, wait = SETTLE, bad = 0 }
+			newest = newest % REMEMBERED + 1
+			placed[newest] = ours
+			seenQuest = Quest() or seenQuest
+			anchor = { x = x, y = y, uiMap = transform.uiMap, side = side, wait = SETTLE, bad = 0 }
 			return
 		end
 	end
 end
 
-local function Restore()
-	writing = true
-	if held.map then
-		C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(held.map, held.x, held.y, held.z))
-	else
-		C_Map.ClearUserWaypoint()
+local function Restore(waypoint)
+	if waypoint then
+		if held.map then
+			C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(held.map, held.x, held.y, held.z))
+		else
+			C_Map.ClearUserWaypoint()
+		end
+		C_SuperTrack.SetSuperTrackedUserWaypoint(held.map and held.tracked or false)
 	end
-	C_SuperTrack.SetSuperTrackedUserWaypoint(held.map and held.tracked or false)
-	if held.quest ~= 0 then C_SuperTrack.SetSuperTrackedQuestID(held.quest) end
-	writing = false
+	if held.quest and held.quest ~= 0 then C_SuperTrack.SetSuperTrackedQuestID(held.quest) end
 end
 
--- true when the waypoint is ours to read or to move; false while waiting to take it back
+-- true when the waypoint is ours to read or to move; false while it must be left alone
 local function Own()
+	local state = Note()
+	unreadable = state == "unreadable"
+	if unreadable then
+		anchor, ownedSince = nil, nil
+		return false
+	end
 	if not ours then return true end
-	if Check() then
+	if state == "ours" and Tracked() and Leading() then
 		ownedSince = ownedSince or clock
 		if clock - ownedSince >= HELD then blocked = false end
 		return true
@@ -349,10 +384,18 @@ end
 local last -- the previous frame, which is the one the marker shows
 local offset, lastPitch, pull = 0, nil, nil
 local known, sinceSolve = false, 0
+local search = 0 -- added to the yaw we plant along while the camera is not known
+local pulledFor, proof = 0, nil -- how long pulled in, and the reading the other side has to agree with
+
+local function StartOver()
+	offset, pull, lastPitch, known = 0, nil, nil, false
+	pulledFor, proof = 0, nil
+end
 
 local function Forget()
-	anchor, last, lastPitch, pull, gathering = nil, nil, nil, nil, nil
-	offset, known, sinceSolve = 0, false, 0
+	StartOver()
+	anchor, last, gathering = nil, nil, nil
+	sinceSolve, search = 0, 0
 	zoom = {}
 end
 
@@ -375,18 +418,31 @@ local function ReadCamera(left)
 	local expected = last.facing + (last.right and 0 or offset)
 	local yaw, pitch = SolveAngles(view.yaw, view.pitch)
 	if not yaw then yaw, pitch = SolveAngles(expected, 0.35) end
-	-- Something in the way pushes the camera in without changing the zoom setting: the yaw then comes out
-	-- wrong. Only the left button turns the camera on its own, so otherwise trust the yaw we expect.
-	if not known or left or last.left or not (pull or yaw and abs(Wrap(yaw - expected)) > PULLED) then
-		return yaw, pitch
+	-- the waypoint is within sight of the camera, so its bearing is a fair place to start from
+	local bearing = atan2(seen.ay, seen.ax)
+	if not yaw then yaw, pitch = SolveAngles(bearing - SIDE, 0.35) end
+	if not yaw then yaw, pitch = SolveAngles(bearing + SIDE, 0.35) end
+	-- Only the left button turns the camera on its own often enough to matter here
+	if not known or left or last.left then return yaw, pitch end
+	if not pull and yaw then
+		if abs(Wrap(yaw - expected)) <= PULLED then return yaw, pitch end
+		-- turning back towards the player's back is the game's camera follow, not a wall
+		if abs(Wrap(yaw - last.facing)) < abs(Wrap(expected - last.facing)) then return yaw, pitch end
 	end
+	-- Something in the way pushes the camera in without changing the zoom setting: the yaw then comes out
+	-- wrong. Believe that only if the yaw we expect explains the marker with a clearly shorter distance.
 	seen.yaw, seen.held = expected, pull or seen.dist
 	local miss = OffCentre(expected) < OFF_CENTRE and PitchAtDistance or PitchAndDistance
 	local p, dist = Solve(miss, view.pitch, seen.held, 0.3, 3)
-	if not (p and dist >= 0 and dist <= seen.dist + RELEASED and Believable(p, dist, seen.pivot)) then
+	-- A wall puts the camera at the same distance whichever side the waypoint is. A camera that only turned does
+	-- not, and then the direct solve was right.
+	if dist and yaw and proof and anchor.side ~= proof.side and abs(dist - proof.dist) > DIFFERS then
 		return yaw, pitch
 	end
-	return Wrap(expected), p, dist < seen.dist - RELEASED and dist or nil
+	if p and dist >= 0 and dist < seen.dist - RELEASED and Believable(p, dist, seen.pivot) then
+		return Wrap(expected), p, dist
+	end
+	return yaw, pitch
 end
 
 local function Track(px, py, transform, facing, drawn, dt, key, guess)
@@ -408,7 +464,9 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 				local yaw, pitch, dist = ReadCamera(left)
 				if yaw then
 					solved, pull = true, dist
-					known = true
+					if not dist or (proof and anchor.side ~= proof.side) then proof = nil end
+					if not dist then pulledFor = 0 end
+					known, anchor.blind = true, false
 					offset = Wrap(yaw - last.facing)
 					local nod = lastPitch and pitch - lastPitch or 0
 					lastPitch = pitch
@@ -440,6 +498,8 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess)
 		Aim(Wrap(facing + offset), view.pitch)
 		lastPitch = nil
 	end
+	if solved then search = 0 end
+	if solved and pull then pulledFor = pulledFor + dt end
 	view.x, view.y = px, py
 	view.dist = pull and min(pull, drawn) or drawn
 	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right }
@@ -477,13 +537,27 @@ function Camera.Update(dt)
 	local drawn = DrawnZoom(setting, dt)
 	local owned = Own()
 	local solved = Track(px, py, transform, facing, drawn, dt, key, guess)
-	if owned and NeedsMove(px, py) then Plant(px, py, transform, view.yaw) end
+	local check = anchor and pull and not proof and pulledFor >= CHECK
+	if owned and (check or NeedsMove(px, py)) then
+		-- a waypoint given up without ever being read: look somewhere else
+		if anchor and anchor.blind and anchor.bad > 5 then search = search + SEARCH end
+		local side = 1
+		if check then
+			side, pulledFor, proof = -anchor.side, 0, { side = anchor.side, dist = pull }
+		end
+		Plant(px, py, transform, view.yaw + search, side)
+		if anchor then anchor.blind = not known end
+	end
 
 	sinceSolve = solved and 0 or sinceSolve + dt
 	local fresh = sinceSolve <= GRACE + 1e-6
-	if not fresh then known = false end
-	local usable = known and fresh
-	Camera.status = blocked and "blocked" or not fresh and "lost" or "ok"
+	if not fresh and known then
+		-- search again, starting along the way we face
+		StartOver()
+		anchor = nil
+	end
+	local usable = known and fresh and not unreadable
+	Camera.status = (blocked or unreadable) and "blocked" or not fresh and "lost" or "ok"
 	return usable
 end
 
@@ -502,9 +576,9 @@ function Camera.Start()
 	if started then return end
 	started = true
 	HideMarker()
-	local uiMap, x, y, z = PlainPoint(C_Map.GetUserWaypoint())
-	held = { map = uiMap, x = x, y = y, z = z, tracked = Tracked(), quest = Quest() }
-	ours, seenQuest, retakenAt, ownedSince, blocked = nil, held.quest, nil, nil, false
+	held, ours, seenQuest = { tracked = false }, nil, nil
+	Note()
+	retakenAt, ownedSince, blocked, unreadable = nil, nil, false, false
 	Forget()
 	Camera.status = "ok"
 	overlay:Show()
@@ -512,10 +586,8 @@ end
 
 function Camera.Stop()
 	if not started then return end
-	if ours then
-		Check()
-		Restore()
-	end
+	-- with no pin of ours nothing was changed; an unreadable one may not be ours to overwrite
+	if ours then Restore(Note() ~= "unreadable") end
 	started, held, ours, blocked = false, nil, nil, false
 	Forget()
 	Camera.status = "ok"

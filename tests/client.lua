@@ -23,8 +23,10 @@ client.uiMap = 1429
 ---------------------------------------------------------------- secret values
 local Secret = {} -- arithmetic on these errors, as in the game
 local secret = false
-local function S(v)
-	if secret and v ~= nil then return setmetatable({}, Secret) end
+-- client.secret(true) hides everything; client.secret("facing") only that kind of value:
+-- position, facing, zoom, marker, waypoint, quest or form
+local function S(v, kind)
+	if v ~= nil and (secret == true or secret == kind) then return setmetatable({}, Secret) end
 	return v
 end
 function client.secret(on) secret = on end
@@ -61,7 +63,7 @@ local function ToMap(uiMap, x, y)
 end
 
 C_Map = {
-	GetBestMapForUnit = function() return S(client.uiMap) end,
+	GetBestMapForUnit = function() return S(client.uiMap, "position") end,
 	GetWorldPosFromMapPos = function(uiMap, pos)
 		if not client.maps[uiMap] then return end
 		local x, y = ToWorld(uiMap, pos:GetXY())
@@ -70,7 +72,7 @@ C_Map = {
 	GetPlayerMapPosition = function(uiMap)
 		if not client.maps[uiMap] then return end
 		local mx, my = ToMap(uiMap, client.player.x, client.player.y)
-		return Vector(S(mx), S(my))
+		return Vector(S(mx, "position"), S(my, "position"))
 	end,
 	CanSetUserWaypointOnMap = function(uiMap) return client.maps[uiMap] ~= nil end,
 	SetUserWaypoint = function(point)
@@ -79,7 +81,11 @@ C_Map = {
 		client.fire("USER_WAYPOINT_UPDATED")
 		return true
 	end,
-	GetUserWaypoint = function() return Copy(client.waypoint) end,
+	GetUserWaypoint = function()
+		local p = Copy(client.waypoint)
+		if p then p.position.x, p.position.y = S(p.position.x, "waypoint"), S(p.position.y, "waypoint") end
+		return p
+	end,
 	HasUserWaypoint = function() return client.waypoint ~= nil end,
 	ClearUserWaypoint = function()
 		client.waypoint, client.tracked = nil, false
@@ -94,7 +100,7 @@ C_SuperTrack = {
 		client.fire("SUPER_TRACKING_CHANGED")
 	end,
 	IsSuperTrackingUserWaypoint = function() return client.tracked end,
-	GetSuperTrackedQuestID = function() return client.quest end,
+	GetSuperTrackedQuestID = function() return S(client.quest, "quest") end,
 	SetSuperTrackedQuestID = function(id)
 		client.quest = id
 		client.fire("SUPER_TRACKING_CHANGED")
@@ -177,12 +183,12 @@ function client.fire(event, ...)
 end
 
 ---------------------------------------------------------------- the player
-function GetPlayerFacing() return S(client.player.facing % (2 * pi)) end
-function GetCameraZoom() return S(client.camera.zoom) end
+function GetPlayerFacing() return S(client.player.facing % (2 * pi), "facing") end
+function GetCameraZoom() return S(client.camera.zoom, "zoom") end
 function GetCVar(name) if name == "cameraFov" then return "90" end end
 function UnitRace() return client.race, client.race end
 function IsMounted() return client.mounted end
-function GetShapeshiftFormID() return client.form end
+function GetShapeshiftFormID() return S(client.form, "form") end
 function IsInInstance() return client.instance end
 function InCombatLockdown() return client.combat end
 function IsMouseButtonDown(button)
@@ -203,6 +209,8 @@ local function Snapshot()
 	return { yaw = c.yaw, pitch = c.pitch, pivot = c.pivot, dist = dist, x = p.x, y = p.y }
 end
 
+-- This is the same camera model, 0.98156 constant included, that Camera.lua assumes. Specs therefore show that
+-- Camera inverts the model, not that the model matches the game; only play in the game can show that.
 local function Project(c, x, y, z)
 	x, y, z = x - c.x, y - c.y, z - c.pivot
 	local cy, sy, cp, sp = cos(c.yaw), sin(c.yaw), cos(c.pitch), sin(c.pitch)
@@ -227,7 +235,7 @@ local function Gauss() return sqrt(-2 * log(Random())) * cos(2 * pi * Random()) 
 
 local marker = { x = 0, y = 0, valid = false, clamped = false }
 local markerFrame = {
-	GetCenter = function() return S(marker.x * UI_SCALE), S(marker.y * UI_SCALE) end,
+	GetCenter = function() return S(marker.x * UI_SCALE, "marker"), S(marker.y * UI_SCALE, "marker") end,
 	GetEffectiveScale = function() return 1 end,
 }
 C_Navigation = {

@@ -376,6 +376,234 @@ test("secret from the start, and stop while secret", function()
 	assert(w.client.waypoint == original)
 end)
 
+---------------------------------------------------------------- a camera that turns on its own
+local function percentile(errors, q)
+	table.sort(errors)
+	return errors[math.max(1, floor(#errors * q))]
+end
+
+-- run for n frames, moving the camera with turn(i); returns the errors and whether every frame was usable
+local function drive(w, n, turn)
+	local errors, all = {}, true
+	for i = 1, n do
+		if turn then turn(i) end
+		if w.moving then run_along(w.client, w.client.player.facing) end
+		w.client.step(1)
+		all = all and w.usable
+		errors[#errors + 1] = miss(w)
+	end
+	return errors, all
+end
+
+-- left-drag the camera away, let go, then let it swing back behind the player at rate rad/s (nil: at once)
+local function swing_back(zoom, rate, drag, moving)
+	local w = world()
+	local c = w.client
+	c.camera.zoom, w.moving = zoom, moving
+	w.Camera.Start()
+	drive(w, 120)
+	c.mouse.left = true
+	drive(w, 90, function(i) c.camera.yaw = 1 + drag * i / 90 end)
+	c.mouse.left = false
+	drive(w, 30)
+	local left = drag
+	local during = drive(w, rate and math.ceil(math.abs(drag) / rate * 60) or 1, function()
+		local step = rate and math.min(math.abs(left), rate / 60) or math.abs(left)
+		left = left - (left > 0 and step or -step)
+		c.camera.yaw = 1 + left
+	end)
+	drive(w, 30)
+	local after, all = drive(w, 180)
+	return percentile(during, 0.5), percentile(during, 1), percentile(after, 1), all, w.Camera.status
+end
+
+for _, rate in ipairs({ 0.5, 1.5, 3, "snap" }) do
+	for _, zoom in ipairs({ 8, 12 }) do
+		test(string.format("camera swings back after a left drag: %s rad/s, zoom %d", rate, zoom), function()
+			for _, drag in ipairs({ 1.5, -1.5 }) do
+				for _, moving in ipairs({ true, false }) do
+					local r = rate ~= "snap" and rate or nil
+					local during, peak, after, all, status = swing_back(zoom, r, drag, moving)
+					local where = string.format(" (drag %g, %s)", drag, moving and "running" or "standing")
+					assert(after < 6, "after " .. after .. where)
+					assert(all and status == "ok", status .. where)
+					-- The marker is a frame behind, so a swinging camera is off by about a frame's turn (13 px per
+					-- rad/s), and by up to six frames' turn while the marker leaves the screen and the moved waypoint settles.
+					assert(not r or during < 6 + 15 * r, "during " .. during .. where)
+					assert(not r or peak < 6 + 65 * r, "peak " .. peak .. where)
+				end
+			end
+		end)
+	end
+end
+
+-- camera keys or a saved view turn the camera away from the player's back with no mouse button held
+for _, rate in ipairs({ 1.5, 3, "snap" }) do
+	for _, zoom in ipairs({ 8, 12 }) do
+		test(string.format("camera turns away on its own: %s rad/s, zoom %d", rate, zoom), function()
+			for _, turn in ipairs({ 0.3, 1.5, -1.5, 3 }) do
+				for _, moving in ipairs({ true, false }) do
+					local w = world()
+					local c = w.client
+					c.camera.zoom, w.moving = zoom, moving
+					w.Camera.Start()
+					drive(w, 120)
+					local frames = rate == "snap" and 1 or math.ceil(math.abs(turn) / rate * 60)
+					drive(w, frames, function(i) c.camera.yaw = 1 + turn * i / frames end)
+					drive(w, 120)
+					local after, all = drive(w, 180)
+					local where = string.format(" (turn %g, %s)", turn, moving and "running" or "standing")
+					local worst = percentile(after, 1)
+					assert(worst < 6, "after " .. worst .. where .. " " .. w.Camera.status)
+					assert(all and w.Camera.status == "ok", w.Camera.status .. where)
+				end
+			end
+		end)
+	end
+end
+
+test("a camera it cannot see is searched for", function()
+	for _, off in ipairs({ 1.5, -1.5, 2.5, 3.14 }) do
+		local w = world()
+		w.client.camera.yaw = 1 + off
+		w.Camera.Start()
+		w.client.step(180)
+		assert(w.usable and miss(w) < 1, "camera " .. off .. " rad off: " .. w.Camera.status)
+	end
+end)
+
+test("a lost solve starts over", function()
+	local w = world()
+	w.Camera.Start()
+	w.client.step(60)
+	w.client.markerHidden = true
+	w.client.camera.yaw, w.client.player.facing = 3.5, 1
+	w.client.step(60)
+	w.client.markerHidden = false
+	w.client.step(180)
+	assert(w.usable and miss(w) < 1, w.Camera.status)
+end)
+
+---------------------------------------------------------------- what was there before the first pin of ours
+local function pin(x) return UiMapPoint.CreateFromCoordinates(1429, x, 0.6) end
+
+test("a pin and a quest picked before our first pin are kept", function()
+	for _, wait in ipairs({ "none", "position" }) do
+		local w = world()
+		original_waypoint(w.client)
+		w.Camera.Start()
+		if wait == "position" then
+			w.client.secret("position")
+			w.client.step(30)
+		end
+		w.client.waypoint, w.client.tracked, w.client.quest = pin(0.6), false, 42
+		w.client.secret(false)
+		w.client.step(120)
+		w.Camera.Stop()
+		assert(w.client.waypoint == pin(0.6) and w.client.tracked == false, wait)
+		assert(w.client.quest == 42, wait)
+	end
+end)
+
+test("a pin cleared before our first pin stays cleared", function()
+	local w = world()
+	original_waypoint(w.client)
+	w.Camera.Start()
+	w.client.waypoint, w.client.tracked = nil, false
+	w.client.step(120)
+	w.Camera.Stop()
+	assert(w.client.waypoint == nil)
+end)
+
+test("a waypoint that cannot be read is left alone", function()
+	local w = world()
+	original_waypoint(w.client)
+	w.client.secret("waypoint")
+	w.Camera.Start()
+	w.client.attempts = 0
+	w.client.step(120)
+	assert(w.client.attempts == 0, "planted over it")
+	assert(w.usable == false and w.Camera.status == "blocked", w.Camera.status)
+	w.Camera.Stop()
+	assert(w.client.waypoint == pin(0.25) or w.client.waypoint.position.x == 0.25)
+	assert(w.client.tracked == true)
+end)
+
+test("an unreadable waypoint set mid-trip is left alone", function()
+	local w = world()
+	w.Camera.Start()
+	w.client.step(120)
+	w.client.waypoint = pin(0.6)
+	w.client.secret("waypoint")
+	w.client.attempts = 0
+	w.client.step(120)
+	assert(w.client.attempts == 0 and w.usable == false)
+	w.Camera.Stop()
+	assert(w.client.waypoint == pin(0.6))
+end)
+
+test("an old pin of ours put back is not taken for the player's", function()
+	local w = world()
+	local original = original_waypoint(w.client)
+	w.Camera.Start()
+	w.client.step(30)
+	local first = C_Map.GetUserWaypoint()
+	for _ = 1, 900 do
+		run_along(w.client, 1)
+		w.client.step(1)
+	end
+	assert(w.client.waypoint ~= first, "our pin should have moved")
+	w.client.waypoint = first
+	w.client.step(120)
+	assert(w.usable and w.Camera.status == "ok", w.Camera.status)
+	w.Camera.Stop()
+	assert(w.client.waypoint == original)
+
+	-- and after a stop, one left behind is not the player's either
+	w.client.waypoint, w.client.tracked = first, true
+	w.Camera.Start()
+	w.client.step(120)
+	assert(w.Camera.Saved().map == nil)
+	w.Camera.Stop()
+	assert(w.client.waypoint == nil)
+end)
+
+---------------------------------------------------------------- one secret value at a time
+for _, kind in ipairs({ "position", "facing", "zoom", "marker", "waypoint", "quest", "form" }) do
+	test("secret " .. kind .. " alone", function()
+		local w = world()
+		w.client.quest, w.client.form = 176, 1
+		original_waypoint(w.client)
+		w.Camera.Start()
+		w.client.step(120)
+		assert(w.usable, w.Camera.status)
+		w.client.secret(kind)
+		w.client.attempts = 0
+		w.client.step(60)
+		if kind == "quest" then
+			assert(w.usable, "a quest we cannot read does not stop the camera")
+		else
+			assert(w.usable == false)
+			local expected = { marker = "lost", waypoint = "blocked" }
+			assert(w.Camera.status == (expected[kind] or "nowhere"), w.Camera.status)
+		end
+		w.client.secret(false)
+		w.client.step(180)
+		assert(w.usable and w.Camera.status == "ok", w.Camera.status)
+		w.Camera.Stop()
+		assert(w.client.quest == 176, "quest " .. tostring(w.client.quest))
+		assert(w.client.waypoint.position.x == 0.25)
+	end)
+end
+
+test("a shapeshift form that cannot be read is not learned as foot", function()
+	local w = height_world()
+	w.client.form = 1
+	w.client.secret("form")
+	play(w, 60)
+	assert(not (NaviDB and NaviDB.height))
+end)
+
 ---------------------------------------------------------------- the player
 test("Player gives the continent and world position", function()
 	local w = world()
