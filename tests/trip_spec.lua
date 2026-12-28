@@ -754,6 +754,7 @@ local function place(map, x, y) at(map, x, y) end
 local function walkPath()
 	local path = Trip.Snapshot().path
 	assert(path, "no path to walk")
+	client.player.speed = 7
 	for i = 2, #path do
 		local a, b = path[i - 1], path[i]
 		local d = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
@@ -762,9 +763,13 @@ local function walkPath()
 			place(a.map, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 			run(1 / 6)
 			local state = Trip.Snapshot().state
-			if state ~= "walking" and state ~= "waiting" then return end
+			if state ~= "walking" and state ~= "waiting" then
+				client.player.speed = 0
+				return
+			end
 		end
 	end
+	client.player.speed = 0
 end
 
 local function until_(seconds, fn, what)
@@ -858,8 +863,8 @@ case("a real trip: Auberdine to Theramore", function()
 	walkPath()
 	until_(30, function() return Trip.Snapshot().state == "idle" end, "arrival")
 	printed("Auberdine to Theramore")
-	-- two boats share the first crossing's lane, so the engine cannot tell which is under you: no riding line there
-	said("walking", "waiting: Take the boat to Menethil Harbor / leaves in about 1 min", "walking",
+	said("walking", "waiting: Take the boat to Menethil Harbor / leaves in about 1 min",
+		"riding: Sailing to Menethil Harbor", "walking",
 		"waiting: Take the boat to Theramore / leaves in about 1 min", "riding: Sailing to Theramore", "walking",
 		"arrived", "idle")
 	is(#Engine.errors, 0, Engine.errors[1])
@@ -888,7 +893,8 @@ case("a real trip: Orgrimmar to Undercity", function()
 	walkPath()
 	until_(30, function() return Trip.Snapshot().state == "idle" end, "arrival")
 	printed("Orgrimmar to Undercity")
-	said("walking", "waiting: Take the zeppelin to Undercity", "walking", "waiting: Take the lift", "walking",
+	said("walking", "waiting: Take the zeppelin to Undercity", "riding: Flying to Undercity", "walking",
+		"waiting: Take the lift", "walking",
 		"arrived", "idle")
 	is(#Engine.errors, 0, Engine.errors[1])
 end)

@@ -648,6 +648,14 @@ function Camera.Stop()
 	overlay:Hide()
 end
 
+-- puts back what Saved returned before a reload or logout, when the waypoint left set is one of ours
+function Camera.Restore(saved)
+	if started then return end
+	held = saved
+	Restore(true)
+	held = nil
+end
+
 function Camera.Saved()
 	if not held then return end
 	return { map = held.map, x = held.x, y = held.y, z = held.z, tracked = held.tracked, quest = held.quest }

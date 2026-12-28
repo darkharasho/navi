@@ -14,6 +14,7 @@ client.mouse = { left = false, right = false }
 client.tracked, client.quest = false, 0
 client.race, client.mounted, client.form = "Human", false, nil
 client.combat, client.instance = false, false
+client.instanceID, client.taxi = 0, false
 client.noise = 0 -- standard deviation of the marker's position, px
 client.markerHidden = false
 client.clock = 0
@@ -602,7 +603,8 @@ C_EncodingUtil = {
 function GetFramerate() return 1 / FRAME end
 function GetServerTime() return 1800000000 + math.floor(client.clock) end
 function geterrorhandler() return function(message) error(message, 0) end end
-function GetUnitSpeed() return 0, 7 end
+-- the player's own speed, which a transport adds nothing to
+function GetUnitSpeed() return client.player.speed or 0, 7 end
 function UnitPosition()
 	return S(client.player.x, "position"), S(client.player.y, "position"), 0, S(client.player.map, "position")
 end
@@ -616,7 +618,7 @@ function UnitIsPlayer() return false end
 function UnitIsUnit() return false end
 function UnitCanAttack() return false end
 function UnitIsDeadOrGhost() return false end
-function UnitOnTaxi() return false end
+function UnitOnTaxi() return client.taxi end
 function UnitInVehicle() return false end
 function IsFlying() return false end
 function IsFalling() return false end
@@ -625,7 +627,7 @@ function IsPlayerMoving() return false end
 function IsShiftKeyDown() return client.keys.shift end
 function IsInGroup() return false end
 function IsInRaid() return false end
-function GetInstanceInfo() return "", "none" end
+function GetInstanceInfo() return "", "none", 0, "", 5, 0, false, client.instanceID end
 function GetBindLocation() end
 UNKNOWN = "Unknown"
 
