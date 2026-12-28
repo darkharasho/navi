@@ -1,5 +1,9 @@
 -- The generated engine: what tools/import_engine.py writes, and that nothing it needs is missing.
 local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
+-- The road data as tools/import_engine.py writes it from PIN. Baking the edges takes a minute, so that is not done
+-- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
+local ROAD_CELLS = "f7978bdf86ef827313a7f9557dfec908a614f1a2a4b96d6a937f70cca9510389"
+local ROAD_EDGES = "99229a5b5bd1ec096fb20bf8aaa9d9d0054c13381887833310ac4664b499da96"
 local source = os.getenv("NAVI_SPF_SOURCE") or (os.getenv("HOME") .. "/dev/navi-upstream/shortest-path-forever")
 
 local function check(ok, message)
@@ -35,13 +39,34 @@ check(io.open(source .. "/ShortestPathForever.toc"), "no checkout of the engine 
 local first, second = output("mktemp -d"):gsub("\n", ""), output("mktemp -d"):gsub("\n", "")
 for _, out in ipairs({ first, second }) do
 	output("mkdir " .. quote(out .. "/Navi") .. " && cp Navi/Navi.toc " .. quote(out .. "/Navi/"))
-	output("nice -n 19 python3 -I tools/import_engine.py --source " .. quote(source) .. " --out " .. quote(out))
+	output("nice -n 19 python3 -I tools/import_engine.py --no-bake --source " .. quote(source) .. " --out " .. quote(out))
 end
 output("diff -r " .. quote(first) .. " " .. quote(second))
-for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav", "Navi_Maps/RoadEdges.lua" }) do
+for _, path in ipairs({ "Navi/Navi.toc", "Navi/Engine/spf", "Navi_Maps/Nav" }) do
 	output("diff -r " .. quote(first .. "/" .. path) .. " " .. quote(path))
 end
 output("rm -rf " .. quote(first) .. " " .. quote(second))
+
+---------------------------------------------------------------- a patch that no longer fits writes nothing
+local broken = output("mktemp -d"):gsub("\n", "")
+output("mkdir -p " .. quote(broken .. "/Navi/Engine/spf") .. " && cp Navi/Navi.toc " .. quote(broken .. "/Navi/")
+	.. " && echo old > " .. quote(broken .. "/Navi/Engine/spf/old.lua"))
+local script = [==[
+import sys; sys.path.insert(0, "tools"); import import_engine as i
+i.PATCHES["Journey/JourneySearch.lua"] += (("no such text", ""),)
+sys.argv = ["", "--no-bake", "--source", sys.argv[1], "--out", sys.argv[2]]
+i.main()
+]==]
+output("! nice -n 19 python3 -I -B -c " .. quote(script) .. " " .. quote(source) .. " " .. quote(broken) .. " 2>/dev/null")
+check(output("find " .. quote(broken .. "/Navi/Engine/spf") .. " -type f"):match("^[^\n]*old%.lua\n$"),
+	"a failed import left a half-written engine")
+output("rm -rf " .. quote(broken))
+
+---------------------------------------------------------------- the road data is the recorded one
+local function sha(path) return output("sha256sum < " .. quote(path)):match("^%x+") end
+local cells, edges = sha("Navi/Engine/spf/Data/RoadCells.lua"), sha("Navi_Maps/RoadEdges.lua")
+check(cells == ROAD_CELLS, "RoadCells.lua is " .. cells .. ": rebake RoadEdges.lua and record both")
+check(edges == ROAD_EDGES, "RoadEdges.lua is " .. edges .. ", not the recorded bake")
 
 ---------------------------------------------------------------- the upstream names are gone
 local engine = lines(output("find Navi/Engine -name '*.lua' | sort"))

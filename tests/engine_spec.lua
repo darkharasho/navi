@@ -45,7 +45,7 @@ local function settled()
 	local loading = Engine.Status()
 	local pending = ns.JourneyStatus()
 	local plan = Engine.Plan()
-	return not loading and not pending and not (plan and plan.provisional)
+	return not loading and not pending and not (plan and plan.provisional) and not ns.JourneySearch.Walks.Upgrading()
 end
 
 -- starts a journey and runs frames until it is planned; returns the plan and the simulated seconds it took
