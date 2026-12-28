@@ -66,13 +66,8 @@ local function altClick(x, y)
 end
 
 local function prompt()
-	for _, frame in ipairs(client.frames) do
-		local strings = frame.strings
-		if strings and strings[1].font == "GameFontNormalLarge" then
-			if frame:IsShown() then return strings[1].text end
-			return
-		end
-	end
+	local message = Navi.Prompt
+	if message.frame:IsShown() then return message.look.title.text end
 end
 
 local function lineFrame()

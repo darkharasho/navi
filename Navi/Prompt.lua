@@ -1,99 +1,55 @@
--- The card near the top of the screen: what to do when it is something other than walking, and how far off it is.
+-- The message near the top of the screen: what to do when it is something other than walking, and how far off it is.
+-- This decides what is shown and when; the files under Prompt/ are the four ways it can look.
 local _, Navi = ...
 
-local Engine, Icons = Navi.Engine, Navi.Icons
-local Usable = Engine.Usable
-local abs, ceil, floor, max, min, sin, sqrt, pi = math.abs, math.ceil, math.floor, math.max, math.min, math.sin,
-	math.sqrt, math.pi
+local Engine, Styles = Navi.Engine, Navi.Styles
+local abs, floor, max, min, sqrt = math.abs, math.floor, math.max, math.min, math.sqrt
 
-local FADE, SLIDE, DROP = 0.2, 0.25, 16 -- seconds to fade, and to slide in from how far above
-local PULSE = 0.8 -- seconds the glow lasts
-local LOOK = 0.2 -- seconds between looks at how far off the stop is
-local TOP = -140
-local LEAST, MOST = 300, 560 -- the card's width
-local ACCENT, PAD, GAP, ICON, FAR = 4, 12, 12, 40, 80 -- FAR: the width kept for the distance
+local ENTER, LEAVE, DROP = 0.35, 0.2, 16 -- seconds to come in and to go, and how far above it comes from
+local LOOK = 0.2 -- seconds between looks at how far off the stop is, and how soon it leaves
 local NEAR = 8 -- yards within which the distance says nothing
 local TRAM = 369 -- no distances in the Deeprun Tram, which has no map
-local CALM, ALARM = { 0.04, 0.05, 0.07, 0.82 }, { 0.3, 0.13, 0.02, 0.88 } -- the panel
-local AMBER = { 1, 0.62, 0.1 }
+local AMBER = { 1, 0.64, 0.227 }
+local SAMPLE_FOR = 4
 
 local Prompt = {}
 Navi.Prompt = Prompt
 
 local frame = CreateFrame("Frame", nil, UIParent)
-frame:SetSize(LEAST, ICON + 2 * PAD)
-frame:SetPoint("TOP", UIParent, "TOP", 0, TOP)
+frame:SetSize(1, 1)
+frame:SetPoint("TOP", UIParent, "TOP", 0, -12)
 frame:SetFrameStrata("HIGH")
 frame:SetFrameLevel(5)
 frame:EnableMouse(false)
 frame:Hide()
 
-local panel = frame:CreateTexture(nil, "BACKGROUND")
-panel:SetAllPoints(frame)
-local accent = frame:CreateTexture(nil, "ARTWORK")
-accent:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-accent:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-accent:SetWidth(ACCENT)
-local icon = frame:CreateTexture(nil, "ARTWORK")
-icon:SetPoint("CENTER", frame, "LEFT", ACCENT + PAD + ICON / 2, 0)
+-- runs the glow or bob of a new instruction, and is shown while it does
+local anim = CreateFrame("Frame", nil, frame)
+anim:EnableMouse(false)
+anim:Hide()
 
-local function Text(font, size, justify)
-	local text = frame:CreateFontString(nil, "OVERLAY", font)
-	text:SetFont(STANDARD_TEXT_FONT, size, "")
-	text:SetJustifyH(justify)
-	text:SetWordWrap(true)
-	text:SetNonSpaceWrap(true)
-	return text
-end
-
-local title = Text("GameFontNormalLarge", 21, "LEFT")
-local detail = Text("GameFontHighlight", 14, "LEFT")
-detail:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
-detail:SetTextColor(0.8, 0.82, 0.86)
-local distance = Text("GameFontNormalLarge", 20, "RIGHT")
-distance:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
-distance:SetWidth(FAR)
-distance:SetTextColor(1, 1, 1)
-distance:Hide()
-
--- behind the card, so that what shows of it is a soft rim
-local glow = CreateFrame("Frame", nil, frame)
-glow:SetAllPoints(frame)
-glow:SetFrameLevel(4)
-glow:EnableMouse(false)
-glow:Hide()
-local halo = {}
-for i, ring in ipairs({ { 4, 0.6 }, { 10, 0.25 } }) do
-	local reach = ring[1]
-	local texture = glow:CreateTexture(nil, "BACKGROUND")
-	texture:SetPoint("TOPLEFT", glow, "TOPLEFT", -reach, reach)
-	texture:SetPoint("BOTTOMRIGHT", glow, "BOTTOMRIGHT", reach, -reach)
-	texture:SetBlendMode("ADD")
-	halo[i] = { texture = texture, strength = ring[2] }
-end
-
-Prompt.frame, Prompt.panel, Prompt.accent, Prompt.icon = frame, panel, accent, icon
-Prompt.title, Prompt.detail, Prompt.distance, Prompt.glow = title, detail, distance, glow
+Prompt.frame, Prompt.anim = frame, anim
+Prompt.looks = {} -- by style, built when first used
+Prompt.style = "floating"
+Prompt.look = nil -- the one in use, once something has been shown
 
 local standing, standingDetail, standingInfo -- what Show asked for
 local flash -- the message over it, while there is one
-local announced, flashed -- the instruction and the warning that have had their glow
+local sample -- the made-up instruction shown when a style is chosen
+local announced, flashed -- the instruction and the warning that have had their entrance
 local alpha, target = 0, 0
-local slid, pulsed, waited = SLIDE, 0, 0
-local place -- the stop the card is about, while its distance is wanted
+local slid, played, waited = ENTER, 0, 0
+local place, leaves, period, fixed -- of what is shown: its stop, its departure, and a sample's distance
 local yards -- as shown, nil when not
+local view = {} -- what the look is filled with
 
-function Prompt.Recolor()
-	local line = Navi.Line.BLUE
-	local colour = flash and AMBER or line
-	accent:SetColorTexture(colour[1], colour[2], colour[3], 1)
-	for _, ring in ipairs(halo) do
-		ring.texture:SetColorTexture(colour[1], colour[2], colour[3], ring.strength)
-	end
+local function Colour()
+	return flash and AMBER or Navi.Line.BLUE
 end
 
 -- yards to the stop as they are to be shown, or nothing
 local function Away()
+	if fixed then return fixed end
 	if not place or place.map == TRAM then return end
 	local map, x, y = Engine.Position()
 	if map ~= place.map then return end
@@ -103,131 +59,156 @@ local function Away()
 	return floor(away + 0.5)
 end
 
-local function Measure(text, most)
-	local width = text:GetUnboundedStringWidth()
-	return Usable(width) and ceil(width) + 1 or most
+-- the fraction of its round left before the transport goes
+local function Left()
+	if not (leaves and period and period > 0) then return end
+	local left = leaves - GetTime()
+	if left > 0 then return min(1, left / period) end
 end
 
-local function Height(text)
-	local height = text:GetStringHeight()
-	return Usable(height) and height or 0
+local function SayDistance()
+	Prompt.look:Distance(yards and yards .. " yd" or nil)
 end
 
--- sizes the card to its words, and to the distance where there is one
-local function Layout()
-	local left = ACCENT + PAD + ICON + GAP
-	local right = PAD + (yards and FAR + GAP or 0)
-	local most = MOST - left - right
-	local wanted = Measure(title, most)
-	if detail:IsShown() then wanted = max(wanted, Measure(detail, most)) end
-	local width = max(LEAST, min(MOST, left + wanted + right))
-	local column = width - left - right
-	title:SetWidth(column)
-	detail:SetWidth(column)
-	local words = Height(title) + (detail:IsShown() and Height(detail) + 4 or 0)
-	local height = max(ICON, words) + 2 * PAD
-	frame:SetSize(width, height)
-	title:ClearAllPoints()
-	title:SetPoint("TOPLEFT", frame, "TOPLEFT", left, -(height - words) / 2)
+local function Rest()
+	anim:Hide()
+	anim:SetScript("OnUpdate", nil)
+	if Prompt.look then Prompt.look:Rest() end
 end
 
-local function Say(left)
-	local had = yards ~= nil
-	if left == yards then return end
-	yards = left
-	if left then distance:SetText(left .. " yd") end
-	distance:SetShown(left ~= nil)
-	if had ~= (left ~= nil) then Layout() end
+local function Drop(look, offset)
+	frame:ClearAllPoints()
+	frame:SetPoint("TOP", UIParent, "TOP", 0, look.top + offset)
+end
+
+local function Gone()
+	frame:Hide()
+	frame:SetScript("OnUpdate", nil)
+	Rest()
+end
+
+local function Watching()
+	return place ~= nil or leaves ~= nil and Prompt.look.Progress ~= nil
 end
 
 local function Tick(self, elapsed)
 	if alpha ~= target then
-		local step = elapsed / FADE
+		local step = elapsed / (target > alpha and ENTER or LEAVE)
 		alpha = target > alpha and min(target, alpha + step) or max(target, alpha - step)
 		if abs(alpha - target) < 1e-6 then alpha = target end
 		self:SetAlpha(alpha)
-		if alpha == 0 then
-			self:Hide()
-			glow:Hide()
-			glow:SetScript("OnUpdate", nil)
-			return self:SetScript("OnUpdate", nil)
-		end
+		if alpha == 0 then return Gone() end
 	end
-	if slid < SLIDE then
-		slid = min(SLIDE, slid + elapsed)
-		local left = 1 - slid / SLIDE
-		self:SetPoint("TOP", UIParent, "TOP", 0, TOP + DROP * left * left)
+	if slid < ENTER then
+		slid = min(ENTER, slid + elapsed)
+		local left = 1 - slid / ENTER
+		Drop(Prompt.look, DROP * left * left)
 	end
-	if place then
+	local watching = Watching()
+	if watching then
 		waited = waited + elapsed
 		if waited >= LOOK then
 			waited = 0
-			Say(Away())
+			local away = Away()
+			if away ~= yards then
+				yards = away
+				SayDistance()
+			end
+			if Prompt.look.Progress then Prompt.look:Progress(Left()) end
 		end
 	end
-	if alpha == target and slid >= SLIDE and not place then self:SetScript("OnUpdate", nil) end
+	if alpha == target and slid >= ENTER and not watching then self:SetScript("OnUpdate", nil) end
 end
 
-local function Glow(self, elapsed)
-	pulsed = pulsed + elapsed
-	if pulsed >= PULSE then
-		self:Hide()
-		return self:SetScript("OnUpdate", nil)
-	end
-	self:SetAlpha(sin(pi * pulsed / PULSE))
+local function Animate(_, elapsed)
+	played = played + elapsed
+	if not Prompt.look:Animate(played) then Rest() end
 end
 
 local function Announce()
-	slid, pulsed = 0, 0
-	frame:SetPoint("TOP", UIParent, "TOP", 0, TOP + DROP)
-	glow:SetAlpha(0)
-	glow:Show()
-	glow:SetScript("OnUpdate", Glow)
+	slid, played = 0, 0
+	Drop(Prompt.look, DROP)
+	anim:Show()
+	anim:SetScript("OnUpdate", Animate)
+	Prompt.look:Animate(0)
+end
+
+local function Use()
+	local look = Prompt.looks[Prompt.style]
+	if not look then
+		look = Styles[Prompt.style].new(frame)
+		Prompt.looks[Prompt.style] = look
+	end
+	if Prompt.look ~= look then
+		if Prompt.look then
+			Rest()
+			Prompt.look.frame:Hide()
+		end
+		Prompt.look = look
+		look.frame:ClearAllPoints()
+		look.frame:SetPoint("TOP", frame, "TOP", 0, 0)
+		look.frame:Show()
+		look:Rest()
+		slid = ENTER
+		Drop(look, 0)
+	end
+	return look
+end
+
+local function Fill(text, sub, info)
+	local look = Use()
+	fixed = info and info.yards
+	place = info and info.place
+	leaves, period = info and info.leaves, info and info.period
+	view.title, view.detail, view.warn = text, sub, flash ~= nil
+	view.kind = flash and "warn" or info and info.kind or "message"
+	view.colour, view.next = Colour(), info and info.next
+	view.place = (place or fixed) ~= nil
+	view.bar = Left() ~= nil
+	yards = Away()
+	local width, height = look:Fill(view)
+	frame:SetSize(width, height)
+	SayDistance()
+	if look.Progress then look:Progress(Left()) end
 end
 
 local function Update()
 	local text, sub, info = standing, standingDetail, standingInfo
 	local new
-	if not standing then announced = nil end
+	if standing then sample = nil else announced = nil end
 	if flash then
 		text, sub, info = flash.text, nil, nil
 		new, flashed = flash ~= flashed, flash
 	elseif standing then
 		new, announced = standing ~= announced, standing
+	elseif sample then
+		text, sub, info = sample.text, sample.sub, sample.info
+		new, sample.seen = not sample.seen, true
 	end
 	target = text and 1 or 0
-	place = text and info and info.place or nil
 	if text then
-		-- words stay while they fade out
-		title:SetText(text)
-		detail:SetText(sub or "")
-		detail:SetShown(sub ~= nil)
-		Icons.Set(icon, info and info.kind or "message", ICON)
-		local colour = flash and ALARM or CALM
-		panel:SetColorTexture(colour[1], colour[2], colour[3], colour[4])
-		if flash then title:SetTextColor(1, 0.85, 0.4) else title:SetTextColor(1, 1, 1) end
-		Prompt.Recolor()
-		yards = Away()
-		if yards then distance:SetText(yards .. " yd") end
-		distance:SetShown(yards ~= nil)
-		Layout()
+		Fill(text, sub, info)
 		frame:Show()
 		if new then Announce() end
+	else
+		-- words stay while they fade out, and are no longer watched
+		place, leaves, fixed = nil, nil, nil
+		if alpha == 0 then return Gone() end
 	end
-	if not frame:IsShown() then return end
 	frame:SetAlpha(alpha)
 	waited = 0
 	-- with nothing left to move or watch, nothing runs
-	frame:SetScript("OnUpdate", (alpha ~= target or slid < SLIDE or place) and Tick or nil)
+	frame:SetScript("OnUpdate", (alpha ~= target or slid < ENTER or Watching()) and Tick or nil)
 end
 
--- info: the kind of thing to do, for its icon, and the place it is about, for its distance
+-- info: the kind of thing to do, for its icon; the place it is about, for its distance; when it leaves and how long
+-- its round is; and the words for what comes after
 function Prompt.Show(text, sub, info)
 	standing, standingDetail, standingInfo = text, sub, info
 	Update()
 end
 
--- takes the card away; a flash still runs its seconds
+-- takes the message away; a flash still runs its seconds
 function Prompt.Hide()
 	Prompt.Show(nil)
 end
@@ -239,6 +220,41 @@ function Prompt.Flash(text, seconds)
 	C_Timer.After(seconds, function()
 		if flash == this then
 			flash = nil
+			Update()
+		end
+	end)
+end
+
+-- the line's colour has changed
+function Prompt.Recolor()
+	if frame:IsShown() and target == 1 then Update() end
+end
+
+-- returns whether it changed
+function Prompt.SetStyle(style)
+	if style == Prompt.style then return false end
+	Prompt.style = style
+	if frame:IsShown() then
+		if target == 1 then
+			Update()
+		else
+			alpha = 0
+			Gone()
+		end
+	end
+	return true
+end
+
+-- a few seconds of a made-up instruction, unless a real one is up
+function Prompt.Sample()
+	if standing then return end
+	local this = { text = "Take the boat to Menethil Harbor", sub = "leaves in about 2 min",
+		info = { kind = "boat", yards = 35, leaves = GetTime() + 110, period = 180, next = "Then: walk to Thelsamar" } }
+	sample = this
+	Update()
+	C_Timer.After(SAMPLE_FOR, function()
+		if sample == this then
+			sample = nil
 			Update()
 		end
 	end)

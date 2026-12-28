@@ -273,12 +273,17 @@ end
 local FONT_SIZES = { GameFontNormalLarge = 16, GameFontNormal = 12, GameFontHighlight = 12 }
 function Region:SetWidth(width) self.width = width end
 function Region:SetHeight(height) self.height = height end
-function Region:SetWordWrap() end
+function Region:SetWordWrap(on) self.wraps = on end
 function Region:SetNonSpaceWrap() end
 function Region:SetJustifyH() end
 function Region:SetTextColor(r, g, b) self.textColor = { r, g, b } end
 function Region:SetBlendMode() end
-function Region:GetUnboundedStringWidth() return #(self.text or "") * self.fontSize / 2 end
+function Region:SetShadowColor() end
+function Region:SetShadowOffset() end
+function Region:SetTextureSliceMargins(left, top, right, bottom) self.slice = { left, top, right, bottom } end
+function Region:SetRotation(radians) self.rotation = radians end
+client.letter = 0.5 -- a spec may make the font wider
+function Region:GetUnboundedStringWidth() return #(self.text or "") * self.fontSize * client.letter end
 function Region:GetStringHeight()
 	local wide = self:GetUnboundedStringWidth()
 	local lines = self.width and self.width > 0 and math.ceil(wide / self.width) or 1
@@ -337,6 +342,25 @@ function client.fire(event, ...)
 	for _, f in ipairs(frames) do
 		if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 	end
+end
+
+-- where a region lies on the screen, from its one anchor: left, top, right, bottom, y running down from the top
+local ANCHORS = { TOPLEFT = { 0, 0 }, TOP = { 0.5, 0 }, TOPRIGHT = { 1, 0 }, LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 },
+	RIGHT = { 1, 0.5 }, BOTTOMLEFT = { 0, 1 }, BOTTOM = { 0.5, 1 }, BOTTOMRIGHT = { 1, 1 } }
+function client.box(region)
+	if region == UIParent then return 0, 0, W, H end
+	if region.over then return client.box(region.over) end
+	local width, height = region.width, region.height
+	if region.font then
+		width = width or region:GetUnboundedStringWidth()
+		height = height or region:GetStringHeight()
+	end
+	local point, relative, at, x, y = unpack(region.point)
+	local left, top, right, bottom = client.box(relative)
+	local from, to = ANCHORS[point], ANCHORS[at]
+	local px, py = left + (right - left) * to[1] + x, top + (bottom - top) * to[2] - y
+	left, top = px - width * from[1], py - height * from[2]
+	return left, top, left + width, top + height
 end
 
 ---------------------------------------------------------------- the world map

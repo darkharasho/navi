@@ -1,10 +1,9 @@
--- The picture for each kind of thing to do, the same on the card and on the sign.
+-- The picture on a sign for each kind of thing to do.
 local _, Navi = ...
 
 local ZEPPELIN = "Interface\\AddOns\\Navi\\Media\\Zeppelin" -- the client has no zeppelin icon
-local ATLAS = { boat = "flightmasterferry", tram = "poi-door-arrow-down", lift = "poi-door-arrow-up",
-	portal = "TaxiNode_Continent_Neutral", passage = "questlog-questtypeicon-dungeon", teleport = "Innkeeper",
-	finish = "Waypoint-MapPin-Tracked", message = "Waypoint-MapPin-Untracked" }
+local ATLAS = { boat = "flightmasterferry", tram = "poi-door-arrow-down", portal = "TaxiNode_Continent_Neutral",
+	passage = "questlog-questtypeicon-dungeon", finish = "Waypoint-MapPin-Tracked" }
 
 local Icons = {}
 Navi.Icons = Icons

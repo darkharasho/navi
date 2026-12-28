@@ -13,10 +13,11 @@ local DEFAULTS = {
 	hideInCombat = false,
 	minimap = true,
 	friendOfFishes = false,
+	topMessage = "floating",
 }
 local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
 local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
-	"friendOfFishes" }
+	"friendOfFishes", "topMessage" }
 
 local Settings = {}
 Navi.Settings = Settings
@@ -32,6 +33,9 @@ local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessval
 local function Valid(key, value)
 	local range = RANGES[key]
 	if range then return type(value) == "number" and value >= range[1] and value <= range[2] end
+	if key == "topMessage" then
+		return type(value) == "string" and value ~= "order" and Navi.Styles[value] ~= nil
+	end
 	if key ~= "lineColor" then return type(value) == "boolean" end
 	if type(value) ~= "table" then return false end
 	for i = 1, 3 do
@@ -73,6 +77,7 @@ local APPLY = {
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
+	topMessage = function() return Navi.Prompt.SetStyle(Settings.Get("topMessage")) end,
 }
 
 function Settings.Set(key, value)
@@ -84,7 +89,8 @@ function Settings.Set(key, value)
 		if type(NaviDB.settings) ~= "table" then NaviDB.settings = {} end
 		if key == "lineColor" then value = { value[1], value[2], value[3] } end
 		NaviDB.settings[key] = value
-		APPLY[key]()
+		local changed = APPLY[key]()
+		if key == "topMessage" and changed then Navi.Prompt.Sample() end
 	end
 	if controls[key] then controls[key]() end
 	for _, fn in ipairs(listeners) do
@@ -179,6 +185,23 @@ local function Slider(key, words, y)
 	end
 end
 
+-- one button of each style, the chosen one marked
+local function Styles(y)
+	Label(panel, "Top message", "TOPLEFT", 20, y)
+	local buttons = {}
+	for i, style in ipairs(Navi.Styles.order) do
+		local button = CreateFrame("CheckButton", nil, panel, "UIRadioButtonTemplate")
+		button:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y - 20 * i)
+		button.text:SetText(Navi.Styles[style].name)
+		button:SetScript("OnClick", function() Settings.Set("topMessage", style) end)
+		buttons[style] = button
+	end
+	controls.topMessage = function()
+		local chosen = Settings.Get("topMessage")
+		for style, button in pairs(buttons) do button:SetChecked(style == chosen) end
+	end
+end
+
 local function SavePlace(self)
 	self:StopMovingOrSizing()
 	local point, _, relative, x, y = self:GetPoint(1)
@@ -200,7 +223,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 324)
+	panel:SetSize(240, 424)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -218,10 +241,11 @@ local function Build()
 	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
 	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
 	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
+	Styles(-274)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -284)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -384)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

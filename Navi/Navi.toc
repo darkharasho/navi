@@ -66,6 +66,11 @@ Engine\Ready.lua
 Ride.lua
 Trip.lua
 Icons.lua
+Prompt\Parts.lua
+Prompt\Fairy.lua
+Prompt\Plaque.lua
+Prompt\Gps.lua
+Prompt\Floating.lua
 Prompt.lua
 Flights.lua
 

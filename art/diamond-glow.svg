@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<defs>
+<filter id="o" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"/></filter>
+<filter id="i" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
+<mask id="outside"><rect width="128" height="128" fill="#fff"/><rect x="35" y="35" width="58" height="58" transform="rotate(45 64 64)" fill="#000"/></mask>
+<clipPath id="inside"><path d="M64 25L103 64 64 103 25 64z"/></clipPath>
+</defs>
+<g mask="url(#outside)"><rect x="35" y="35" width="58" height="58" transform="rotate(45 64 64)" fill="#fff" filter="url(#o)"/></g>
+<g clip-path="url(#inside)" opacity=".6"><path d="M64 23L105 64 64 105 23 64z" fill="none" stroke="#fff" stroke-width="12" filter="url(#i)"/></g>
+</svg>
