@@ -241,24 +241,11 @@ case("the panel: words, order, tooltips, defaults", function()
 	end
 end)
 
-case("it opens right of the middle, and the colour picker under it, off the line ahead", function()
+case("it opens right of the middle, off the line ahead", function()
 	session()
 	local p = panel()
 	is(p.point[1] .. " " .. p.point[3], "LEFT CENTER")
 	assert(p.point[4] >= 180 and p.point[5] == 0, "over the line: " .. p.point[4])
-	click(control("Button", "Line color"))
-	local at = ColorPickerFrame.point
-	is(at[1] .. " " .. at[3], "TOPLEFT BOTTOMLEFT")
-	is(at[2], p)
-	ColorPickerFrame:cancel()
-	-- the game's own place for it, for whoever opens it next
-	is(#ColorPickerFrame.point, 1)
-	is(ColorPickerFrame.point[1], "CENTER")
-	ColorPickerFrame:ClearAllPoints()
-	ColorPickerFrame:SetPoint("TOP")
-	ColorPickerFrame:Show()
-	ColorPickerFrame:Hide()
-	is(ColorPickerFrame.point[1], "TOP", "not ours to move")
 end)
 
 case("Escape and the X close it, and where it was put is kept", function()

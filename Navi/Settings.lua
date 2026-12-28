@@ -121,25 +121,6 @@ local function Checkbox(key, words, tip, y)
 	controls[key] = function() box:SetChecked(Settings.Get(key)) end
 end
 
-local pickerHooked, pickerMoved
-
--- The game's picker opens in the middle, over the line it is colouring: it goes under the panel, and back to its own
--- place when it closes.
-local function MovePicker()
-	if not pickerHooked then
-		pickerHooked = true
-		ColorPickerFrame:HookScript("OnHide", function(self)
-			if not pickerMoved then return end
-			pickerMoved = false
-			self:ClearAllPoints()
-			self:SetPoint("CENTER")
-		end)
-	end
-	pickerMoved = true
-	ColorPickerFrame:ClearAllPoints()
-	ColorPickerFrame:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
-end
-
 local function PickColour()
 	local before = Settings.Get("lineColor")
 	ColorPickerFrame:SetupColorPickerAndShow({
@@ -150,7 +131,6 @@ local function PickColour()
 		end,
 		cancelFunc = function() Settings.Set("lineColor", before) end,
 	})
-	MovePicker()
 end
 
 local function Swatch(y)
