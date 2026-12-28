@@ -847,6 +847,27 @@ local function planned(map, from, to)
 	return walking(map, from, to)
 end
 
+-- Where the walking map followed from a leg's start stays under a deck, and followed back from its end is on it: the line
+-- is on the deck as far as that reaches. Heights by the game's models.
+for _, r in ipairs({
+	{ "Steamwheedle's pier", 1, { -6929.4, -4871 }, deck = 5.4, within = 3.5,
+		path = { { -6929.4, -4827.9, 2 }, { -6929.4, -4851.7, 2 }, { -6929.4, -4875.6, 6 }, { -6929.4, -4939.3, 6 } } },
+	{ "the deck beside Darnassus's temple", 1, { 9942.6, 2567.4 }, deck = 1318.2, within = 0.7,
+		path = { { 9906.7, 2533.4, 1316.7 }, { 9913.9, 2536.3, 1316 }, { 9920, 2541, 1316 }, { 9935.3, 2556.6, 1316 },
+			{ 9943.3, 2568.6, 1318 }, { 9954.2, 2599, 1316 } } },
+}) do
+	test("the line is on " .. r[1] .. ", not on the ground under it", function()
+		local path = {}
+		for i, q in ipairs(r.path) do path[i] = { map = r[2], x = q[1], y = q[2], z = q[3] } end
+		local goal, least, most = path[#path], math.huge, -math.huge
+		for _, q in ipairs(near_spot(r[2], path, { goal.x, goal.y }, r[3][1], r[3][2], r.within)) do
+			least, most = min(least, q.h), max(most, q.h)
+		end
+		print(string.format("     %.1f to %.1f, the deck %.1f", least, most, r.deck))
+		assert(least >= r.deck - 0.5 and most <= r.deck + 0.5, "line at " .. least .. " to " .. most)
+	end)
+end
+
 -- Hillsides that the walking map's cells, 8 yd wide, have as a level floor. They were taken for decks here, at 110 and
 -- 310, and the line held to them within 4 yd; the game's models have nothing there but a slope, at 103 and 305.
 for _, r in ipairs({
@@ -1007,13 +1028,12 @@ end)
 ---------------------------------------------------------------- underground
 -- Walks a route indoors on foot, its height the player's floor, and gives the most the line is drawn above and below
 -- the route, and the most the feet are from it.
-local SLOPED = 9 -- yards the route may be from the ground on a steep slope: a cell of 8 yards
 local function indoors(map, path)
-	-- how far a height is from the route's, or 0 where it is on a real floor or on the ground no further from the route
-	-- than the walking map may be out on a steep slope. A hill over a tunnel is further.
+	-- How far a height is from the route's, or 0 where it is on the real floor or ground nearest the route: that may be
+	-- further off, as the route is only as good as the walking map. Another storey, or the hill over a tunnel, is not it.
 	local function off(x, y, z, h)
-		local real = Terrain.Floor(map, x, y, h, 0.5)
-		return real and abs(real - h) <= 0.5 and abs(h - z) <= SLOPED and 0 or h - z
+		local real = Terrain.Floor(map, x, y, z, 24)
+		return real and abs(real - h) <= 0.5 and 0 or h - z
 	end
 	start()
 	local p = client.player
@@ -1095,16 +1115,18 @@ test("in a cave under a hill the line and feet stay on the cave's floor", functi
 	assert(worst <= 1, worst .. " yd from the cave floor")
 end)
 
--- the yards the line may be above the route and the feet from it: what 03ce566 measured, which never raised the line
--- out of a tunnel, and a little. The route is not the floor itself, and in Timbermaw Hold's tunnel the walking map
--- has a second floor some 20 yd off it.
+-- The yards the line may be above and below the route where it is not on the real floor nearest that, and the feet from
+-- it: what is measured, and a little. The route is not the floor itself: it cuts the sides of ledges and stairs, and
+-- over Talondeep it climbs the face of a rock that the ground (92.6) goes on beside.
 local INDOORS = {
-	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 6, feet = 6 },
-	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 11, feet = 23 },
-	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, feet = 6 },
+	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 1, below = 5, feet = 5.5 },
+	-- near (1527,368) the storey the route is on ends, and the next to stand on is 9 yd down
+	{ "the Undercity's ruins", 0, { 1640, 420 }, { 1545, 370 }, above = 1, below = 5, feet = 6 },
+	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 3.5, below = 4.5, feet = 12.5 },
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 3.5, below = 6.5, feet = 6.5 },
 	-- the goal is in a cliff that a cell of the walking map juts into: from y 776 on there is no floor in the game's models
-	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 2, feet = 6, cliff = 776 },
-	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 5, feet = 7 },
+	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 1, below = 1, feet = 1, cliff = 776 },
+	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 4, below = 4.5, feet = 6 },
 }
 for _, r in ipairs(INDOORS) do
 	test("the line and feet stay on the player's floor in " .. r[1], function()
@@ -1114,6 +1136,7 @@ for _, r in ipairs(INDOORS) do
 		local above, below, feet = indoors(r[2], path)
 		print(string.format("     line %.1f above and %.1f below the route at most, feet %.1f from it", above, below, feet))
 		assert(above <= r.above, "line " .. above .. " yd above the route")
+		assert(below <= r.below, "line " .. below .. " yd below the route")
 		assert(feet <= r.feet, "feet " .. feet .. " yd from the route")
 	end)
 end

@@ -24,7 +24,6 @@ local spent -- seconds the line took to draw the last frame
 
 -- Walks the player over truth, a list of spots { x, y, z } a tenth of a yard apart, at speed and frame rate, and
 -- returns how far the feet and the line ahead of them were from it, and every height drawn. walk(x, y) is what the walking map says.
-local LEDGE = 1 -- yards the true floor may change by in a frame and still be walked over
 local function stroll(map, truth, path, speed, fps, walk)
 	local Line, Camera = Navi.Line, Navi.Camera
 	Camera.Body = function() return 0, 0 end
@@ -57,7 +56,7 @@ local function stroll(map, truth, path, speed, fps, walk)
 	-- the clients before this one are garbage by now: collected here, not inside a timed frame
 	collectgarbage("collect")
 
-	local feet, line, drawn, steps, cost, frames, times = {}, {}, {}, 0, 0, 0, {}
+	local feet, line, drawn, steps, jump, cost, frames, times = {}, {}, {}, 0, 0, 0, 0, {}
 	local stride, last, was = speed / fps * 10, nil, nil
 	local i = 1
 	while i <= #truth do
@@ -78,8 +77,7 @@ local function stroll(map, truth, path, speed, fps, walk)
 				up, down = max(up, moved), min(down, moved)
 			end
 			local by = here - was
-			-- off a ledge there is no telling
-			if max(up, -down) <= LEDGE then steps = max(steps, by - up, down - by) end
+			steps, jump = max(steps, by - up, down - by), max(jump, abs(by))
 		end
 		last, was = spot, here
 		-- the line over the next 25 yards, against the truth at the same spot
@@ -100,7 +98,7 @@ local function stroll(map, truth, path, speed, fps, walk)
 	end
 	return { feet = percentile(feet, 0.95), worst = percentile(feet, 1), line = percentile(line, 0.95), step = steps,
 		cost = cost / frames * 1000, high = percentile(times, 0.99), frames = frames,
-		drawn = drawn }
+		drawn = drawn, jump = jump }
 end
 
 ---------------------------------------------------------------- made geometry
@@ -206,6 +204,38 @@ test("made geometry: feet and line within 0.5 yd, walking and mounted, 20 and 60
 					r.feet, r.line, r.step)
 				if fps == 60 and speed == 7 then print("     " .. line) end
 				if not (r.feet <= 0.5 and r.line <= 0.5 and r.step <= 0.3) then bad[#bad + 1] = line end
+			end
+		end
+	end
+	assert(#bad == 0, table.concat(bad, "\n     "))
+end)
+
+-- Run off the end of a deck without the client saying one falls, which is when the feet are left to find their own way
+-- down: they make up a part of what is left each frame, and are never more than 6 yd off. Over a drop higher than that
+-- the rest is made up at once.
+local LEDGES = { -- where along x, the ground below, the deck's height, its end
+	["a pier's end"] = { 700, -1.5, 3, 80 },
+	["a low deck's end"] = { 302.5, 0, 4, 90 },
+	["a high deck's end"] = { 900, 0, 16, 90 },
+}
+test("made geometry: off a ledge the feet come down in no more than the bound, and are down 18 yd on", function()
+	local bad = {}
+	for name, ledge in pairs(LEDGES) do
+		local y, ground, deck, stop = unpack(ledge)
+		local drop = deck - ground
+		for _, speed in ipairs({ 7, 14 }) do
+			for _, fps in ipairs({ 20, 60 }) do
+				synthetic()
+				local truth = straight(y, stop - 20, stop + 18, function(ahead) return ahead <= stop and deck or ground end)
+				local a, b = truth[1], truth[#truth]
+				local path = { { map = 0, x = a.x, y = y, z = a.z }, { map = 0, x = b.x, y = y, z = b.z } }
+				local r = stroll(0, truth, path, speed, fps, function(_, _, z) return z end)
+				local most = max(drop - 6, min(6, drop) * 6 / fps) + 0.06
+				local after = abs(Navi.Line.feet - ground)
+				local line = string.format("%s, %.1f yd, %d yd/s %d fps: %.2f yd in a frame at most (%.2f allowed), %.2f off at the end",
+					name, drop, speed, fps, r.jump, most, after)
+				print("     " .. line)
+				if r.jump > most or after > 0.1 then bad[#bad + 1] = line end
 			end
 		end
 	end
@@ -331,6 +361,26 @@ for n, place in ipairs(PLACES) do
 		assert(#bad == 0, #bad .. " of 4 over")
 	end)
 end
+
+test("a storey begun on by mistake is left when the walking map keeps saying another", function()
+	-- Goldshire's inn: the walking map says the floor upstairs, 63.8, for a second, and then the one the player is on, 57
+	local truth = {}
+	for _, leg in ipairs({ { -9466, 10, -9458, 14 }, { -9458, 14, -9466, 10 }, { -9466, 10, -9458, 14 } }) do
+		for k = 0, 89 do
+			truth[#truth + 1] = { x = leg[1] + (leg[3] - leg[1]) * k / 90, y = leg[2] + (leg[4] - leg[2]) * k / 90, z = 57 }
+		end
+	end
+	local place = { "Goldshire inn", 0, 57, -9466, 10, -9458, 14 }
+	local path, frame, upstairs = start(place, truth, true), 0, 0
+	stroll(0, truth, path, 7, 30, function()
+		frame = frame + 1
+		upstairs = max(upstairs, Navi.Line.feet or 0)
+		return frame <= 60 and 65 or 57
+	end)
+	assert(upstairs > 63, "never upstairs: " .. upstairs)
+	print(string.format("     from %.1f to %.1f", upstairs, Navi.Line.feet))
+	assert(abs(Navi.Line.feet - 57) < 1, "the feet are still at " .. Navi.Line.feet)
+end)
 
 -- Some models are not in every install, and none of what they have to stand on is in the data. Within reach of one the
 -- terrain is not taken for all there is, and the line does what it did before there were floors.
