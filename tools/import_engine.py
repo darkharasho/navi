@@ -8,11 +8,13 @@ and tar; --no-bake leaves Navi_Maps/RoadEdges.lua alone.
 """
 
 import argparse
+import base64
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 REPO = "https://github.com/cjber/shortest-path-forever"
@@ -1292,154 +1294,6 @@ local function start(job)
     ),
     # A long road walk can take seconds longer to find than a plain one. The first route shows the plain walk, and is
     # redrawn along the road when that one lands.
-    "Journey/JourneyWalks.lua": (
-        ("""local function FindWalk(planned, leg, key, water, done)
-""", """-- Walks first drawn without the preference whose road walk is still to come, and the searches for those of the plan
--- on show. A replan stops the searches; the plan that stays or is taken up starts them again (Walks.Resume).
-local drafts, upgrades = {}, {}
--- Destinations whose road walk took too long: walks there are drawn plain until the walks are forgotten.
-local given = {}
--- Yards between a walk's ends over which the road walk takes long enough not to be waited for.
-local DRAFT_OVER = 1000
--- Seconds a road walk may take once its plain walk shows, and how many walks have been given up on.
-Walks.roadWait, Walks.capped = 10, 0
-
-local function Destination(to)
-\treturn table.concat({ to.map, to.x, to.y }, ":")
-end
-
-local function StopUpgrade(key)
-\tif upgrades[key] then
-\t\tns.Path.Cancel(upgrades[key])
-\t\tupgrades[key] = nil
-\tend
-end
-
-local function GiveUp(to)
-\tgiven[Destination(to)] = true
-\tWalks.capped = Walks.capped + 1
-end
-
-local function Upgrade(key, draft)
-\tlocal from, to = draft.from, draft.to
-\tlocal job = ns.Path.Find(from.map, from, to, function(points, cost, finished)
-\t\tif upgrades[key] ~= finished then
-\t\t\treturn
-\t\tend
-\t\tupgrades[key], drafts[key] = nil, nil
-\t\tif finished.gaveUp then
-\t\t\tGiveUp(to)
-\t\telseif points then
-\t\t\tlocal notes = hazards and ns.Hazards.Notes(hazards, { from = from, to = to }, points) or nil
-\t\t\tlocal entry = { points = points, cost = cost, notes = notes }
-\t\t\tCacheWalk(key, entry)
-\t\t\tns.JourneySearch.Redraw(key, entry, WalkKey)
-\t\tend
-\tend, draft.water, hazards, to.z == nil and "blocked" or nil)
-\tupgrades[key], job.onError = job, ns.JourneySearch.JobFailed
-\t-- Timed from this search's own start: a replan stops it, and the search that takes its place has its own time.
-\tC_Timer.After(Walks.roadWait, function()
-\t\tif upgrades[key] == job then
-\t\t\tStopUpgrade(key)
-\t\t\tdrafts[key] = nil
-\t\t\tGiveUp(to)
-\t\tend
-\tend)
-end
-
--- Searches the road walks a plan now on show still waits for.
-function Walks.Resume(planned)
-\tfor _, leg in ipairs(planned and planned.legs or {}) do
-\t\tlocal key = leg.mode == "walk" and WalkKey(leg.from, leg.to)
-\t\tlocal draft = key and drafts[key]
-\t\tif draft and not upgrades[key] then
-\t\t\tUpgrade(key, draft)
-\t\tend
-\tend
-end
-
-function Walks.Upgrading()
-\treturn next(upgrades) ~= nil
-end
-
-local function FindWalk(planned, leg, key, water, done)
-"""),
-        ("""\tpendingWalks = pendingWalks + 1
-\tlocal job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
-""", """\tpendingWalks = pendingWalks + 1
-\tlocal roads = hazards and hazards.roads
-\tlocal plain = roads and given[Destination(leg.to)]
-\tlocal draft = roads and not plain and not ns.JourneyPlan()
-\t\tand (leg.to.x - leg.from.x) ^ 2 + (leg.to.y - leg.from.y) ^ 2 > DRAFT_OVER ^ 2
-\tlocal job = ns.Path.Find(leg.from.map, leg.from, leg.to, function(points, cost, finished)
-"""),
-        ("""\t\t\tnotes = points and leg.hazardNotes,
-\t\t})
-""", """\t\t\tnotes = points and leg.hazardNotes,
-\t\t})
-\t\tif finished.gaveUp then
-\t\t\tGiveUp(leg.to)
-\t\telseif draft and points then
-\t\t\tdrafts[key] = { from = leg.from, to = leg.to, water = water }
-\t\tend
-"""),
-        ("""\tend, water, hazards, leg.to.z == nil and "blocked" or nil)
-""", """\tend, water, (draft or plain) and ns.Path.Unroaded(hazards) or hazards, leg.to.z == nil and "blocked" or nil)
-"""),
-        ("""\tplanned.walksDropped = true
-""", """\tplanned.walksDropped = true
-\tfor _, leg in ipairs(planned.legs) do
-\t\tif leg.mode == "walk" then
-\t\t\tStopUpgrade(WalkKey(leg.from, leg.to))
-\t\tend
-\tend
-"""),
-        ("""function Walks.Cancel()
-""", """function Walks.Cancel()
-\tfor key in pairs(upgrades) do
-\t\tStopUpgrade(key)
-\tend
-"""),
-        ("""function Walks.Clear()
-""", """function Walks.Clear()
-\tfor key in pairs(upgrades) do
-\t\tStopUpgrade(key)
-\tend
-\tdrafts, given = {}, {}
-"""),
-    ),
-    "Journey/JourneySearch.lua": (
-        ("""-- A proved journey keeps exact endpoint vectors""", """-- The road walk for a leg drawn without it has landed (JourneyWalks).
-function Search.Redraw(key, entry, keyOf)
-\tlocal redrawn = false
-\tfor _, planned in pairs({ followed, search and search.candidate, search and search.offer }) do
-\t\tfor _, leg in ipairs(planned.legs) do
-\t\t\tif leg.mode == "walk" and leg.measured and keyOf(leg.from, leg.to) == key then
-\t\t\t\tleg.walkPoints, leg.walkCost = entry.points, entry.cost
-\t\t\t\tleg.wet, leg.hazardNotes = entry.points.wet, entry.notes
-\t\t\t\tredrawn = redrawn or planned == followed
-\t\t\tend
-\t\tend
-\tend
-\tif redrawn then
-\t\tpublish(followed, "walks")
-\tend
-end
-
--- A proved journey keeps exact endpoint vectors"""),
-        ("""\tfollowed = planned
-\tlocal timing = Search.timing
-""", """\tfollowed = planned
-\tWalks.Resume(planned)
-\tlocal timing = Search.timing
-"""),
-        ("""\tif keep then
-\t\tfollowed.provisional = nil
-""", """\tif keep then
-\t\tWalks.Resume(followed)
-\t\tfollowed.provisional = nil
-"""),
-    ),
 }
 
 # Order matters: the second rule acts on the result of the first.
@@ -1507,14 +1361,66 @@ def zone_lookup(zone_cells, map_id):
     return zone
 
 
+def lie(nav):
+    """How a walking map's clusters lie: the numbers of the first, how many there are in a column, cells a side"""
+    grid = [re.search(rb"\b%s = (-?\d+)," % name, nav) for name in (b"cx0", b"cy0", b"ny", b"cells")]
+    if not all(grid):
+        sys.exit("the walking map does not say how its clusters lie")
+    return (int(found[1]) for found in grid)
+
+
+def add_paths(cells, paths, navs):
+    """Data/RoadCells.lua with the cells of tools/paths.txt (see tools/import_paths.py) road in full"""
+    for map_id, nav in navs.items():
+        cx0, cy0, ny, side = lie(nav)
+        roads = {}
+        for line in paths.splitlines():
+            number, x, *column = line.split()
+            if number == str(map_id):
+                cx, at = divmod(int(x) - cx0 * side, side)
+                for y in map(int, column):
+                    cy, off = divmod(y - cy0 * side, side)
+                    roads.setdefault(cx * ny + cy, set()).add(at * side + off)
+        head = b"\t[%d] = {\n" % map_id
+        if not roads:
+            continue
+        if cells.count(head) != 1:
+            sys.exit(f"Data/RoadCells.lua has no map {map_id}")
+        start = cells.index(head) + len(head)
+        end = cells.index(b"\n\t}", start) + 1
+        lines = cells[start:end].splitlines(keepends=True)
+        for k, on in roads.items():
+            mine = b"\t\t[%d] = " % (k + 1)
+            found = [i for i, line in enumerate(lines) if line.startswith(mine)]
+            levels = [0] * side * side
+            if found:
+                runs, cell = lines[found[0]].split(b'"')[1], 0
+                for i in range(0, len(runs), 3):
+                    length = ALPHABET.index(runs[i]) * 64 + ALPHABET.index(runs[i + 1])
+                    levels[cell:cell + length] = [ALPHABET.index(runs[i + 2])] * length
+                    cell += length
+            for cell in on:
+                levels[cell] = 63
+            runs = []  # [length, level]
+            for level in levels:
+                if runs and runs[-1][1] == level and runs[-1][0] < 4095:
+                    runs[-1][0] += 1
+                else:
+                    runs.append([1, level])
+            line = mine + b'"' + bytes(ALPHABET[v] for n, level in runs for v in (n // 64, n % 64, level)) + b'",\n'
+            if found:
+                lines[found[0]] = line
+            else:
+                lines.append(line)
+        cells = cells[:start] + b"".join(lines) + cells[end:]
+    return cells
+
+
 def solid_roads(cells, zone_cells, nav):
     """Data/RoadCells.lua with each cell's coverage all or nothing, but for UPSTREAM_PAINT."""
     kept_map, kept_zone = UPSTREAM_PAINT
     zone_at = zone_lookup(zone_cells, kept_map)
-    grid = {name: re.search(rb"\b%s = (-?\d+)," % name.encode(), nav) for name in ("cx0", "cy0", "ny", "cells")}
-    if not all(grid.values()):
-        sys.exit("the walking map does not say how its clusters lie")
-    cx0, cy0, ny, side = (int(found[1]) for found in grid.values())
+    cx0, cy0, ny, side = lie(nav)
     yards = TILE / side
 
     def kept(k, cell):
@@ -1676,22 +1582,84 @@ return function(Grid, map, trails)
 ]
 
 
-def bake_edges(source, cells):
-    """Data/RoadEdges.lua as upstream's own tool bakes it from these road cells."""
+# How upstream's tool is run with the engine as patched here, and with what nobody can climb (Navi/Climb.lua, which reads
+# Navi_Maps/Climbs): "from" and "to" below are what BakeMap reads and what it reads instead.
+BAKE_PATCH = [
+    ("	local ns = {}\n", """	local ns = {}
+	NaviPathData = { ns = ns }
+	ShortestPathForeverPathData = NaviPathData
+	for file in assert(io.open("Climbs/Climbs.xml")):read("*a"):gmatch('file="([^"]+)"') do
+		dofile("Climbs/" .. file)
+	end
+"""),
+    ("	local trails = assert(", """	local kept = {}
+	assert(loadfile("Climb.lua"))("Navi", {
+		Terrain = {
+			Cache = function()
+				return {
+					get = function(key)
+						return kept[key]
+					end,
+					put = function(key, value)
+						kept[key] = value
+					end,
+				}
+			end,
+		},
+	})
+	local trails = assert("""),
+    ("""A ratio q is")
+print("-- 1 + q / 63 * 0.5, so 0 is the road itself and 63 is off it; a default edge is 63 and 0 in both modes.")
+""", """See PathGrid.lua's ratioOf for a")
+print("-- ratio; a default edge is flat ground, here at no preference for roads.")
+"""),
+    ("""print("-- The same for the walk chosen at the strongest Follow roads preference, 1 + q / 63 * 2. A default edge has no")
+print("-- walk worth more than one step over the one above.")
+""", """print("-- The same with roads preferred. A default edge is flat ground off the road.")
+"""),
+]
+
+
+def replaced(path, pairs):
+    text = path.read_text(encoding="utf-8")
+    for old, new in pairs:
+        if text.count(old) != 1:
+            sys.exit(f"{path.name} is not as the patch expects")
+        text = text.replace(old, new)
+    path.write_text(text, encoding="utf-8")
+
+
+def bake_edges(source, cells, engine, root):
+    """Data/RoadEdges.lua as upstream's own tool bakes it from these road cells, with the engine files given."""
     with tempfile.TemporaryDirectory() as folder:
         archive = git(source, "archive", PIN, "Data", "Routing", "Nav", "tools")
         subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
-        write(Path(folder) / "Data/RoadCells.lua", cells)
-        coverage = Path(folder) / "tools/bake_road_coverage.lua"
-        text = coverage.read_text(encoding="utf-8")
-        for old, new in COVERAGE_PATCH:
-            if text.count(old) != 1:
-                sys.exit("tools/bake_road_coverage.lua is not as the town patch expects")
-            text = text.replace(old, new)
-        coverage.write_text(text, encoding="utf-8")
+        folder = Path(folder)
+        for path, data in engine.items():
+            if path.startswith("Routing/"):
+                write(folder / path, data)
+        write(folder / "Data/RoadCells.lua", cells)
+        shutil.copytree(root / MAPS / "Climbs", folder / "Climbs")
+        shutil.copy(root / "Navi/Climb.lua", folder)
+        replaced(folder / "tools/bake_road_coverage.lua", COVERAGE_PATCH)
+        replaced(folder / "tools/bake_roads.lua", BAKE_PATCH)
+        # a record of Climbs is longer than any of upstream's own
+        replaced(folder / "tools/nav_encoding.lua", [
+            ('ffi.new("unsigned char[16384]"), ffi.new("unsigned long[1]", 16384)',
+             'ffi.new("unsigned char[65536]"), ffi.new("unsigned long[1]", 65536)')])
         # one process a map, side by side
         edges = subprocess.run(["nice", "-n", "19", "luajit", "tools/bake_roads.lua"], cwd=folder, check=True,
                                stdout=subprocess.PIPE).stdout
+
+    # the ratios of a cluster, which are most of the file, packed as the walking maps are
+    def packed(line):
+        return line[1] + base64.b64encode(zlib.compress(line[2], 9)) + line[3]
+
+    ratios, mark, rest = edges.partition(b"ns.RoadNodeCoverage = {")
+    if not mark:
+        sys.exit("the bake has no coverage")
+    ratios = re.sub(rb'^(\t\t\[\d+\] = ")([^"]*)(",)$', packed, ratios, flags=re.MULTILINE)
+    edges = ratios + mark + rest + b"\n-- Each string of RoadEdges and RoadEdgesStrong is base64 of zlib.\nns.RoadEdgesPacked = true\n"
     return edges + ("\n-- Where the towns are: name, map, south, east, north, west.\nns.Towns = {%s}\n" % TOWNS).encode()
 
 
@@ -1711,6 +1679,12 @@ def toc_block(toc, files):
     return text
 
 
+def road_cells(read):
+    cells = solid_roads(read("Data/RoadCells.lua"), read("Data/ZoneCells.lua"), read("Nav/Nav%d.lua" % UPSTREAM_PAINT[0]))
+    paths = (Path(__file__).resolve().parent / "paths.txt").read_text(encoding="ascii").partition("\n")[2]
+    return add_paths(cells, paths, {number: read(f"Nav/Nav{number}.lua") for number in (0, 1)})
+
+
 def run(source, out, bake):
     head = git(source, "rev-parse", "HEAD").decode().strip()
     if head != PIN:
@@ -1727,16 +1701,17 @@ def run(source, out, bake):
     if missed:
         sys.exit(f"wanted files absent from the upstream TOC: {missed}")
 
-    cells = solid_roads(read("Data/RoadCells.lua"), read("Data/ZoneCells.lua"), read("Nav/Nav%d.lua" % UPSTREAM_PAINT[0]))
+    cells = road_cells(read)
     missed = sorted(set(PATCHES) - set(files))
     if missed:
         sys.exit(f"patched files that are not imported: {missed}")
     # Everything is made before anything is touched, so a failure leaves the last engine whole.
-    made = {out / ENGINE / f: convert(cells if f == "Data/RoadCells.lua" else patch(f, read(f))) for f in files}
+    engine = {f: convert(cells if f == "Data/RoadCells.lua" else patch(f, read(f))) for f in files}
+    made = {out / ENGINE / f: data for f, data in engine.items()}
     nav = sorted(f for f in tree if f.startswith("Nav/"))
     made.update({out / MAPS / f: convert(read(f)) for f in nav})
     if bake:
-        made[out / MAPS / "RoadEdges.lua"] = convert(bake_edges(source, cells))
+        made[out / MAPS / "RoadEdges.lua"] = convert(bake_edges(source, cells, engine, out))
     toc = out / "Navi/Navi.toc"
     made[toc] = toc_block(toc.read_text(encoding="utf-8"), files).encode("utf-8")
 

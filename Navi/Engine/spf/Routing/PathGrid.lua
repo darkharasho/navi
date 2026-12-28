@@ -1755,26 +1755,28 @@ local function roadClear(st, ax, ay, bx, by, length, off, routeFieldShare)
 	return field <= span * (off / length) + 1e-9 and field <= off + (span - length) * routeFieldShare + 1e-9
 end
 
--- What an edge without baked ratios reads. A strong edge without them has nothing cheaper than the 1.5 walk.
----@return number|false choice, number|false real
+-- What an edge without baked ratios reads: flat ground, and with roads preferred no road on it.
+---@return number choice, number real
 local function defaultRatios(strong)
-	if strong then
-		return false, false
-	end
-	return OFFROAD, 1
+	return strong and ROAD_MAX or 1, 1
 end
 
 -- RoadEdges.lua's edge ratios for cluster k: a default run is "=" and its length in two base64 symbols, any other
--- edge is four symbols (preference and real ratio for walking, then for water walking). A ratio q is
--- 1 + q / 63 * (limit - 1), where limit is the factor the set was baked at.
+-- edge is four symbols (preference and real ratio for walking, then for water walking). The preference takes in how
+-- steep the ground is (Climb.lua): a symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up
+-- what nobody can climb, q - 55 times, and is read as that number below nothing.
+local RATIO_MAX = 32
+local function ratioOf(q)
+	return q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
+end
 local function decodeRoadEdges(st, k, strong)
-	local baked, limit = ns.RoadEdges, OFFROAD
-	if strong then
-		baked, limit = ns.RoadEdgesStrong, ROAD_MAX
-	end
+	local baked = strong and ns.RoadEdgesStrong or ns.RoadEdges
 	local list = baked and baked[st.map]
 	local s = list and list[k + 1]
 	local ratios, e = {}, 0
+	if s and ns.RoadEdgesPacked then
+		s = C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
+	end
 	if not s then
 		return ratios
 	end
@@ -1793,18 +1795,15 @@ local function decodeRoadEdges(st, k, strong)
 			local a, b, c, d = B64[byte(s, pos)], B64[byte(s, pos + 1)], B64[byte(s, pos + 2)], B64[byte(s, pos + 3)]
 			pos = pos + 4
 			e = e + 1
-			ratios[e * 4 - 3] = 1 + a / 63 * (limit - 1)
-			ratios[e * 4 - 2] = 1 + b / 63 * (limit - 1)
-			ratios[e * 4 - 1] = 1 + c / 63 * (limit - 1)
-			ratios[e * 4] = 1 + d / 63 * (limit - 1)
+			ratios[e * 4 - 3], ratios[e * 4 - 2] = ratioOf(a), ratioOf(b)
+			ratios[e * 4 - 1], ratios[e * 4] = ratioOf(c), ratioOf(d)
 		end
 	end
 	return ratios
 end
 
 -- An entrance's edge ratios, aligned with adjacent(st, id): for edge e, the preference and real ratio with normal
--- swimming, then with water walking. With strong set, the walks chosen at ROAD_MAX, and false for an edge whose 1.5
--- walk serves there too.
+-- swimming, then with water walking. With strong set, the walks chosen with roads preferred, else without.
 local function roadEdges(st, id, strong)
 	local k = floor(id / 4096)
 	local cache = strong and st.roadStrong or st.roadEdges
@@ -3016,7 +3015,7 @@ local function smooth(st, P, ends)
 		end
 		return sight(st, P, p, q, water, false, limit, PT[q] - PT[p])
 	end
-	local function clear(a, b)
+	local function sees(a, b)
 		slice() -- a long walk measures many segments; each is one sight, and a sight may already slice to decode
 		local p, q = at[a] or 1, at[b] or n
 		-- No pulled segment spans a drop or a costed dry-walk link; the link's own step joins its consecutive ends unchecked.
@@ -3063,6 +3062,10 @@ local function smooth(st, P, ends)
 			PT[q] - PT[p],
 			P.roadFactor
 		)
+	end
+	-- Nor may it go up what nobody can climb, which the walk goes round.
+	local function clear(a, b)
+		return sees(a, b) and not (P.refuses and P.refuses(X[a], Y[a], PZ[at[a] or 1], X[b], Y[b], PZ[at[b] or n]))
 	end
 	-- Nodes are reached in order, so best[b] already holds the shortest line from every earlier node: a segment that
 	-- cannot shorten it needs no check, and an equal line from an earlier node (fewer points) is never replaced. From
@@ -3403,6 +3406,8 @@ ns.PathGrid = {
 	ZTOL = ZTOL,
 	OFFROAD = OFFROAD,
 	ROAD_MAX = ROAD_MAX,
+	RATIO_MAX = RATIO_MAX,
+	DIRECTION = DIRECTION,
 	FREE = FREE,
 	DX = DX,
 	DY = DY,

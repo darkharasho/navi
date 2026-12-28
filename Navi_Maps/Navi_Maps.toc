@@ -11,3 +11,4 @@ Nav\Nav.xml
 RoadEdges.lua
 Terrain\Terrain.xml
 Floors\Floors.xml
+Climbs\Climbs.xml

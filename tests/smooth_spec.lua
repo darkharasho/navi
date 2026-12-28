@@ -30,8 +30,7 @@ local function settle()
 	for frame = 1, 7200 do
 		client.step(1)
 		local plan = Engine.Plan()
-		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus()
-			and not ns.JourneySearch.Walks.Upgrading() then
+		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus() then
 			assert(#Engine.errors == 0, Engine.errors[1])
 			return plan
 		end

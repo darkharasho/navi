@@ -27,8 +27,7 @@ local function plan(trip, followRoads)
 		client.step(1)
 		result = Engine.Plan()
 		first = first or result and frame / 60
-		if result and not result.provisional and not Engine.Status() and not ns.JourneyStatus()
-			and not ns.JourneySearch.Walks.Upgrading() then
+		if result and not result.provisional and not Engine.Status() and not ns.JourneyStatus() then
 			break
 		end
 	end

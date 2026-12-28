@@ -21,8 +21,7 @@ local function settle()
 	for frame = 1, 7200 do
 		client.step(1)
 		local plan = Engine.Plan()
-		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus()
-			and not ns.JourneySearch.Walks.Upgrading() then
+		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus() then
 			check(#Engine.errors == 0, "engine error: " .. tostring(Engine.errors[1]))
 			return plan
 		end
@@ -136,7 +135,6 @@ for _, trip in ipairs(TRIPS) do
 	if not trip.least then hop = yards end
 end
 expect(hop <= 1.1 * TRIPS[#TRIPS].short, "the hop grew to " .. hop .. " yd")
-expect(ns.JourneySearch.Walks.capped == 0, "an ordinary trip was given up on")
 
 ---------------------------------------------------------------- switched off during a trip
 local owner = TRIPS[1]
@@ -186,104 +184,37 @@ for _, case in ipairs({
 	expect(yards <= 1.6 * short, case.name .. " along roads: " .. yards .. " yd against " .. short)
 end
 
----------------------------------------------------------------- the first route, then the road
+---------------------------------------------------------------- the first line shown is the one that stays
 start()
-local changes = 0
-Engine.OnChange(function(reason) if reason == "route" then changes = changes + 1 end end)
+local seen, last = 0, nil
+Engine.OnChange(function(reason)
+	local plan = reason == "route" and Engine.Plan()
+	local points = plan and plan.legs[1].walkPoints
+	if points and points ~= last then seen, last = seen + 1, points end
+end)
 begin(owner)
 local first = measure(firstRoute())
-expect(math.abs(first / owner.short - 1) <= 0.02, "the first route is not the plain walk: " .. first .. " yd")
-check(ns.JourneySearch.Walks.Upgrading(), "no road walk on the way")
-local reported = changes
-local road = measure(settle())
-expect(math.abs(road / on - 1) <= 0.02, "the first route never took to the road: " .. road .. " yd")
-check(changes > reported, "the road walk was not reported")
+expect(math.abs(first / on - 1) <= 0.02, "the first route is not the walk along the road: " .. first .. " yd")
+local settled = measure(settle())
+expect(settled == first and seen <= 1, "the line changed after it was shown: " .. seen .. " lines")
 
--- a replan stops the road search under way
-begin(owner)
-firstRoute()
-check(ns.JourneySearch.Walks.Upgrading(), "no road walk on the way: the case checks nothing")
-ns.JourneySearch.Walks.Cancel()
-expect(not ns.JourneySearch.Walks.Upgrading(), "the replan left the old road search running")
-
--- and one that keeps the route starts it again: here a new bind point, far from anything this walk could use
+-- a replan in the middle of the search neither loses the road nor leaves a search behind
 start()
-ns.Path.budget = 0.05 -- slow enough for a replan to come during the road search
-ns.JourneySearch.Walks.roadWait = 120
-GetBindLocation = function() return "Kharanos" end
-C_Item.GetItemCount = function(item) return item == 6948 and 1 or 0 end
-local Walks, cancels = ns.JourneySearch.Walks, 0
-local cancel = Walks.Cancel
-Walks.Cancel = function()
-	if Walks.Upgrading() then cancels = cancels + 1 end
-	cancel()
-end
+ns.Path.budget = 0.05 -- slow enough for a replan to come during the search
 begin(TRIPS[2])
-firstRoute()
-ns.charDB.bind = { name = "Kharanos", map = 0, x = -5600, y = -480 }
+for _ = 1, 150 do client.step(1) end
+check(not (Engine.Plan() and Engine.Plan().legs[1].measured), "the walk was found at once: the case checks nothing")
+client.player.y = client.player.y + 30
+Engine.Replan()
 local kept = select(2, measure(settle()))
-for _ = 1, 600 do client.step(1) end
-kept = select(2, measure(settle()))
-check(cancels > 0, "no replan came while the road walk was searched")
 expect(kept > TRIPS[2].least, "a replan lost the road walk: " .. kept .. "% on road")
-GetBindLocation = function() end
-C_Item.GetItemCount = function() return 0 end
-
----------------------------------------------------------------- a road walk that takes too long is given up
-for _, limit in ipairs({ "cpu", "wait" }) do
-	start()
-	local searched = ns.JourneySearch.Walks
-	if limit == "cpu" then
-		ns.Path.roadCPU = 1
-	else
-		ns.Path.budget, searched.roadWait = 0.2, 0.5
-	end
-	begin(TRIPS[2])
-	local plain = measure(settle())
-	expect(math.abs(plain / TRIPS[2].short - 1) <= 0.02, limit .. ": not the plain walk: " .. plain .. " yd")
-	expect(searched.capped == 1, limit .. ": given up " .. tostring(searched.capped) .. " times")
-	-- planned again from further on, the walk there is drawn plain at once
-	client.player.x = client.player.x - 100
-	Engine.Replan()
-	for _ = 1, 600 do client.step(1) end
-	settle()
-	expect(searched.capped == 1, limit .. ": tried again after a replan")
-	-- a new choice of roads forgets it
-	ns.Path.roadCPU, ns.Path.budget, searched.roadWait = 1500, 2, 10
-	for _, on in ipairs({ false, true }) do
-		Engine.PreferRoads(on)
-		for _ = 1, 600 do client.step(1) end
-	end
-	local _, share = measure(settle())
-	expect(share > 80, limit .. ": never on the road again: " .. share .. "%")
-end
-
--- straying while the road walk is searched starts its time afresh: the search for the walk from the new spot is not
--- given up by the clock of the one it replaced
-for _, goal in ipairs({ { -3750, -830 }, { -6500, -1160 } }) do
-	start()
-	local searched = ns.JourneySearch.Walks
-	begin({ map = 0, from = { -5050, -780 }, to = goal })
-	firstRoute()
-	check(searched.Upgrading(), "no road walk on the way: the case checks nothing")
-	local cancels, cancel = 0, searched.Cancel
-	searched.Cancel = function()
-		if searched.Upgrading() then cancels = cancels + 1 end
-		cancel()
-	end
-	client.player.y = client.player.y + 60
-	Engine.Replan()
-	for _ = 1, 900 do client.step(1) end
-	settle()
-	check(cancels > 0, "no replan came while the road walk was searched")
-	expect(searched.capped == 0, "a stray gave up the road walk " .. tostring(searched.capped) .. " times")
-end
 
 -- switched off before the road walk lands, it never does
+start()
 begin(owner)
-firstRoute()
+for _ = 1, 3 do client.step(1) end
 Engine.PreferRoads(false)
-expect(math.abs(measure(settle()) / owner.short - 1) <= 0.02, "the road walk landed after being switched off")
+expect(math.abs(measure(settle()) / off - 1) <= 0.02, "the road walk landed after being switched off")
 
 ---------------------------------------------------------------- Desolace keeps upstream's paint
 start()

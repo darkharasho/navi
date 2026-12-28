@@ -79,6 +79,7 @@ Air.lua
 Camera.lua
 Terrain.lua
 Floors.lua
+Climb.lua
 Line.lua
 Marker.lua
 Map.lua
