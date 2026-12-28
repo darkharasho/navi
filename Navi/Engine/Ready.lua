@@ -53,6 +53,7 @@ function ns.IsPlayerJourney() return true end
 local listeners = {}
 local leg -- the step last reported
 local ended -- why the trip just ended, until it can be reported
+local changes = 0 -- trips started and ended so far
 
 local function Changed(reason)
 	for _, fn in ipairs(listeners) do
@@ -73,8 +74,9 @@ local function Ended()
 	-- the last thing upstream does to end a trip may have been part of planning it, which yields between frames
 	local thread, main = coroutine.running()
 	if thread and not main then
+		local seen = changes
 		C_Timer.After(0, function()
-			if not ns.JourneyGoal() then Changed(reason) end
+			if changes == seen then Changed(reason) end
 		end)
 	else
 		Changed(reason)
@@ -93,7 +95,7 @@ hooksecurefunc(ns, "RefreshTracker", function()
 end)
 
 hooksecurefunc(ns, "JourneyChanged", function(goal, reason)
-	leg = 1
+	leg, changes = 1, changes + 1
 	ended = not goal and (reason == "arrived" and "arrived" or "cleared") or nil
 end)
 
@@ -113,8 +115,9 @@ end
 function Engine.Clear()
 	-- a trip saved before a reload may still be waiting to start
 	ns.ForgetKeptJourney()
-	if ns.JourneyGoal() then ns.ClearJourney() end
+	-- before the end is reported: a listener may start the next trip, which is saved here
 	if ns.charDB then ns.charDB.journey = nil end
+	if ns.JourneyGoal() then ns.ClearJourney() end
 end
 
 function Engine.Goal()

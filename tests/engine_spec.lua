@@ -329,6 +329,36 @@ case("a trip chained from cleared", function()
 	chain("cleared", GOLDSHIRE, function() Engine.Clear() end)
 end)
 
+case("a trip chained from cleared is kept for a reload", function()
+	session()
+	Engine.OnChange(function(r)
+		if r == "cleared" and not Engine.Goal() then Engine.Go(point(ELWYNN)) end
+	end)
+	Engine.Go(point(GOLDSHIRE))
+	run(3)
+	Engine.Clear()
+	run(3)
+	check(Engine.Goal() and Engine.Goal().x == ELWYNN[2], "the chained trip did not start")
+	check(ns.charDB.journey and ns.charDB.journey.x == ELWYNN[2], "the chained trip is not saved")
+end)
+
+case("an arrival overtaken by another trip is not reported", function()
+	session()
+	run(1)
+	reasons = {}
+	Engine.Go(point(GATES))
+	for _ = 1, 600 do
+		if not Engine.Goal() then break end
+		client.step(1)
+	end
+	check(not Engine.Goal(), "never arrived on the spot")
+	check(not table.concat(reasons, " "):find("arrived"), "reported at once: the case checks nothing")
+	Engine.Go(point(GOLDSHIRE))
+	Engine.Clear()
+	run(3)
+	check(not table.concat(reasons, " "):find("arrived"), "stale report: " .. table.concat(reasons, " "))
+end)
+
 case("no report pairs a new goal with the old legs", function()
 	session()
 	local wrong, reports = 0, 0
