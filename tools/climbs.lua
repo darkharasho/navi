@@ -151,17 +151,23 @@ local function Flood(n, x0, x1, y0, y1, gentle, goal, both)
 end
 
 -- The surfaces a node stands on: of those near its height in its cell, the largest piece that hangs together. The
--- map's heights are in steps of 2 and stand up to 3 over a slope.
+-- map's heights are in steps of 2 and stand up to 3 over a slope. Where nothing hangs together it is all of them, and
+-- sheer: a slope somebody only slides down.
 local piece, pieces = ffi.new("int[?]", W * W * LAYERS), 0
 local function Near(v, z) return abs(height[v] - z) <= (isFloor[v] and 2.2 or 3.2) end
 local function Stand(cx, cy, z)
 	local x0, x1, y0, y1 = first[cx + 1], first[cx + 2] - 1, first[cy + 1], first[cy + 2] - 1
 	pieces = pieces + 1
 	local best, most, ground = nil, 2, false
+	local all, sloping = {}, 0
 	for x = x0, x1 do
 		for y = y0, y1 do
 			local at = x * W + y
 			for v = at * LAYERS, at * LAYERS + count[at] - 1 do
+				if Near(v, z) then
+					all[#all + 1] = v
+					if not isFloor[v] then sloping = sloping + 1 end
+				end
 				if piece[v] ~= pieces and Near(v, z) then
 					queue[0] = v
 					local n, held, onFloor = Flood(1, x0, x1, y0, y1, false, false, true), 0, 0
@@ -182,7 +188,8 @@ local function Stand(cx, cy, z)
 			end
 		end
 	end
-	return best and { on = best, ground = ground } or false
+	if best then return { on = best, ground = ground } end
+	return #all > 2 and sloping * 2 > #all and { on = all, ground = true, sheer = true } or false
 end
 
 local function Unknown(x, y) return T.Unknown(map, floor((ORIGIN - x) / S + 0.5), floor((ORIGIN - y) / S + 0.5)) end
@@ -253,8 +260,8 @@ for k = part, st.D.nx * st.ny - 1, parts do
 									return Flood(#here.on, x0, x1, y0, y1, gentle, true)
 								end
 								local bit = 0 -- 1 too hard to like, 2 impossible
-								if not Way(true) then
-									bit = Way(false) and 1 or 2
+								if yonder.sheer or not Way(true) then
+									bit = not yonder.sheer and Way(false) and 1 or 2
 									if Unknown(X0 + (cx + 0.5) * cs, Y0 + (cy + 0.5) * cs) then bit = 0 end
 								end
 								if bit > 0 then
