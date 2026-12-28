@@ -67,6 +67,35 @@ function ns.DockPierName(dockID) return ns.DockZone(dockID) end
 function ns.JourneyOwner() return nil end -- every journey is the player's
 function ns.IsPlayerJourney() return true end
 
+---------------------------------------------------------------- dying
+local TRAM = 369 -- the Deeprun Tram's own map: an instance, but part of the road
+local down = false -- dead or a ghost, as last noticed
+local held = false -- alive again, but in a dungeon, from where nothing can be planned
+
+local function Dead()
+	local dead = UnitIsDeadOrGhost("player")
+	if not canaccessvalue(dead) then return down end
+	return dead and true or false
+end
+
+-- Upstream's name for its own walk to the corpse, behind which a journey waits: it neither moves on nor arrives, and
+-- one started meanwhile is kept for later. Navi's walk is Corpse.lua's; the journey waits as long as you are dead.
+ns.Corpse = { Active = function() return down or held or Dead() end, Steer = Nothing, Info = Nothing, Point = Nothing }
+
+local MOVED = 3 -- yards from where you came back to life that count as being under way again
+local risen -- that spot, until then
+
+-- A trip that ends where you came back to life has not been walked to its end.
+local canReach = ns.CanReachJourneyStop
+function ns.CanReachJourneyStop()
+	if risen then
+		local x, y, _, map = ns.JourneyPosition()
+		if not x or map == risen.map and (x - risen.x) ^ 2 + (y - risen.y) ^ 2 < MOVED ^ 2 then return false end
+		risen = nil
+	end
+	return canReach()
+end
+
 ---------------------------------------------------------------- Navi.Engine
 local listeners = {}
 local leg -- the step last reported
@@ -153,7 +182,7 @@ end
 
 function Engine.Go(point)
 	local goal = { map = point.map, x = point.x, y = point.y, z = point.z, label = point.label }
-	ours[goal] = true
+	ours[goal], risen = true, nil
 	ns.StartJourney(goal)
 end
 
@@ -166,6 +195,32 @@ function Engine.Restart()
 	restarting = false
 	if not ok then Engine.Record("restart", problem) end
 	ns.StartJourney(goal)
+end
+
+-- in a dungeon, a battleground or the like, where no line is drawn
+function Engine.Inside()
+	local instance = IsInInstance()
+	if not (instance ~= nil and canaccessvalue(instance) and instance) then return false end
+	local id = select(8, GetInstanceInfo())
+	return not (canaccessvalue(id) and id == TRAM)
+end
+
+-- Whether you are dead or a ghost. Noticing that you live again plans the trip that waited from where you are, once
+-- you are outdoors.
+function Engine.Down()
+	local dead = Dead()
+	if dead and not down then ns.SuspendJourney() end
+	held = not dead and (down or held)
+	down = dead
+	if held and not Engine.Inside() then
+		held = false
+		if ns.JourneyGoal() then
+			local x, y, _, map = ns.JourneyPosition()
+			risen = x and { map = map, x = x, y = y } or nil
+			Engine.Restart()
+		end
+	end
+	return down
 end
 
 function Engine.Clear()
@@ -208,11 +263,14 @@ end
 
 local LEVEL = 2 -- yards between cells of a floor that is level, as fine as the walking map tells heights
 
+local SLOPE = 4 -- yards a slope rises from one cell to the next at most
+local WATER = 2 -- the walking map's mark for it
+
 local asked = {} -- clusters of the walking map asked for: the job that decodes each
 
--- the height of the floor in one cell of the walking map nearest near, nil where it has none or the cell is still to
--- be decoded, which the second value then says, and asks for
-local function Surface(map, st, gx, gy, near)
+-- the cluster of the walking map one of its cells is in, and where in it; nil where there is none or it is still to be
+-- decoded, which the third value then says, and asks for
+local function Cell(map, st, gx, gy)
 	if gx < 0 or gy < 0 or gx >= st.GX or gy >= st.GY then return nil end
 	local C = st.C
 	local k = math.floor(gx / C) * st.ny + math.floor(gy / C)
@@ -220,12 +278,17 @@ local function Surface(map, st, gx, gy, near)
 		-- one job each: decoding waits out combat, and jobs asked for again meanwhile would pile up
 		local key = map * 1e7 + k
 		if not asked[key] or asked[key].done then asked[key] = ns.Path.Decode(map, { k }, Nothing) end
-		return nil, true
+		return nil, nil, true
 	end
-	if st.val[k] then
-		local node = ns.PathGrid.surface(st, k, (gx % C) * C + gy % C, -1, near)
-		return node and st.z[k][node + 1] or nil
-	end
+	if st.val[k] then return k, (gx % C) * C + gy % C end
+end
+
+-- the height of the floor in one cell nearest near, nil where it has none or, as the second value says, not yet
+local function Surface(map, st, gx, gy, near)
+	local k, cell, pending = Cell(map, st, gx, gy)
+	if not k then return nil, pending end
+	local node = ns.PathGrid.surface(st, k, cell, -1, near)
+	return node and st.z[k][node + 1] or nil
 end
 
 -- The walking map's floor at (x, y) on map that goes on from the height near: evened out between its cells, which
@@ -266,6 +329,66 @@ function Engine.Floor(map, x, y, near, within)
 		end
 	end
 	return weight > 0 and sum / weight or nil, pending or false, weight > 0 and highest - lowest or 0
+end
+
+-- The heights of all the walking map's floors at a spot, whether some of it is still to be decoded, and whether there is
+-- water there.
+function Engine.Floors(map, x, y)
+	local st = ns.PathGrid and ns.PathGrid.State(map)
+	if not st then return {}, false, false end
+	local k, cell, pending = Cell(map, st, math.floor((x - st.x0) / st.cs), math.floor((y - st.y0) / st.cs))
+	if not k then return {}, pending or false, false end
+	local floors, wet, layer = {}, false, 0
+	repeat
+		local node = ns.PathGrid.surface(st, k, cell, layer)
+		if node then
+			local z = st.z[k][node + 1]
+			local even, coming = Engine.Floor(map, x, y, z, SLOPE)
+			floors[#floors + 1] = even or z
+			pending = pending or coming
+			wet = wet or st.val[k][node + 1] == WATER
+		end
+		layer = layer + 1
+	until not node and layer > 1 -- the ground, layer 0, may be missing under a floor
+	return floors, pending or false, wet
+end
+
+-- Follows the floor you are on, which a trip under way does by itself.
+function Engine.Follow()
+	local map, x, y = Engine.Position()
+	if map then ns.Floor.Sample(map, x, y) end
+end
+
+-- The shortest walk from here for a ghost: it runs on water, and nothing attacks it. fn hears the points, or nothing
+-- when there is no way. Returns what CancelWalk takes, or nothing when it cannot be searched for yet.
+function Engine.GhostWalk(to, fn)
+	local map, x, y = Engine.Position()
+	if map ~= to.map or not ns.Path.HasData(map) then return end
+	local from = { map = map, x = x, y = y, z = ns.Floor.Height(map, x, y) }
+	return ns.Path.Find(map, from, to, function(points)
+		if points and #points > 1 then
+			local first, last = points[1], points[#points]
+			first.z, last.z = first.z or first.ground, last.z or last.ground
+			fn(points)
+		else
+			fn()
+		end
+	end, 1, nil, "blocked")
+end
+
+function Engine.CancelWalk(walk)
+	ns.Path.Cancel(walk)
+end
+
+-- whether you are within so many yards of a walk
+function Engine.OnWalk(points, yards)
+	local map, x, y = Engine.Position()
+	return map ~= nil and ns.OnWalk(points, { map = map, x = x, y = y }, yards) ~= nil
+end
+
+-- the door of a dungeon or raid, by its map
+function Engine.Entrance(instance)
+	return ns.Entrances[instance]
 end
 
 function Engine.Riding()

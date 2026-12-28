@@ -266,6 +266,7 @@ case("the panel: words, order, tooltips, defaults", function()
 		{ "Hide in combat", "Hides the line while you're fighting.", false },
 		{ "Show on minimap", "Shows your route on the minimap too.", true },
 		{ "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", false },
+		{ "Show the way to your body", "When you die, draws the line back to your body.", true },
 	}
 	for _, t in ipairs(tips) do
 		local box = control("CheckButton", t[1])
@@ -279,7 +280,7 @@ case("the panel: words, order, tooltips, defaults", function()
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
 		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"),
-		control("CheckButton", "Friend of Fishes"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
+		control("CheckButton", "Friend of Fishes"), control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
 		control("Button", "Reset") }
 	for i, c in ipairs(order) do
 		is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)

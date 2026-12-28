@@ -234,7 +234,7 @@ end
 
 -- the dock, flight master or the like that the walk is leading to
 local function Stop()
-	local plan, index = Engine.Plan()
+	local plan, index = Trip.Plan()
 	local leg = plan and plan.legs[index]
 	if leg and leg.mode == "walk" then leg = plan.legs[index + 1] end
 	if leg and leg.mode ~= "walk" and leg.mode ~= "teleport" then return leg.from end

@@ -64,7 +64,16 @@ local function Unable()
 	return not (Usable(id) and id == TRAM)
 end
 
+-- the trip the engine brought back after a reload is the one made before it
+local function Adopt()
+	local goal = Trip.Goal()
+	if goal and saved and saved.x and goal.map == saved.map and goal.x == saved.x and goal.y == saved.y then
+		mine, saved = goal, nil
+	end
+end
+
 local function Foreign()
+	Adopt()
 	return Trip.Active() and Trip.Goal() ~= mine
 end
 
@@ -554,10 +563,8 @@ local ENDED = { arrived = true, failed = true }
 local function Changed(s)
 	if not on then return end
 	local goal = s.goal
-	-- the trip the engine brought back after a reload is the one made before it
-	if goal and saved and saved.x and goal.map == saved.map and goal.x == saved.x and goal.y == saved.y then
-		mine, saved = goal, nil
-	end
+	if goal and goal.corpse then return end -- what waits behind the way to your body is heard of after it
+	Adopt()
 	if not goal then
 		if suspended then
 			TakeUp()

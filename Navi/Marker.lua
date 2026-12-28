@@ -91,7 +91,7 @@ end
 local function Choose(s)
 	local nextKind, nextLeg, point
 	if s.state == "walking" or s.state == "waiting" then
-		local plan, index = Engine.Plan()
+		local plan, index = Trip.Plan()
 		local legs = plan and plan.legs
 		if legs and legs[index] then
 			local ride, at
