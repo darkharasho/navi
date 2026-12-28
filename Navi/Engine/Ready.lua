@@ -236,6 +236,13 @@ function Engine.OnPath(route, map, x, y)
 	return path ~= nil and #ns.Model.Phases(path, map, x, y) > 0
 end
 
+local function Past(ride)
+	while select(2, ns.JourneyPlan()) <= ride do
+		if not ns.SkipJourneyStep() then return false end
+	end
+	return true
+end
+
 -- You have ridden `route`: takes the plan past it. False when the plan cannot be, and needs making again.
 function Engine.PastRide(route)
 	local plan, index = ns.JourneyPlan()
@@ -247,11 +254,63 @@ function Engine.PastRide(route)
 	elseif legs[index + 1] and legs[index + 1].route == route then
 		ride = index + 1
 	end
-	if not ride then return false end
-	while select(2, ns.JourneyPlan()) <= ride do
-		if not ns.SkipJourneyStep() then return false end
+	return ride ~= nil and Past(ride)
+end
+
+local AT_MASTER = 60 -- yards around a flight master that are still where its flight sets you down
+
+local function By(map, x, y, point)
+	return point.map == map and (point.x - x) ^ 2 + (point.y - y) ^ 2 <= AT_MASTER ^ 2
+end
+
+-- The same after a flight that was to go to `to`. The engine may have planned again from the landing already: that
+-- plan is kept too, when its walk starts on the flight master's floor. False when you have landed anywhere else.
+function Engine.PastFlight(to)
+	local plan, index = ns.JourneyPlan()
+	local map, x, y = Engine.Position()
+	if not (plan and map and to and By(map, x, y, to)) then return false end
+	for i = math.max(index - 1, 1), index + 1 do
+		local flight = plan.legs[i]
+		if flight and flight.mode == "flight" and By(map, x, y, flight.to) then return Past(i) end
 	end
-	return true
+	local leg, node = plan.legs[index], Engine.FlightMaster()
+	local first = leg and leg.mode == "walk" and leg.walkPoints and leg.walkPoints[1]
+	return first and node and first.z and By(map, x, y, first) and math.abs(first.z - node.z) <= 3 or false
+end
+
+-- the flight point you stand at, if any
+function Engine.FlightMaster()
+	local map, x, y = Engine.Position()
+	local best, nearest
+	for _, node in pairs(ns.TaxiNodes) do
+		if map and By(map, x, y, node) then
+			local d = (node.x - x) ^ 2 + (node.y - y) ^ 2
+			if not nearest or d < nearest then best, nearest = node, d end
+		end
+	end
+	return best
+end
+
+-- You got off at `stop`, on a floor the walking map cannot tell from the ground or water under it: follow that one
+-- from here. It is taken at the stop itself, since you may still be aboard, and then followed to where you are.
+-- Floor.lua takes such a record, saved at a logout, for its first sample after forgetting.
+function Engine.StandOn(stop, tries)
+	local map, x, y = Engine.Position()
+	if not (map == stop.map and stop.z and ns.charDB and By(map, x, y, stop)) then return end
+	local record = { map = map, x = stop.x, y = stop.y, z = stop.z, nav = ns.NavVersion and ns.NavVersion() }
+	ns.Floor.Forget()
+	ns.charDB.floor = record
+	ns.Floor.Sample(map, stop.x, stop.y)
+	if ns.charDB.floor ~= record then
+		-- in steps: a ship may still be coming in, farther out than Floor.lua follows in one
+		local steps = math.ceil(math.sqrt((x - stop.x) ^ 2 + (y - stop.y) ^ 2) / 8)
+		for i = 1, steps do
+			ns.Floor.Sample(map, stop.x + (x - stop.x) * i / steps, stop.y + (y - stop.y) * i / steps)
+		end
+	elseif (tries or 20) > 0 then
+		-- the walking map there is still being decoded
+		C_Timer.After(0.1, function() Engine.StandOn(stop, (tries or 20) - 1) end)
+	end
 end
 
 function Engine.KnowsFlights()
@@ -411,4 +470,19 @@ function Engine.LoadMaps()
 	end
 	afterCombat:RegisterEvent("PLAYER_REGEN_ENABLED")
 	return false
+end
+
+-- The engine searches again within a moment of touching down, before the trip has noticed: its first look at your
+-- floor after a taxi starts on the flight master's.
+local sample, flew = ns.Floor.Sample, false
+function ns.Floor.Sample(map, x, y, followOnly)
+	local flying = UnitOnTaxi("player")
+	if Usable(flying) and flying then
+		flew = true
+	elseif flew then
+		flew = false
+		local node = Engine.FlightMaster()
+		if node then Engine.StandOn(node) end
+	end
+	return sample(map, x, y, followOnly)
 end
