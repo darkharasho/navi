@@ -15,6 +15,7 @@ local ACCEPTING = 0.1 -- seconds between accepting a quest and the game tracking
 local OTHER_SPAWNS = 3 -- tried after one no way leads to, before the objective is given up
 local SPOT, AWAY_FROM_IT = 30, 100 -- yards: the same ground; and far enough that what failed there is forgotten
 local FORGOTTEN, SUSPECT = 120, 300 -- seconds a failure is remembered; longer when the ground was to blame
+local HELD = 60 -- seconds a place that failed again is left alone, wherever the player goes
 local SAID_FOR = 5
 local SLICE = 0.6 -- ms of searching in a frame
 local TRAM = 369
@@ -35,6 +36,7 @@ local suspended -- while the player's own trip runs
 local failed = {} -- by objective, the spawns no way was found to, each with where the player stood and when
 local told = {} -- where and when the player has been told there is no way: once a spot, and not twice in two minutes
 local last, stuck -- the newest failure; the ground two in a row were blamed on
+local announced = {} -- by objective, when its words were last shown
 local visited = {} -- places beside the objectives that the player has been to and left
 local beside -- the one they are at now: key, places
 local gone = {} -- quests handed in, abandoned or otherwise out of the log
@@ -138,6 +140,7 @@ local function Failures(quest, goal)
 			known.count = known.count + 1
 			if map and Within(failure, SPOT, map, x, y) then known.hard[key] = true end
 		end
+		if GetTime() < failure.held then known.hard[key] = true end
 	end
 	return known
 end
@@ -161,14 +164,13 @@ local function Forget()
 	local map, x, y = Engine.Position()
 	if not map then return end
 	local now, changed = GetTime(), false
-	for objective, record in pairs(failed) do
+	for _, record in pairs(failed) do
 		for key, failure in pairs(record.spots) do
-			if not Within(failure, AWAY_FROM_IT, map, x, y)
+			if now >= failure.held and not Within(failure, AWAY_FROM_IT, map, x, y)
 				or now - failure.at >= (failure.blamed and SUSPECT or FORGOTTEN) then
 				record.spots[key], changed = nil, true
 			end
 		end
-		if not next(record.spots) then failed[objective] = nil end
 	end
 	if stuck and (not Within(stuck, SPOT, map, x, y) or now - stuck.at >= FORGOTTEN) then
 		stuck, changed = nil, true
@@ -187,11 +189,13 @@ local function Block(place)
 	local objective, key, now = current.quest .. ":" .. current.key, Sources.Key(place), GetTime()
 	local record = failed[objective]
 	if not record or record.words ~= (current.words or true) then
-		record = { words = current.words or true, spots = {} }
+		record = { words = current.words or true, spots = {}, tried = {} }
 		failed[objective] = record
 	end
-	local failure = { map = map, x = x, y = y, at = now }
-	record.spots[key] = failure
+	-- when it was tried only lately from somewhere else, the next try can wait
+	local before = record.tried[key]
+	local failure = { map = map, x = x, y = y, at = now, held = before and now - before < SUSPECT and now + HELD or 0 }
+	record.spots[key], record.tried[key] = failure, now
 	if not place.quiet then told[#told + 1] = failure end
 	-- two in a row from the same ground, to different places: it is the ground
 	if last and last.key ~= key and now - last.failure.at < FORGOTTEN and Within(last.failure, SPOT, map, x, y) then
@@ -221,8 +225,13 @@ local function Go(place)
 	Trip.Start(mine)
 end
 
+-- An objective picked up again soon after needs no telling, unless the player asked for it or was away on a trip.
 local function Announce()
+	local key, now = current.quest .. ":" .. current.key, GetTime()
+	local lately = current.fresh ~= "asked" and announced[key]
 	current.fresh = nil
+	if lately and now - lately < FORGOTTEN then return end
+	announced[key] = now
 	Prompt.Note(current.title, current.words, current.key == "turnin" and "turnin" or "quest", SAID_FOR)
 end
 
@@ -369,7 +378,7 @@ local function Search(pause)
 	Forget()
 	local focus = Focus()
 	-- the player's own choice is worth a try, even from ground that has failed
-	if focus ~= lastFocus then stuck = nil end
+	if focus ~= lastFocus then stuck, announced = nil, {} end
 	lastFocus = focus
 	local log, byID = Sources.Log(), {}
 	for _, quest in ipairs(log) do
@@ -401,6 +410,9 @@ local function Search(pause)
 		said = nil
 	elseif not said then
 		said = true
+		local lately = announced[NOTHING]
+		if lately and GetTime() - lately < FORGOTTEN then return end
+		announced[NOTHING] = GetTime()
 		Prompt.Note(NOTHING, nil, "quest", SAID_FOR)
 	end
 end
@@ -499,7 +511,7 @@ function Quests.SetOn(wanted)
 	if wanted == on then return end
 	on = wanted
 	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
-	told, last, stuck = {}, nil, nil
+	told, last, stuck, announced = {}, nil, nil, {}
 	if not on then
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
 		if ticker then ticker:Cancel() end
@@ -529,7 +541,7 @@ end
 local function TakeUp()
 	suspended, mine = nil, nil
 	resumeAt = GetTime() + RESUME
-	if current then current.fresh, current.there = true, nil end
+	if current then current.fresh, current.there = "asked", nil end
 	Request(RESUME)
 end
 

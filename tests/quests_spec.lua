@@ -844,6 +844,29 @@ for _, wait in ipairs({ 0.5, 1.5 }) do
 	end)
 end
 
+case("walking on with no way to the only thing to do: neither the words nor the search over and over", function()
+	for _, focused in ipairs({ false, true }) do
+		local o = world()
+		if not focused then o.quests = { o.quests[1] } end
+		o.places[1].objectives[1] = { { at(400, 0) } }
+		local tried = routes(o, function(_, _, north) return north == 400 end)
+		if focused then C_SuperTrack.SetSuperTrackedQuestID(1) end
+		quietly(function()
+			follow()
+			for second = 1, 130 do
+				h.place(at(0, second * 7))
+				run(1)
+			end
+		end)
+		local often = {}
+		for _, note in ipairs(h.notes) do often[note] = (often[note] or 0) + 1 end
+		for note, times in pairs(often) do
+			assert(times <= 2, ("%d times in 130 s (focused: %s): %s"):format(times, tostring(focused), note))
+		end
+		assert(#tried <= 5, #tried .. " searches, focused: " .. tostring(focused))
+	end
+end)
+
 ---------------------------------------------------------------- no churn
 -- Over a minute of standing or walking with no change of progress or focus: at most 2 trips are started that have a
 -- way, and no spot is tried twice from within 100 yards. (Spots with no way are not counted among the 2.)
