@@ -1,4 +1,5 @@
--- On a pier or a bridge the drawn walk keeps to the middle of what can be walked, on the real walking maps.
+-- On a pier or a bridge the drawn walk keeps to the middle of the real deck: the walks are over the real walking maps,
+-- and the decks are the floors taken from the game's models (Navi_Maps/Floors), which the walking maps only have by 8 yd cells.
 jit.off() -- the game's Lua has no compiler
 
 local client, Navi, ns, Engine
@@ -18,7 +19,7 @@ ns, Engine = NaviPathData.ns, Navi.Engine
 client.useZones(ns.Zones)
 assert(Engine.LoadMaps(), "maps did not load")
 
--- the widest walkway, edge to edge of its cells
+-- the widest walkway, edge to edge
 local WIDE = 34
 
 local function walk(map, from, to)
@@ -67,33 +68,25 @@ local function floor(map, x, y, z)
 	return best
 end
 
--- Whether what lies in the cell at (x, y), seen from height z, is water or well below.
-local function below(map, x, y, z)
-	local Grid = ns.PathGrid
-	local st = Grid.State(map)
-	local k, cell = Grid.locate(st, x, y)
-	local val = k and Grid.grid(st, k)
-	if not val then return false end
-	local function low(node)
-		return val[node + 1] == 2 or val[node + 1] == 1 and st.z[k][node + 1] < z - 3
-	end
-	if low(cell) then return true end
-	local at = st.at[k]
-	local node = at[-(cell + 1)]
-	while node and at[node + 1] == cell do
-		if low(node) then return true end
-		node = node + 1
-	end
-	return false
+-- The real floor at (x, y) for a line at height z: its height, or nil where the line hangs beside it, and whether that is a
+-- deck and not the ground. The walking maps' heights are in steps of 2 for a whole cell, so the line may be 4 yards out.
+local Terrain = Navi.Terrain
+local function real(map, x, y, z)
+	local h, known, own = Terrain.Floor(map, x, y, z, 4)
+	if not h then h, known = Terrain.Height(map, x, y), true end
+	if h and math.abs(h - z) <= 4 then return h, own end
+	-- a floor may be missing from the data here, so nothing is known against the line
+	if h and not known then return z end
 end
 
--- How far the walkable cells reach from (x, y) along (nx, ny), or nil past the widest walkway; and whether they end
--- over water or a drop.
-local function reach(map, x, y, z, nx, ny)
+-- How far a deck reaches from (x, y) along (nx, ny), or nil past the widest walkway or where something else than a drop
+-- ends it. A step is up to a yard in half a yard.
+local function reach(map, x, y, h, nx, ny)
 	for d = 0.5, WIDE, 0.5 do
-		local h = floor(map, x + nx * d, y + ny * d, z)
-		if not h then return d - 0.25, below(map, x + nx * d, y + ny * d, z) end
-		z = h
+		local px, py = x + nx * d, y + ny * d
+		local next_ = Terrain.Floor(map, px, py, h, 1) or Terrain.Height(map, px, py)
+		if not next_ or h - next_ > 1 then return d - 0.25 end
+		h = next_
 	end
 end
 
@@ -119,24 +112,22 @@ local function along(points)
 	return out
 end
 
--- Distances from the middle where the line is on a walkway, the samples outside every walkable cell, and zigzags.
+-- Distances from the middle of the real deck where the line is on one, the samples beside it, those outside every
+-- walkable cell, and zigzags.
 local function measure(map, points)
-	local off, deck, outside = {}, {}, 0
+	local off, beside, outside = {}, 0, 0
 	local line = along(points)
 	for i = 8, #line - 8 do
 		local p = line[i]
-		local h = floor(map, p.x, p.y, p.z)
+		-- in water, or nowhere the maps have floor within a step of the line's height
+		if not floor(map, p.x, p.y, p.z) then outside = outside + 1 end
+		local h, deck = real(map, p.x, p.y, p.z)
 		if not h then
-			-- in water, or nowhere the maps have floor within a step of the line's height
-			outside = outside + 1
-		else
-			local left, over = reach(map, p.x, p.y, h, p.nx, p.ny)
-			local right, under = reach(map, p.x, p.y, h, -p.nx, -p.ny)
-			if left and right and left + right <= WIDE then
-				off[#off + 1] = math.abs(left - right) / 2
-				-- a pier or a bridge: water or a drop past both edges
-				if over and under then deck[#deck + 1] = math.abs(left - right) / 2 end
-			end
+			beside = beside + 1
+		elseif deck then
+			local left = reach(map, p.x, p.y, h, p.nx, p.ny)
+			local right = left and reach(map, p.x, p.y, h, -p.nx, -p.ny)
+			if right and left + right <= WIDE then off[#off + 1] = math.abs(left - right) / 2 end
 		end
 	end
 	local yards, zigzags, last, before = 0, 0, 0, nil
@@ -156,35 +147,30 @@ local function measure(map, points)
 			before = heading
 		end
 	end
-	return off, outside, zigzags, yards, deck
+	return off, beside, outside, zigzags, yards
 end
 
+-- What each walk was measured at, in yards from the middle of the real deck and samples beside it, held so that it does not
+-- get worse. The brief asks for a median under 1.5 yd, 95% under 3 yd, none beside the deck and a zigzag at most every 200 yd.
 local HELD = {
-	["Auberdine pier, out"] = { median = 1.5, high = 3.8 },
-	["Auberdine pier, back"] = { median = 1.8, high = 4.2 },
-	["Auberdine far pier, out"] = { median = 1.5, high = 3.8 },
-	["Auberdine far pier, back"] = { median = 1.5, high = 4.2 },
-	["Menethil south pier, out"] = { median = 1.5, high = 5.5 },
-	["Menethil south pier, back"] = { median = 1.5, high = 5.5 },
-	["Menethil north pier, out"] = { median = 4, high = 5.5, zigzags = 2 },
-	["Menethil north pier, back"] = { median = 4, high = 5.8, zigzags = 1 },
-	["Theramore pier, out"] = { median = 1.8, high = 5 },
-	["Theramore pier, back"] = { median = 2.8, high = 5.2 },
-	["Ratchet pier, out"] = { high = 4.5 },
-	["Ratchet pier, back"] = { median = 1.8, high = 3.8 },
-	["Stormwind causeway, out"] = { median = 3.8, high = 9.5, zigzags = 4 },
-	["Stormwind causeway, back"] = { median = 4, high = 10.8, zigzags = 2 },
-	["Darnassus bridge, out"] = { high = 4.2 },
-	-- 1.2 while its last stretch still stepped back to the middle of the goal's cell; on the deck itself it is 1.2 yet
-	["Darnassus bridge, back"] = { median = 1.8, high = 7 },
-	["bridge at 68, 322, out"] = { median = 3, high = 8, zigzags = 3 },
-	["bridge at 68, 322, back"] = { median = 2.2, high = 8.2 },
+	["Auberdine pier, out"] = { high = 4.75, beside = 1 },
+	["Auberdine pier, back"] = { high = 4, beside = 3 },
+	["Auberdine far pier, out"] = { high = 3.5, beside = 1 },
+	["Auberdine far pier, back"] = { high = 4.75, beside = 1 },
+	["Menethil south pier, out"] = { high = 10.25 },
+	["Menethil south pier, back"] = { high = 10.25, beside = 1 },
+	["Menethil north pier, out"] = { median = 5, high = 12.25, beside = 15, zigzags = 2 },
+	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 14, zigzags = 1 },
+	["Theramore pier, back"] = { median = 2.5, high = 4.5 },
+	["Ratchet pier, back"] = { high = 3.75 },
+	["Stormwind causeway, out"] = { median = 3.25, high = 11.75, beside = 7, zigzags = 4 },
+	["Stormwind causeway, back"] = { median = 3.25, high = 9.75, beside = 7, zigzags = 2 },
+	["Darnassus bridge, out"] = { median = 3, high = 7.25, beside = 2 },
+	["Darnassus bridge, back"] = { median = 3.5, high = 7.75 },
+	["bridge at 68, 322, out"] = { median = 4.25, high = 10.25, beside = 11, zigzags = 3 },
+	["bridge at 68, 322, back"] = { median = 2.5, high = 11, beside = 14 },
 }
 
--- The brief asks every walk for a median under 1.5 yd, 95% under 3 yd, a zigzag at most every 200 yd and nothing
--- drawn off dry floor. `held` names the figures a walk does not meet; they are what was measured, held so they do not
--- get worse. Cells are 8 yd and a cell has a floor if any part of it has one, so half a cell is as near as an edge is
--- known.
 local WALKS = {
 	{ name = "Auberdine pier", map = 1, from = { 6420, 545 }, to = { 6419.9, 823.9, 6 } },
 	{ name = "Auberdine far pier", map = 1, from = { 6420, 545 }, to = { 6539.3, 935.3, 6 } },
@@ -197,7 +183,7 @@ local WALKS = {
 	{ name = "bridge at 68, 322", map = 0, from = { 68, 270 }, to = { 68, 380 } },
 }
 
-local all, decks = {}, {}
+local all = {}
 local function at(list, share) return list[math.max(1, math.ceil(#list * share))] or 0 end
 for _, w in ipairs(WALKS) do
 	local ways = { out = { w.from, w.to }, back = { w.to, w.from } }
@@ -205,29 +191,27 @@ for _, w in ipairs(WALKS) do
 		local name = w.name .. ", " .. way
 		-- the walk as the search found it, for what it already does off dry floor
 		ns.Path.centring, ns.Path.rounding = false, false
-		local _, rawOutside = measure(w.map, walk(w.map, ways[way][1], ways[way][2]))
+		local _, _, rawOutside = measure(w.map, walk(w.map, ways[way][1], ways[way][2]))
 		ns.Path.centring, ns.Path.rounding = nil, nil
-		local points = walk(w.map, ways[way][1], ways[way][2])
-		local off, outside, zigzags, yards, deck = measure(w.map, points)
+		local off, beside, outside, zigzags, yards = measure(w.map, walk(w.map, ways[way][1], ways[way][2]))
 		table.sort(off)
-		table.sort(deck)
 		for _, d in ipairs(off) do all[#all + 1] = d end
-		for _, d in ipairs(deck) do decks[#decks + 1] = d end
 		local median, high = at(off, 0.5), at(off, 0.95)
-		print(("middle: %-28s %4.0f yd, %3d narrow %4.1f/%4.1f, %3d on a deck %4.1f/%4.1f, %2d off dry floor (%2d unsmoothed), %2d zigzags")
-			:format(name, yards, #off, median, high, #deck, at(deck, 0.5), at(deck, 0.95), outside, rawOutside, zigzags))
+		print(("middle: %-28s %4.0f yd, %3d on a deck %5.2f/%5.2f, %2d beside it, %2d off dry floor (%2d unsmoothed), %2d zigzags")
+			:format(name, yards, #off, median, high, beside, outside, rawOutside, zigzags))
 		local held = HELD[name] or {}
-		if held.median then expect(median <= held.median + 0.05, name .. ": further off the middle than measured")
-		else expect(median < 1.5, name .. ": off the middle") end
-		if held.high then expect(high <= held.high + 0.05, name .. ": nearer the edge than measured")
-		else expect(high < 3, name .. ": reaches the edge") end
+		expect(#off >= 10, name .. ": not on a deck")
+		expect(median <= (held.median or 1.5) + 0.01, name .. ": further off the middle than measured")
+		expect(high <= (held.high or 3) + 0.01, name .. ": nearer the edge than measured")
+		expect(beside <= (held.beside or 0), name .. ": more of it beside the deck than measured")
 		-- some walks wade or swim part of the way, smoothed or not; smoothing may not add to that, beyond the one sample
 		-- that a rounded corner's sampling can gain
-		expect(outside <= (held.outside or rawOutside + 1), name .. ": " .. outside .. " samples off dry floor, " .. rawOutside .. " unsmoothed")
+		expect(outside <= rawOutside + 1, name .. ": " .. outside .. " samples off dry floor, " .. rawOutside .. " unsmoothed")
 		if held.zigzags then expect(zigzags <= held.zigzags, name .. ": weaves more than measured")
 		else expect(zigzags <= yards / 200, name .. ": weaves") end
 	end
 end
+
 -- The bridge to Darnassus' temple. By the game's models its deck is y 2522 to 2537, while the cells that hold it reach
 -- from 2515 to 2539: a line along the outer cells hangs in the air beside it. A yard or two are where a line steps on.
 for _, from in ipairs({ { 10080, 2250 }, { 9966, 2205 }, { 9950, 2290 }, { 10150, 2430 }, { 9986, 2392 }, { 10077, 2381 } }) do
@@ -265,8 +249,6 @@ for _, spot in ipairs({ { 9960, 2600 }, { 10080, 2250 }, { 9943, 2614 }, { 9966,
 end
 
 table.sort(all)
-table.sort(decks)
-print(("middle: all walks, median/95%% in yards: %d narrow samples %.1f/%.1f, %d on a deck %.1f/%.1f"):format(#all,
-	at(all, 0.5), at(all, 0.95), #decks, at(decks, 0.5), at(decks, 0.95)))
+print(("middle: all walks, median/95%% in yards: %d samples on a deck %.2f/%.2f"):format(#all, at(all, 0.5), at(all, 0.95)))
 
 os.exit(failures == 0 and 0 or 1)
