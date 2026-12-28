@@ -177,11 +177,13 @@ function Region:GetEffectiveScale() return UI_SCALE end
 function Region:SetAlpha(a) self.alpha = a end
 function Region:GetAlpha() return self.alpha end
 function Region:SetAllPoints() end
-function Region:SetPoint() end
+function Region:SetPoint(...) self.point = { ... } end
 function Region:ClearAllPoints() end
 function Region:SetSize() end
 function Region:SetFrameStrata() end
-function Region:EnableMouse() end
+function Region:EnableMouse(on) self.mouse = on end
+function Region:SetText(text) self.text = text end
+function Region:GetText() return self.text end
 
 local function New(parent)
 	return setmetatable({ parent = parent, scripts = {}, events = {}, shown = true, alpha = 1 }, Region)
@@ -209,6 +211,14 @@ function Region:CreateTexture()
 	self.textures = self.textures or {}
 	self.textures[#self.textures + 1] = t
 	return t
+end
+
+function Region:CreateFontString(_, _, font)
+	local s = New(self)
+	s.font = font
+	self.strings = self.strings or {}
+	self.strings[#self.strings + 1] = s
+	return s
 end
 
 function CreateFrame(_, name, parent)

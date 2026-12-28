@@ -167,6 +167,50 @@ function Engine.Project(point, uiMapID)
 	return ns.ProjectToMap(point, uiMapID)
 end
 
+-- the player's spot; nothing while the game withholds it
+function Engine.Position()
+	local x, y, _, map = ns.JourneyPosition()
+	if x then return map, x, y end
+end
+
+-- A boat or zeppelin stop has no name of its own: the flight master beside it names the town. Farther than this
+-- from every one, the zone does.
+local TOWN = 600
+
+local function Town(dock)
+	local best, nearest = nil, TOWN ^ 2
+	for id, node in pairs(ns.TaxiNodes) do
+		local d = (node.x - dock.x) ^ 2 + (node.y - dock.y) ^ 2
+		if node.map == dock.map and not node.class and d <= nearest then
+			best, nearest = id, d
+		end
+	end
+	return best and ns.TaxiName(best)
+end
+
+-- where a leg ends, as the player would say it
+function Engine.PlaceName(leg)
+	local to, name = leg.to, nil
+	if to.kind == "dock" then
+		name = ns.Docks[to.id].name or Town(ns.Docks[to.id]) or ns.DockZone(to.id)
+	else
+		name = ns.PlaceLabel(to)
+	end
+	return name:match("^[^,]*")
+end
+
+-- seconds until the leg's transport leaves, only when its times have really been seen
+function Engine.Departs(leg)
+	if not (leg.route and leg.boarding) then return end
+	local _, _, departIn = ns.Timetable.Visit(leg.route, leg.boarding, ns.NowMs())
+	return departIn and departIn / 1000
+end
+
+-- "Cast Teleport: Moonglade", "Use <item>"
+function Engine.TeleportAction(leg)
+	return (ns.TeleportAction(leg.teleport))
+end
+
 local mapsLoaded
 local afterCombat -- waits to load the maps asked for in combat
 
