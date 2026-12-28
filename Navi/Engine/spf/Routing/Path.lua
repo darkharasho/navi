@@ -3210,7 +3210,9 @@ local function AlongRoads(job)
 	job.cap = nil
 	local dress = job.dress
 	job.dress = nil
-	if road and cost <= plainCost * stretch and not Strays(hz, road, plain) then
+	-- with long swims asked for, a road walk does not take the place of a swim
+	local dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100
+	if road and cost <= plainCost * stretch and not dry and not Strays(hz, road, plain) then
 		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 		return dress[road](road), plainCost
 	end

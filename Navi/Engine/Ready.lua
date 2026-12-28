@@ -42,6 +42,7 @@ end
 local SWIM = 3
 local swimCost, longSwims = ns.PlanContext.SwimCost, false
 function ns.PlanContext.SwimCost() return longSwims and swimCost() or math.max(SWIM, swimCost()) end
+function ns.LongSwimming() return longSwims end
 
 ns.Init(function()
 	if type(NaviDB) ~= "table" then NaviDB = nil end -- a damaged save: everything falls back to its default

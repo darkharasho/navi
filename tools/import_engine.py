@@ -977,7 +977,7 @@ local function AlongRoads(job)
 \tjob.cap = nil
 \tlocal dress = job.dress
 \tjob.dress = nil
-\tif road and cost <= plainCost * stretch and not Strays(hz, road, plain) then
+\t-- with long swims asked for, a road walk does not take the place of a swim\n\tlocal dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100\n\tif road and cost <= plainCost * stretch and not dry and not Strays(hz, road, plain) then
 \t\t-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 \t\treturn dress[road](road), plainCost
 \tend
