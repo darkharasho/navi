@@ -646,7 +646,7 @@ end)
 case("a flight you pick yourself is named as the client tells it, and otherwise only as flying", function()
 	local leg = flightTrip()
 	client.taxi = true
-	run(1)
+	run(2)
 	is(snap().text, "Flying", "nothing told:")
 	client.taxi = false
 	run(3)
@@ -654,7 +654,7 @@ case("a flight you pick yourself is named as the client tells it, and otherwise 
 	closeFlightMap()
 	TakeTaxiNode(slotOf(64))
 	client.taxi = true
-	run(1)
+	run(2)
 	is(snap().text, "Flying to " .. ns.TaxiNodes[64].name:match("^[^,]*"))
 	assert(leg.to.id ~= 64)
 end)
