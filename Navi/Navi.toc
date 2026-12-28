@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Navi
+## Notes: Alt-click the map and follow the line on the ground.
+## Author: darkharasho
+## Version: 0.1.0
+## SavedVariables: NaviDB, NaviEngineDB
+## SavedVariablesPerCharacter: NaviCharDB, NaviEngineCharDB
+## X-License: GPL-3.0-or-later
+
+# engine
+# /engine
+
+Camera.lua
