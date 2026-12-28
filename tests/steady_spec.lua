@@ -41,27 +41,34 @@ local WALKS = {
 		{ -8741.1, 377.6, 101.1 }, { -8740.7, 377.9, 101.1 }, { -8741.9, 380.5, 101.1 } },
 }
 
--- The character runs the walk, jumping every so often. Returns the furthest the line got from the ground in half a
--- second, and where.
-local function run(walk, every)
+-- Navi whole, on a trip from a spot
+local function trip(at, goal)
 	local client = dofile("tests/client.lua")
 	local Navi = client.login()
 	client.useZones(NaviPathData.ns.Zones)
 	local p = client.player
-	p.map, p.x, p.y, p.speed = 0, walk[1][1], walk[1][2], 0
+	p.map, p.x, p.y, p.speed = 0, at[1], at[2], 0
 	client.camera.pitch, client.camera.zoom, client.camera.pivot = 0.35, 12, 1.8
 	client.mouse.right = true
 	-- as after a reload there: the engine knows which storey it is
 	local ns = NaviPathData.ns
-	ns.charDB.floor = { map = 0, x = p.x, y = p.y, z = walk[1][3], nav = ns.NavVersion and ns.NavVersion() }
+	ns.charDB.floor = { map = 0, x = p.x, y = p.y, z = at[3], nav = ns.NavVersion and ns.NavVersion() }
 	Navi.Engine.LoadMaps()
 	client.step(60)
-	Navi.Trip.Start(walk.goal)
+	Navi.Trip.Start(goal)
 	for i = 1, 2400 do
 		client.step(1)
 		if i > 180 and not Navi.Engine.Status() then break end
 	end
 	client.step(60)
+	return client, Navi
+end
+
+-- The character runs the walk, jumping every so often. Returns the furthest the line got from the ground in half a
+-- second, and where.
+local function run(walk, every)
+	local client, Navi = trip(walk[1], walk.goal)
+	local p = client.player
 	local Line = Navi.Line
 	assert(Line.feet and abs(Line.feet - walk[1][3]) < 2, "starts with the feet at " .. tostring(Line.feet))
 	local off, worst, where, frames, air = {}, 0, nil, 0, nil
@@ -115,5 +122,56 @@ for _, walk in ipairs(WALKS) do
 		end
 	end)
 end
+
+-- Where the camera cannot be told nothing is drawn, but the engine goes on following the floor.
+local LOST = { { name = "in the middle of", from = 3, to = 24 }, { name = "all through", from = -5, to = 55 } }
+local SPOTS = { { -8716, 768 }, { -8708, 744 }, { -8712, 772 } } -- the walking map has nothing but the ground below
+
+for _, lost in ipairs(LOST) do
+	test("a jump with the camera lost " .. lost.name .. " it leaves the engine and the trip where they were", function()
+		for _, spot in ipairs(SPOTS) do
+			local client, Navi = trip({ -8724.4, 757, 98 }, WALKS[1].goal)
+			local p, Update = client.player, Navi.Camera.Update
+			for _ = 1, 60 do
+				p.x, p.y = p.x + (spot[1] - p.x) * 0.1, p.y + (spot[2] - p.y) * 0.1
+				client.step(1)
+			end
+			local before = Navi.Line.feet
+			for i = -20, 300 do
+				Navi.Camera.Update = i >= lost.from and i <= lost.to and function() return false end or Update
+				if i == 0 then JumpOrAscendStart() end
+				client.falling = i > 0 and i < 49
+				client.step(1)
+			end
+			local at = string.format("at (%d, %d) ", spot[1], spot[2])
+			local state, walk = Navi.Trip.Snapshot(), Navi.Engine.Feet(0, p.x, p.y)
+			assert(state.state == "walking" and state.path, at .. "the trip has " .. state.state)
+			assert(not walk or abs(walk - 98) < 3, at .. "the engine says " .. tostring(walk))
+			assert(abs(before - 98) < 2.5 and abs(Navi.Line.feet - before) < 0.5, at .. "the feet go from " .. before .. " to " .. Navi.Line.feet)
+		end
+	end)
+end
+
+test("a trip begun in the middle of a jump begins on the street", function()
+	for _, spot in ipairs(SPOTS) do
+		local client, Navi = trip({ -8724.4, 757, 98 }, WALKS[1].goal)
+		local p = client.player
+		for _ = 1, 60 do
+			p.x, p.y = p.x + (spot[1] - p.x) * 0.1, p.y + (spot[2] - p.y) * 0.1
+			client.step(1)
+		end
+		Navi.Trip.Cancel()
+		client.step(60)
+		JumpOrAscendStart()
+		for i = 1, 600 do
+			client.falling = i < 49
+			client.step(1)
+			if i == 15 then Navi.Trip.Start(WALKS[1].goal) end
+		end
+		local state = Navi.Trip.Snapshot()
+		assert(state.path and abs(state.path[1].z - 98) < 3, string.format("at (%d, %d) the way begins at %s", spot[1], spot[2],
+			tostring(state.path and state.path[1].z)))
+	end
+end)
 
 os.exit(failures == 0 and 0 or 1)

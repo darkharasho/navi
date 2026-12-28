@@ -151,7 +151,7 @@ local function DrawLine(s, usable)
 		if x then
 			-- how high one glides nobody knows, so nothing on the ground can be drawn until they are down
 			local now = GetTime()
-			local gliding = Air.Gliding(now)
+			local gliding = Air.Gliding(map, x, y, now)
 			local walk = Engine.Feet(map, x, y)
 			local off = Line.Draw(x, y, walk, now, gliding)
 			if gliding then

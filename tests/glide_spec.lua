@@ -70,12 +70,14 @@ local function trip()
 	return w
 end
 
-local function glide(w, frames)
+-- Slow Fall and Levitate slow only a fall faster than a jump's: the first 2 yd, half a second, are as any fall's
+local function glide(w, frames, from)
+	from = from or w.aura == "Walk on Air" and 1 or 30
 	for i = 1, frames do
 		w.client.falling = true
 		w.client.step(1)
 		w.client.player.y = w.client.player.y + 4 / 60
-		if i > 1 then assert(w.drawn() == 0, "a line is drawn in frame " .. i .. " of the glide") end
+		if i > from then assert(w.drawn() == 0, "a line is drawn in frame " .. i .. " of the glide") end
 	end
 end
 
@@ -126,25 +128,56 @@ test("a fall that goes on long after free fall would have ended is a glide, what
 	for i = 1, 300 do
 		w.client.falling = true
 		w.client.step(1)
-		if i > 60 then assert(w.drawn() == 0, "drawn " .. i / 60 .. " s into it") end
+		-- from the street it is 38 yd to the ground under the city, two seconds of free fall
+		if i > 150 then assert(w.drawn() == 0, "drawn " .. i / 60 .. " s into it") end
 	end
 	w.client.falling = false
 	w.client.step(1)
 	assert(w.drawn() > 20)
 end)
 
-test("a jump is no glide", function()
-	local w = trip()
-	for _ = 1, 3 do
-		JumpOrAscendStart()
-		for _ = 1, 48 do
-			w.client.falling = true
-			w.client.step(1)
-			assert(w.drawn() > 20)
+test("a jump is no glide, also with Slow Fall or Levitate on", function()
+	for _, aura in ipairs({ "none", "Slow Fall", "Levitate" }) do
+		local w = trip()
+		w.buff(aura)
+		for _ = 1, 3 do
+			JumpOrAscendStart()
+			for _ = 1, 48 do
+				w.client.falling = true
+				w.client.step(1)
+				assert(w.drawn() > 20, "no line in a jump with " .. aura)
+			end
+			w.client.falling = false
+			w.client.step(20)
 		end
-		w.client.falling = false
-		w.client.step(20)
+		assert(abs(w.Navi.Line.feet - 98.2) < 1.2 and w.Navi.Trip.Snapshot().path)
 	end
+end)
+
+test("falling withheld for a moment in a glide leaves it one", function()
+	local w = trip()
+	w.buff("Slow Fall")
+	glide(w, 120)
+	w.client.secret("falling")
+	for _ = 1, 60 do
+		w.client.step(1)
+		assert(w.drawn() == 0, "a line is drawn")
+	end
+	w.client.secret(false)
+	glide(w, 5, 0)
+	w.client.falling = false
+	w.client.step(1)
+	assert(w.drawn() > 20 and abs(w.Navi.Line.feet - 98.2) < 1.2)
+end)
+
+test("a glide nobody looks at any more is not one", function()
+	local w = trip()
+	w.buff("Walk on Air")
+	glide(w, 60)
+	assert(w.Navi.Air.Aloft())
+	w.Navi.Trip.Cancel()
+	w.client.step(60)
+	assert(not w.Navi.Air.Aloft())
 end)
 
 test("auras are looked up when they change, not each frame", function()

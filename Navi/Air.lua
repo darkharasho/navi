@@ -15,6 +15,12 @@ local GLIDES = { "Walk on Air", "Slow Fall", "Levitate" }
 local STEERED = GLIDES[1] -- glides from the moment it is up, whatever the client says of falling
 local LATE = 0.4 -- seconds past where free fall ends after which one still falling must be gliding
 local AFTER = 5 -- seconds a glide counts as just over
+local KEPT = 2 -- seconds what the client last said of falling stands while it says nothing
+local LOOKS = 0.3 -- seconds between two looks at the falling within one flight, at most
+local HIGH = 1e4 -- yards: no ground is as high or as low
+local STOOD = 0.25 -- seconds between the spots kept of where they stood
+local LONGEST = 1 -- seconds a jump lasts at most
+local HOP = 0.7 -- seconds into a flight from which a key pressed is the next jump's
 local LEVEL = 0.3 -- yards between take-off and landing of a jump that counts as level
 
 local Air = {}
@@ -23,38 +29,98 @@ Navi.Air = Air
 local pressed -- when the jump key was last pressed
 local began, base, up, last -- of the flight under way
 local deep -- whether it has gone further down than it began: a fall, and not a jump
-local due -- when free fall would have had them on the floor
+local due -- when free fall would have had them on the lowest floor there is
 local aura -- the glide the character has on them
 local felt -- whether the client has said they fall since they got it
 local aloft, aloftAt -- whether they glide, and when that was last looked at
+local spot, former -- where they last stood, and a moment before that
+local top -- the highest they can have begun at
+local told -- whether the aura told of the glide, and not only how long it goes on
 local down -- when the last glide ended
 local seen, stood -- when this was last looked at, and what the feet were then before
+local fell, fellAt -- what the client last said of falling, and when
+local key, left, looked, hopped -- the last press, and the flight as it goes whether or not anything is drawn
 
+-- nil where the client withholds the answer
 local function Flag(ask, unit)
 	if not ask then return false end
 	local v = ask(unit)
-	if canaccessvalue and not canaccessvalue(v) then return false end
+	if canaccessvalue and not canaccessvalue(v) then return nil end
 	return v and true or false
 end
 
 -- whether the character is off the ground by jumping or falling: not swimming, flying or carried
 function Air.Falling()
-	return Flag(IsFalling) and not (Flag(IsSwimming) or Flag(IsFlying) or Flag(UnitOnTaxi, "player")
-		or Flag(UnitInVehicle, "player"))
+	local now, falling = GetTime(), Flag(IsFalling)
+	if falling ~= nil then
+		fell, fellAt = falling, now
+	else
+		falling = fell and now >= fellAt and now - fellAt < KEPT
+	end
+	return falling and not (Flag(IsSwimming) or Flag(IsFlying) or Flag(UnitOnTaxi, "player")
+		or Flag(UnitInVehicle, "player")) or false
+end
+
+-- Whether the flight has gone on for as long as it takes to be DEEP under where it began. Looked at in each frame drawn
+-- and whenever the engine looks at the floor, so that it is known also where nothing is drawn.
+local function Fallen(now)
+	if not Air.Falling() then
+		left, looked = nil, now
+		return false
+	end
+	if not (left and now >= looked and now - looked <= LOOKS) then
+		-- by the key, unless it was pressed well before the last look
+		hopped = key ~= nil and now >= key and now - key <= LONGEST and not (looked and key < looked - PRESSED)
+		left = hopped and key or now
+	elseif key and key - left >= HOP then
+		left, hopped = key, true -- down and up again between two looks
+	end
+	looked = now
+	local t = now - left
+	return (hopped and UP or 0) * t - DOWN * t * t < -DEEP
 end
 
 function Air.Reset() began, seen, stood = nil, nil, nil end
 
+-- Whether free fall would long have had them down, from the highest floor there is where they set off to the lowest there
+-- is at the spot: what the feet were taken to stand on may be another storey. Where that is not known it is not said.
+local function Late(map, x, y, now)
+	local Floor = Navi.Terrain.Floor
+	if not began then return false end
+	if not top then
+		if not spot or now - spot.at > LONGEST then return false end
+		local from = former or spot
+		top = max(Floor(from.map, from.x, from.y, HIGH, 0) or HIGH, base)
+	end
+	local lowest, sure = Floor(map, x, y, -HIGH, 2 * HIGH)
+	local t = now - began
+	due = sure and top + up * t - DOWN * t * t < lowest and (due or now) or nil
+	return due ~= nil and now - due >= LATE
+end
+
+local function Stand(map, x, y, now)
+	top, due = nil, nil
+	if spot and now - spot.at < STOOD and now >= spot.at then return end
+	spot, former = former or {}, spot
+	spot.map, spot.x, spot.y, spot.at = map, x, y, now
+end
+
 -- Whether the character glides, so that nobody can tell how high they are: asked each frame, before the engine is asked
--- where they stand. It lasts until they are down, also when the spell ends before that, and the floor is then found
--- afresh, as after a flight.
-function Air.Gliding(now)
-	local was = aloft
+-- where they stand. It lasts until they are down, also when the spell ends before that. The engine has not been shown a
+-- glide the aura told of, and finds the floor afresh after it; any other it has followed as a fall.
+function Air.Gliding(map, x, y, now)
+	local was = aloft and now >= aloftAt and now - aloftAt < AFTER
+	if not was then told = nil end
+	Fallen(now)
 	if Air.Falling() then
 		felt = true
-		aloft = was or aura ~= nil or began ~= nil and due ~= nil and now - due >= LATE
+		-- Slow Fall and Levitate slow only a fall faster than a jump's, which goes as any other
+		if aura and (aura == STEERED or began and deep) then told = true end
+		aloft = was or told or Late(map, x, y, now)
 	else
+		Stand(map, x, y, now)
 		aloft = aura == STEERED and not felt
+		told = told or aloft
 	end
 	aloftAt = now
 	if was and not aloft then
@@ -62,17 +128,20 @@ function Air.Gliding(now)
 		Air.Reset()
 		local ns = NaviPathData and NaviPathData.ns
 		if ns and ns.Floor then
-			ns.Floor.Forget()
+			if told then ns.Floor.Forget() end
 			Navi.Engine.Follow()
 		end
 	end
 	return aloft
 end
 
-function Air.Aloft() return aloft == true end
+function Air.Aloft()
+	local now = GetTime()
+	return aloft == true and now >= aloftAt and now - aloftAt < FRESH
+end
 
 -- whether a glide is under way or was a moment ago
-function Air.Glided(now) return aloft or down ~= nil and now - down >= 0 and now - down < AFTER end
+function Air.Glided(now) return Air.Aloft() or down ~= nil and now - down >= 0 and now - down < AFTER end
 
 local function Auras()
 	local ask, had = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, aura
@@ -118,9 +187,12 @@ function Air.Feet(ground, before, now)
 	if not began or Again(ground) then
 		-- The falling is seen a frame or so after the character leaves the ground: a jump began with the key, a fall
 		-- without one in the frame before.
-		local jumped = pressed and now >= pressed and now - pressed <= PRESSED
+		Fallen(now)
+		local since = pressed and now >= pressed and now - pressed <= PRESSED and pressed
+		if not (began or since) and hopped then since = left end -- a jump under way when the line came
+		local jumped = since and true or false
 		-- by then the feet have begun to follow the ground below the edge: the height before that is where it began
-		began, up = jumped and pressed or previous, jumped and UP or 0
+		began, up = since or previous, jumped and UP or 0
 		base = jumped and before or earlier
 		pressed, deep, due = nil, nil, nil
 	end
@@ -132,7 +204,6 @@ function Air.Feet(ground, before, now)
 	end
 	-- never under the floor; one higher than the jump goes is not the floor under the character
 	if ground <= base + APEX + REACH then
-		due = height < ground and (due or now) or nil
 		height = max(height, ground)
 	end
 	last = height
@@ -140,20 +211,25 @@ function Air.Feet(ground, before, now)
 end
 
 if JumpOrAscendStart then
-	hooksecurefunc("JumpOrAscendStart", function() pressed = GetTime() end)
+	hooksecurefunc("JumpOrAscendStart", function()
+		pressed = GetTime()
+		key = pressed
+	end)
 end
 
 -- To the engine any falling is a way down to the storey below. Beside the streets of Stormwind the walking map has only
 -- the ground 40 yards under them, so that a jump there put the player on it, and the route after them. It is not shown a
--- jump: only a flight that has gone down further than it began, and nothing of a glide until it is over.
+-- jump: only a flight that has gone down further than it began, and nothing of a glide by an aura until it is over.
 local Floor = NaviPathData and NaviPathData.ns.Floor
 if Floor then
 	local sample = Floor.Sample
 	function Floor.Sample(...)
+		local now = GetTime()
+		local fallen = Fallen(now)
 		if Air.Falling() then
-			local now = GetTime()
-			if aloft and now - aloftAt < FRESH then return end
-			if seen and now >= seen and now - seen < FRESH and not (began and deep) then return end
+			local drawn = seen and now >= seen and now - seen < FRESH
+			if drawn then fallen = began and deep end
+			if not fallen or Air.Aloft() and told or aura and drawn then return end
 		end
 		return sample(...)
 	end
