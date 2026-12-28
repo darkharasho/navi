@@ -80,6 +80,76 @@ PATCHES = {
 """),
     ),
     "Routing/Path.lua": (
+        # A drop costs only its yards, so a walk jumps off a bridge to save a few steps. A high one costs FALL_PRICE more,
+        # inside a cluster here and between entrances in run.
+        ("""local RETRIES = 8 -- other cells""", """-- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
+-- No drop is as high as NO_FALL: such a link is a teleport.
+local FALL, NO_FALL, FALL_PRICE = 7.5, 20, 75
+local RETRIES = 8 -- other cells"""),
+        ("""\t\t\t\tchoice = choice * f
+\t\t\tend
+\t\tend
+\t\tlocal gv = gu + choice
+""", """\t\t\t\tchoice = choice * f
+\t\t\tend
+\t\tend
+\t\tif override and override > 0 then
+\t\t\tlocal fall = reverse and z[i] - z[ui] or z[ui] - z[i]
+\t\t\tif fall > FALL and fall < NO_FALL then
+\t\t\t\tchoice = choice + FALL_PRICE
+\t\t\tend
+\t\tend
+\t\tlocal gv = gu + choice
+"""),
+        # The baked edges between entrances do not say which of them drop, so that is learned from the walks drawn: an
+        # edge found to is remembered at its price and the walk searched again. Only where the ends are near enough for an
+        # exact search: a walk across a zone would be searched a dozen times over for drops on open hillsides.
+        ("""\t\tlocal g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
+""", """\t\tlocal g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
+\t\tlocal falls = not costOnly and Prefer.eager(from, to) == 1 and Prefer.falls(st, roadsOn)
+"""),
+        ("""\t\t\t\tlocal strong = strongRoads and Grid.roadEdges(st, u, true) or nil
+""", """\t\t\t\tlocal strong = strongRoads and Grid.roadEdges(st, u, true) or nil
+\t\t\t\tlocal falling = falls and falls[u]
+"""),
+        ("""relax(v, gu + choice * factor, ru + yardsOnRoad, u)""", """relax(v, gu + choice * factor + (falling and falling[v] or 0), ru + yardsOnRoad, u)"""),
+        ("""relax(v, gu + yards * factor, ru + yards, u)
+\t\t\t\t\t\tend
+\t\t\t\t\tend
+\t\t\t\tend
+\t\t\tend
+\t\tend
+\t\tif not found then""", """relax(v, gu + yards * factor + (falling and falling[v] or 0), ru + yards, u)
+\t\t\t\t\t\tend
+\t\t\t\t\tend
+\t\t\t\tend
+\t\t\tend
+\t\tend
+\t\tif not found then"""),
+        ("""\tlocal R = trees.R
+\tfor i = #hops, 2, -1 do
+""", """\tlocal R, learned = trees.R, false
+\tfor i = #hops, 2, -1 do
+"""),
+        ("""\t\t\t\tlocal nodes = trace(R, eb, {})
+\t\t\t\taddAll(ka, nodes, #nodes, 1, -1)
+\t\t\telse -- neighbouring entrances across a cluster border
+""", """\t\t\t\tlocal nodes = trace(R, eb, {})
+\t\t\t\tlearned = Prefer.learn(st, roadsOn, a, b, ka, nodes) or learned
+\t\t\t\taddAll(ka, nodes, #nodes, 1, -1)
+\t\t\telse -- neighbouring entrances across a cluster border
+"""),
+        ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif learned and Prefer.eager(from, to) == 1 and (job.falls or 0) < 12 then
+\t\tjob.falls = (job.falls or 0) + 1
+\t\tst.paths[key] = nil
+\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
+\tend
+\tjob.falls = nil
+
+\t-- Points carry the height of the surface they stand on; the returned cost uses"""),
+        ("""-- A goal no walk reaches from any place on its landmass""", """Prefer.run = run
+
+-- A goal no walk reaches from any place on its landmass"""),
         # Planning prices walks with roads off: preferring roads changes which way a walk goes, never whether to walk,
         # and the bounds the planner prunes by stay as tight as with roads off.
         ("""-- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
@@ -150,6 +220,33 @@ end
 
 function Prefer.near(map, from, to)
 \treturn Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
+end
+
+-- The edges between entrances known to drop, and what that adds to them. Which way an edge goes depends on the roads.
+function Prefer.falls(st, roadsOn)
+\tst.falls = st.falls or { {}, {} }
+\treturn st.falls[roadsOn and 2 or 1]
+end
+
+-- Whether the way from entrance a to b through these nodes of cluster k, last first, is newly found to drop.
+function Prefer.learn(st, roadsOn, a, b, k, nodes)
+\tlocal falls = Prefer.falls(st, roadsOn)
+\tif falls[a] and falls[a][b] then
+\t\treturn false
+\tend
+\tlocal z, price = st.z[k], 0
+\tfor i = 2, #nodes do
+\t\tlocal fall = z[nodes[i] + 1] - z[nodes[i - 1] + 1]
+\t\tif fall > FALL and fall < NO_FALL then
+\t\t\tprice = price + FALL_PRICE
+\t\tend
+\tend
+\tif price == 0 then
+\t\treturn false
+\tend
+\tfalls[a] = falls[a] or {}
+\tfalls[a][b] = price
+\treturn true
 end
 
 -- Whether the straight line from a to b passes closely every road point among path entries first..last.
@@ -1090,8 +1187,22 @@ local function Capped(job, search)
 \tend
 end
 
--- The walk to draw while roads are preferred: along them, unless that goes too far round or somewhere the plain walk
--- does not. Only the walk that is kept is smoothed, so the choice is made on the lines as the search found them.
+-- The highest drop on a walk, in yards.
+local function Drop(points)
+\tlocal most = 0
+\tfor i = 2, #points do
+\t\tlocal a, b = points[i - 1], points[i]
+\t\tlocal from, to = a.z or a.ground, b.z or b.ground
+\t\tif a.jump and from and to then
+\t\t\tmost = max(most, from - to)
+\t\tend
+\tend
+\treturn most
+end
+
+-- The walk to draw while roads are preferred: along them, unless that goes too far round, or somewhere the plain walk
+-- does not, or, with its ends near each other, down a higher drop (heights are in steps of 2). Only the walk that is
+-- kept is smoothed, so the choice is made on the lines as the search found them.
 local function AlongRoads(job)
 \tlocal hz = job.hazards
 \tjob.dress = {}
@@ -1106,7 +1217,8 @@ local function AlongRoads(job)
 \tjob.cap = nil
 \tlocal dress = job.dress
 \tjob.dress = nil
-\t-- with long swims asked for, a road walk does not take the place of a swim\n\tlocal dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100\n\tif road and cost <= plainCost * stretch and not dry and not Strays(hz, road, plain) then
+\t-- with long swims asked for, a road walk does not take the place of a swim\n\tlocal dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100\n\t-- one drop does not take a walk across a zone off its road
+\tlocal drops = road and Prefer.eager(job.from, job.to) == 1 and Drop(road) > Drop(plain) + 2\n\tif road and cost <= plainCost * stretch and not dry and not drops and not Strays(hz, road, plain) then
 \t\t-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
 \t\treturn dress[road](road), plainCost
 \tend

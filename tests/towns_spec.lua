@@ -117,6 +117,25 @@ do
 	end
 end
 
+-- Nobody jumps 8 yards off a bridge or a wall to save a few steps, with roads preferred or not. The first two are off
+-- Lakeshire's bridge, 14 yards down to the bank.
+for _, w in ipairs({ { "Lakeshire", 0, -9274, -2291, -9276, -2150 }, { "Lakeshire", 0, -9429.1, -2231.4, -9224, -2157 },
+	{ "Darnassus", 1, 9949, 2449, 10148, 2632 }, { "Darnassus", 1, 9949, 2449, 9750, 2250 } }) do
+	for _, roads in ipairs({ true, false }) do
+		local from, to = { map = w[2], x = w[3], y = w[4] }, { map = w[2], x = w[5], y = w[6] }
+		ns.db.followRoads = roads
+		local points, most = ns.Path.FindSync(w[2], from, to, 3, ns.Hazards.Profile(from, to)), 0
+		for i = 2, #points do
+			local a, b = points[i - 1], points[i]
+			if a.jump then
+				most = math.max(most, (a.z or a.ground) - (b.z or b.ground))
+			end
+		end
+		check(most < 8, ("%s: %d,%d to %d,%d without a jump, roads %s"):format(w[1], w[3], w[4], w[5], w[6], roads and "on" or "off"),
+			("%.0f yd down"):format(most))
+	end
+end
+
 -- nor is the street taken however long it is
 local function yards(on, map, ax, ay, bx, by)
 	local from, to = { map = map, x = ax, y = ay }, { map = map, x = bx, y = by }
