@@ -248,6 +248,33 @@ for _, spot in ipairs({ { 9960, 2600 }, { 10080, 2250 }, { 9943, 2614 }, { 9966,
 	end
 end
 
+-- The small footbridge by Darnassus' temple, x 9940 to 9953 and y 2564 to 2580 over a ditch: nobody steps on or off it
+-- past its corner, through the cell its deck only reaches into. The ditch is 4 to 6 yards down, so within 3 is on it.
+for _, here in ipairs({ { 9907, 2533 }, { 9880, 2527 }, { 9700, 2525 }, { 9938, 2472 }, { 9914, 2500 }, { 9930, 2540 } }) do
+	for _, there in ipairs({ { 9943, 2614 }, { 9960, 2600 }, { 9958, 2640 }, { 9930, 2620 }, { 9980, 2620 }, { 9946, 2590 } }) do
+		for _, way in ipairs({ { here, there }, { there, here } }) do
+			local a, b = { map = 1, x = way[1][1], y = way[1][2] }, { map = 1, x = way[2][1], y = way[2][2] }
+			ns.db.followRoads = true
+			local points, beside, passed = ns.Path.FindSync(1, a, b, nil, ns.Hazards.Profile(a, b)), 0, 0
+			for i = 2, #points do
+				local p, q = points[i - 1], points[i]
+				local pz, qz = p.z or p.ground, q.z or q.ground
+				local n = math.max(1, math.ceil(2 * math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)))
+				for s = 1, n do
+					local t = (s - 0.5) / n
+					local x, y, z = p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, pz + (qz - pz) * t
+					if x > 9925 and x < 9965 and y > 2555 and y < 2590 then
+						local h = Terrain.Floor(1, x, y, z, 3)
+						passed = passed + 1
+						if not h or math.abs(h - z) > 3 then beside = beside + 1 end
+					end
+				end
+			end
+			expect(passed > 0 and beside == 0, ("footbridge, %d,%d to %d,%d: %.1f yd beside it"):format(a.x, a.y, b.x, b.y, beside / 2))
+		end
+	end
+end
+
 table.sort(all)
 print(("middle: all walks, median/95%% in yards: %d samples on a deck %.2f/%.2f"):format(#all, at(all, 0.5), at(all, 0.95)))
 

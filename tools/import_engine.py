@@ -85,6 +85,9 @@ PATCHES = {
         ("""local RETRIES = 8 -- other cells""", """-- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
 -- No drop is as high as NO_FALL: such a link is a teleport.
 local FALL, NO_FALL, FALL_PRICE = 7.5, 20, 75
+-- A cell's own surface is the one at its middle: over water, a deck kept above that only reaches into the cell. Stepping
+-- between the bank and such a cell cuts the corner of the bridge, so of two ways as long the other is taken.
+local CORNER = 1.0005
 local RETRIES = 8 -- other cells"""),
         ("""\t\t\t\tchoice = choice * f
 \t\t\tend
@@ -97,6 +100,13 @@ local RETRIES = 8 -- other cells"""),
 \t\t\tlocal fall = reverse and z[i] - z[ui] or z[ui] - z[i]
 \t\t\tif fall > FALL and fall < NO_FALL then
 \t\t\t\tchoice = choice + FALL_PRICE
+\t\t\tend
+\t\tend
+\t\tif (u < N) ~= (v < N) then
+\t\t\tlocal over, beside = u < N and v or u, u < N and u or v
+\t\t\tlocal under = at[over + 1] + 1
+\t\t\tif val[over + 1] == 1 and val[under] == 2 and z[over + 1] > z[under] + 3 and not at[-(beside + 1)] then
+\t\t\t\tchoice = choice * CORNER
 \t\t\tend
 \t\tend
 \t\tlocal gv = gu + choice

@@ -75,6 +75,9 @@ end
 -- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
 -- No drop is as high as NO_FALL: such a link is a teleport.
 local FALL, NO_FALL, FALL_PRICE = 7.5, 20, 75
+-- A cell's own surface is the one at its middle: over water, a deck kept above that only reaches into the cell. Stepping
+-- between the bank and such a cell cuts the corner of the bridge, so of two ways as long the other is taken.
+local CORNER = 1.0005
 local RETRIES = 8 -- other cells tried for an endpoint stuck in a pocket
 -- How far below its surface a stuck endpoint may move. Format 1 keeps the bake it shipped with; format 2 knows the
 -- player's falling limit, and past 14.57 yards the drop hurts.
@@ -393,6 +396,13 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 			local fall = reverse and z[i] - z[ui] or z[ui] - z[i]
 			if fall > FALL and fall < NO_FALL then
 				choice = choice + FALL_PRICE
+			end
+		end
+		if (u < N) ~= (v < N) then
+			local over, beside = u < N and v or u, u < N and u or v
+			local under = at[over + 1] + 1
+			if val[over + 1] == 1 and val[under] == 2 and z[over + 1] > z[under] + 3 and not at[-(beside + 1)] then
+				choice = choice * CORNER
 			end
 		end
 		local gv = gu + choice

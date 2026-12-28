@@ -43,6 +43,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   `Routing/Path.lua` a drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen. Between ends under
   600 yd apart the drops along the baked edges count too: an edge found to drop is remembered and the walk searched
   again, up to 12 times, and a walk along roads that drops further than the plain one is not taken.
+- Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
+  into (2026-12-28), in `Routing/Path.lua`: such a step weighs 0.05% more when the way is chosen.
 - A place given without a height may stand on any dry floor at its own spot (2026-12-28), in `Routing/Path.lua`.
   Upstream leaves out a floor within 10 yd of another there.
 - The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
