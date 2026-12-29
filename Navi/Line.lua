@@ -606,7 +606,6 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local down, floored
 	if Air and not falling then down, floored = Air.Landed(map, x, y, now) end
 	if down then
-		walk = down -- the walking map's height is evened out with the cells beside it, up at the edge
 		if not going then feetFloor, feetOwn, feetGap, moved = down, floored, 0, 0 end
 		if line and abs(line - down) > FLOOR then line, by, on, deck = nil, nil, false, false end
 	end
