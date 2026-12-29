@@ -8,7 +8,7 @@ local function check(ok, message)
 end
 
 local KHARANOS = { name = "Kharanos", map = 0, x = -5600, y = -480 }
-local IRONFORGE, THORIUM = { -4821, -1152 }, { -6510, -1160 }
+local THORIUM = { -6510, -1160 }
 
 -- the ways the journey was to be travelled, in the order they were first proposed, for the first `yards` of walking
 local function walked(trip, preferRoads)
@@ -92,7 +92,8 @@ local function walked(trip, preferRoads)
 end
 
 local TRIPS = {
-	{ name = "to Thorium Point, Hearthstone at Kharanos", from = IRONFORGE, to = THORIUM, hearth = true, yards = 3000 },
+	-- from Ironforge the Hearthstone does save a minute and a half of a walk by road; from here it saves nothing, on no way
+	{ name = "to Thorium Point, Hearthstone at Kharanos", from = { -5560, -540 }, to = THORIUM, hearth = true, yards = 3000 },
 	{ name = "to Menethil, flights known", from = { -5050, -780 }, to = { -3750, -830 }, hearth = true, taxi = { 6, 7 },
 		yards = 3000 },
 	{ name = "to Menethil, by the tram and the boats", from = { -5050, -780 }, to = { -3750, -830 }, hearth = true,
@@ -104,7 +105,7 @@ for _, trip in ipairs(TRIPS) do
 	local plain = walked(trip, false)
 	local road, yards = walked(trip, true)
 	print(string.format("walked: %s: %s (%.0f yd walked)", trip.name, road, yards))
-	if road ~= plain then
+	if road ~= plain or yards == 0 then -- none walked is none to compare
 		failures = failures + 1
 		print("FAIL " .. trip.name .. ": " .. road .. "; with roads off: " .. plain)
 	end

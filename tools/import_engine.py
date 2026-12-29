@@ -1521,8 +1521,8 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 """, """\t\tlocal function relax(v, gv, rv, fromNode)
 """),
         ("""local function start(job)
-""", """-- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
-local function Strays(hz, road, plain)
+""", """-- Whether the road walk meets a hostile town or a high zone that none of the others meets.
+local function Strays(hz, road, ...)
 \tlocal function met(points)
 \t\tlocal notes = {}
 \t\tfor first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
@@ -1535,8 +1535,10 @@ local function Strays(hz, road, plain)
 \t\treturn notes
 \tend
 \tlocal allowed = {}
-\tfor _, note in ipairs(plain and met(plain) or {}) do
-\t\tallowed[note] = true
+\tfor _, other in ipairs({ ... }) do
+\t\tfor _, note in ipairs(met(other)) do
+\t\t\tallowed[note] = true
+\t\tend
 \tend
 \tfor _, note in ipairs(met(road)) do
 \t\tif not allowed[note] then
@@ -1553,32 +1555,43 @@ local TOWN_STRETCH = 1.6
 -- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 \tlocal hz = job.hazards
-\tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tlocal long = ns.LongSwimming and ns.LongSwimming()
 \tlocal town = TownOf(job.map, job.from, job.to)
+\tlocal stretch = town and (town.stretch or TOWN_STRETCH)
 \tlocal direct = sqrt((job.from.x - job.to.x) ^ 2 + (job.from.y - job.to.y) ^ 2)
-\tif not road then
-\t\treturn road, cost
-\telseif not long and not Strays(hz, road) then
-\t\tlocal plainCost
-\t\tlocal stretch = town and (town.stretch or TOWN_STRETCH)
-\t\tif stretch and cost > direct * stretch then
+\tlocal plain, plainCost
+\t-- Asked before a road walk is drawn, which is most of the work.
+\tfunction job.across(road, cost)
+\t\tlocal first, last = road[1], road[#road]
+\t\t-- what is met at either end, every walk meets
+\t\tif not long and not Strays(hz, road, { first, first }, { last, last }) then
+\t\t\tif not stretch or cost <= direct * stretch then
+\t\t\t\treturn false
+\t\t\tend
 \t\t\t-- how long the other walk is does not take the walk itself
-\t\t\tplainCost = run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+\t\t\tplainCost = plainCost or run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+\t\t\treturn plainCost ~= nil and cost > plainCost * stretch
 \t\tend
-\t\tif plainCost and cost > plainCost * stretch then
-\t\t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\t\tif not plain then
+\t\t\tjob.bare = true
+\t\t\tplain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\t\t\tjob.bare = nil
 \t\tend
-\t\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
-\t\treturn road, cost
+\t\t-- with long swims asked for, a road walk does not take the place of a swim
+\t\treturn plain
+\t\t\tand (
+\t\t\t\tstretch and cost > plainCost * stretch
+\t\t\t\tor Strays(hz, road, plain)
+\t\t\t\tor long and (plain.wet or 0) > (road.wet or 0) + 100
+\t\t\t)
 \tend
-\tjob.bare = true
-\tlocal plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
-\tjob.bare = nil
-\t-- with long swims asked for, a road walk does not take the place of a swim
-\tif plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+\tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+\tjob.across = nil
+\tif cost == "across" then
+\t\tjob.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 \t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 \tend
+\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 \treturn road, cost
 end
 
@@ -1652,11 +1665,22 @@ local function start(job)
 \t\twalk.wet = wetYards
 \t\treturn walk
 \tend
+\tshaped.wet = wetYards
 \tif job and job.bare then -- only looked at, not drawn
-\t\tshaped.wet = wetYards
 \t\treturn shaped, cost
 \tend
-\tpoints = dress(shaped, false)
+\tif job and job.across and not job.best and job.across(shaped, cost) then
+\t\treturn nil, "across" -- the one across country is to be drawn
+\tend
+\t-- A walk planned again is drawn only when the places nothing was found for on the last are mended on it.
+\tlocal places = job and job.best and job.best.places
+\tif places then
+\t\tlocal line = Path.rounding ~= false and rounded(st, P, shaped) or shaped
+\t\tstuck = select(2, ns.Climb.Mend(st, line, false, known, places))
+\tend
+\tif not places or #stuck < #places then
+\t\tpoints = dress(shaped, false)
+\tend
 \t-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
 \t-- first: what mending it takes is then the same with centring and without.
 \tlocal function middled()
@@ -1683,14 +1707,17 @@ local function start(job)
 \tif job and #stuck > 0 then
 \t\tjob.same = (job.same or 0) + 1
 \t\tif not job.best or #stuck < job.best.stuck then
-\t\t\tjob.best, job.same, job.vain = { stuck = #stuck, middled = middled, cost = cost }, 0, {}
+\t\t\tif job.best and job.across and job.across(shaped, cost) then
+\t\t\t\treturn nil, "across" -- the one across country is to be drawn
+\t\t\tend
+\t\t\tjob.best, job.same, job.vain = { stuck = #stuck, places = stuck, middled = middled, cost = cost }, 0, {}
 \t\tend
 \t\tlocal news = false
 \t\tfor _, place in ipairs(stuck) do
 \t\t\tnews = ns.Climb.Avoid(st, P, place, job.vain) or news
 \t\tend
 \t\tjob.tries = (job.tries or 0) + 1
-\t\tif news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
+\t\tif news and job.tries < 8 and job.same < 2 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
 \t\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 \t\tend
 \t\tns.Climb.Forget(job.vain)

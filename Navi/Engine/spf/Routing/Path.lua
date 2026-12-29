@@ -2392,11 +2392,22 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		walk.wet = wetYards
 		return walk
 	end
+	shaped.wet = wetYards
 	if job and job.bare then -- only looked at, not drawn
-		shaped.wet = wetYards
 		return shaped, cost
 	end
-	points = dress(shaped, false)
+	if job and job.across and not job.best and job.across(shaped, cost) then
+		return nil, "across" -- the one across country is to be drawn
+	end
+	-- A walk planned again is drawn only when the places nothing was found for on the last are mended on it.
+	local places = job and job.best and job.best.places
+	if places then
+		local line = Path.rounding ~= false and rounded(st, P, shaped) or shaped
+		stuck = select(2, ns.Climb.Mend(st, line, false, known, places))
+	end
+	if not places or #stuck < #places then
+		points = dress(shaped, false)
+	end
 	-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
 	-- first: what mending it takes is then the same with centring and without.
 	local function middled()
@@ -2423,14 +2434,17 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	if job and #stuck > 0 then
 		job.same = (job.same or 0) + 1
 		if not job.best or #stuck < job.best.stuck then
-			job.best, job.same, job.vain = { stuck = #stuck, middled = middled, cost = cost }, 0, {}
+			if job.best and job.across and job.across(shaped, cost) then
+				return nil, "across" -- the one across country is to be drawn
+			end
+			job.best, job.same, job.vain = { stuck = #stuck, places = stuck, middled = middled, cost = cost }, 0, {}
 		end
 		local news = false
 		for _, place in ipairs(stuck) do
 			news = ns.Climb.Avoid(st, P, place, job.vain) or news
 		end
 		job.tries = (job.tries or 0) + 1
-		if news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
+		if news and job.tries < 8 and job.same < 2 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
 			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		ns.Climb.Forget(job.vain)
@@ -3500,8 +3514,8 @@ local function findCoarse(map, from, to, waterCost, hz)
 	return nil, "unreachable"
 end
 
--- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
-local function Strays(hz, road, plain)
+-- Whether the road walk meets a hostile town or a high zone that none of the others meets.
+local function Strays(hz, road, ...)
 	local function met(points)
 		local notes = {}
 		for first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
@@ -3514,8 +3528,10 @@ local function Strays(hz, road, plain)
 		return notes
 	end
 	local allowed = {}
-	for _, note in ipairs(plain and met(plain) or {}) do
-		allowed[note] = true
+	for _, other in ipairs({ ... }) do
+		for _, note in ipairs(met(other)) do
+			allowed[note] = true
+		end
 	end
 	for _, note in ipairs(met(road)) do
 		if not allowed[note] then
@@ -3532,32 +3548,43 @@ local TOWN_STRETCH = 1.6
 -- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 	local hz = job.hazards
-	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 	local long = ns.LongSwimming and ns.LongSwimming()
 	local town = TownOf(job.map, job.from, job.to)
+	local stretch = town and (town.stretch or TOWN_STRETCH)
 	local direct = sqrt((job.from.x - job.to.x) ^ 2 + (job.from.y - job.to.y) ^ 2)
-	if not road then
-		return road, cost
-	elseif not long and not Strays(hz, road) then
-		local plainCost
-		local stretch = town and (town.stretch or TOWN_STRETCH)
-		if stretch and cost > direct * stretch then
+	local plain, plainCost
+	-- Asked before a road walk is drawn, which is most of the work.
+	function job.across(road, cost)
+		local first, last = road[1], road[#road]
+		-- what is met at either end, every walk meets
+		if not long and not Strays(hz, road, { first, first }, { last, last }) then
+			if not stretch or cost <= direct * stretch then
+				return false
+			end
 			-- how long the other walk is does not take the walk itself
-			plainCost = run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+			plainCost = plainCost or run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+			return plainCost ~= nil and cost > plainCost * stretch
 		end
-		if plainCost and cost > plainCost * stretch then
-			return run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+		if not plain then
+			job.bare = true
+			plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+			job.bare = nil
 		end
-		slice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
-		return road, cost
+		-- with long swims asked for, a road walk does not take the place of a swim
+		return plain
+			and (
+				stretch and cost > plainCost * stretch
+				or Strays(hz, road, plain)
+				or long and (plain.wet or 0) > (road.wet or 0) + 100
+			)
 	end
-	job.bare = true
-	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
-	job.bare = nil
-	-- with long swims asked for, a road walk does not take the place of a swim
-	if plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+	job.across = nil
+	if cost == "across" then
+		job.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 		return run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 	end
+	slice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 	return road, cost
 end
 

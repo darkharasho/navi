@@ -963,29 +963,33 @@ local function Keep(known, way, weight)
 	known.asking.way, known.asking.weight, known.asking = way and Copied(way), weight, nil
 end
 
+local EXTRA = 2 -- yards more of steep ground that a straight may take for it
 local TOOTH = 2 -- yards a point may be beside the straight that takes its place
 -- A way up steep ground goes a yard left and a yard right by turns, as every one of those steps is less steep than the
--- straight between them. Nobody walks so: the straight is taken wherever it stays that near and can be climbed.
+-- straight between them. Nobody walks so: the straight is taken wherever it stays that near, can be climbed and is
+-- hardly steeper.
 local function Untoothed(st, way)
 	local map, out, i = st.map, { way[1] }, 1
-	local function Climbable(a, b)
+	-- how many yards of the straight from a to b are steep, or nothing where it cannot be walked
+	local function Climbed(a, b)
 		local dx, dy = b.x - a.x, b.y - a.y
 		local long = sqrt(dx * dx + dy * dy)
-		local n, f = math.ceil(long / LOOK), a.z
+		local n, f, steeps = max(1, math.ceil(long / LOOK)), a.z, 0
 		for s = 1, n do
 			local x, y = a.x + dx * s / n, a.y + dy * s / n
-			local h, no, _, own = Foot(map, x, y, f, long / n, 2)
+			local h, no, steep, own = Foot(map, x, y, f, long / n, 2)
 			if not h or no or h < f - 1.6 or abs(h - a.z - (b.z - a.z) * s / n) > 2 or not Walkable(st, x, y, h, false)
-				or own and Ridge(map, x, y, h) then
-				return false
+				or own then -- on floors a way goes down the middle
+				return
 			end
+			if steep or f - h > STEEP * long / n then steeps = steeps + long / n end
 			f = h
 			if s % 8 == 0 then pause() end
 		end
-		return abs(f - b.z) <= 1
+		return abs(f - b.z) <= 1 and steeps or nil
 	end
 	while i < #way do
-		local far, a, corners, misses = i + 1, way[i], 0, 0
+		local far, a, corners, misses, before = i + 1, way[i], 0, 0, Climbed(way[i], way[i + 1]) or 0
 		for j = i + 2, #way do
 			local b, near = way[j], true
 			local dx, dy = b.x - a.x, b.y - a.y
@@ -997,7 +1001,9 @@ local function Untoothed(st, way)
 			-- one bend is a bend, more are teeth
 			local p, q, o = way[j - 1], way[j], way[j - 2]
 			if (p.x - o.x) * (q.y - p.y) - (p.y - o.y) * (q.x - p.x) ~= 0 then corners = corners + 1 end
-			if near and corners > 1 and Climbable(a, b) then far, misses = j, 0 else misses = misses + 1 end
+			before = before + (Climbed(p, q) or 0)
+			local steeps = near and corners > 1 and Climbed(a, b)
+			if steeps and steeps <= before + EXTRA then far, misses = j, 0 else misses = misses + 1 end
 			if misses > 5 then break end
 			pause()
 		end
@@ -1013,6 +1019,7 @@ local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that
 -- points looked at for each of those: the most a way up a tower takes, and where there is none it would be all the ground
 -- about
 local MANY = { 8000, 4000, 6000, 8000, 9000 }
+local AGAIN = 3000 -- the same for each when only looked at again: what is mended then never took more than 2,400
 local ABOUT_STUCK = 60 -- yards
 Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
 
@@ -1106,7 +1113,8 @@ function Climb.Mend(st, line, stand, known, about)
 					local way, weight, asked = Found(known, line, ai, bi, ax, ay, a[2], bx, by, b[2], reach)
 					if not asked then
 						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
-							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi, MANY[n])
+							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi,
+							about and min(AGAIN, MANY[n]) or MANY[n])
 						if way then
 							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
 							weight = Weigh((Climb.Check(st, way)))
