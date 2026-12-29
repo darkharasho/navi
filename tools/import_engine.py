@@ -1147,7 +1147,7 @@ local function astray(st, points, spots)
 \t\t\tfor j = 1, n do
 \t\t\t\tlocal t = (j - 0.5) / n
 \t\t\t\tlocal x, y, z = a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, az + (bz - az) * t
-\t\t\t\tif not floorAt(st, x, y, z) then
+\t\t\t\tif not floorAt(st, x, y, z) and not (ns.Climb and ns.Climb.Decked(st, x, y, z)) then
 \t\t\t\t\tif floorAt(st, x, y, z, true) then
 \t\t\t\t\t\twet = wet + length / n
 \t\t\t\t\telse
@@ -1181,7 +1181,12 @@ local function noWorse(st, old, new, spots)
 \tif z <= zigzags and z + j <= zigzags + joints and w <= max(worst + SAME, TURNED) then
 \t\t-- off the edge at last; a step in the maps' heights on the way may read as a few yards with no floor
 \t\tlocal gain = brink(st, old) - brink(st, new)
-\t\tif gain >= 2 * SPACING and newWet + newOff <= wet + off + min(4, gain / 10) then
+\t\tlocal most = 4
+\t\tif ns.Climb then
+\t\t\tgain, most = max(gain, ns.Climb.Aside(st, old) - ns.Climb.Aside(st, new)), 3
+\t\tend
+\t\tif gain >= 2 * SPACING and (not ns.Climb or math.deg(t - turn) <= gain)
+\t\t\tand newWet + newOff <= wet + off + min(most, gain / 10) then
 \t\t\treturn true, max(0, t - turn)
 \t\tend
 \tend
@@ -1461,9 +1466,9 @@ local function start(job)
 \tif job then
 \t\tjob.ground = known
 \tend
-\tlocal function dress(walk)
+\tlocal function dress(walk, centring)
 \t\tlocal plain = walk
-\t\tlocal middle = Path.centring ~= false and middleOf(walk, {})
+\t\tlocal middle = centring and middleOf(walk, {})
 \t\tif Path.rounding ~= false then
 \t\t\twalk = rounded(st, P, walk)
 \t\tend
@@ -1471,11 +1476,11 @@ local function start(job)
 \t\t\twalk = choose(st, walk, middle, again)
 \t\tend
 \t\tif ns.Climb then
-\t\t\tif Path.centring ~= false then
+\t\t\tif centring then
 \t\t\t\twalk = ns.Climb.Middle(st, walk)
 \t\t\tend
 \t\t\twalk, stuck = ns.Climb.Mend(st, walk, true, known)
-\t\t\tif Path.centring ~= false then
+\t\t\tif centring then
 \t\t\t\twalk = ns.Climb.Middle(st, walk)
 \t\t\tend
 \t\t\tif Path.rounding ~= false then
@@ -1495,7 +1500,24 @@ local function start(job)
 \t\tshaped.wet = wetYards
 \t\treturn shaped, cost
 \tend
-\tpoints = dress(shaped)
+\tpoints = dress(shaped, false)
+\t-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
+\t-- first: what mending it takes is then the same with centring and without.
+\tif Path.centring ~= false and (middleOf(shaped, {}) or ns.Climb and ns.Climb.Middle(st, points) ~= points) then
+\t\tlocal plain = stuck
+\t\tlocal middle = dress(shaped, true)
+\t\tif #stuck == #plain then
+\t\t\tpoints, stuck = choose(st, points, middle, function() end), plain
+\t\t\tif Path.rounding ~= false then
+\t\t\t\tpoints = rounded(st, P, points, true) -- where the two were joined
+\t\t\t\tpoints.wet = wetYards
+\t\t\tend
+\t\telseif #stuck < #plain then
+\t\t\tpoints = middle
+\t\telse
+\t\t\tstuck = plain
+\t\tend
+\tend
 \t-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
 \t-- once more without it. The best walk found is kept.
 \tif job and #stuck > 0 then

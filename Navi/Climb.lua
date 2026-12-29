@@ -549,20 +549,21 @@ end
 
 local BROAD = 17 -- yards from a line to the edge of the widest pier or bridge it is kept to the middle of
 
+-- yards from a spot of a floor to where it ends that way, nil past the widest
+local function Reach(map, x, y, h, dx, dy)
+	for d = 1, BROAD do
+		local next_, _, own = Terrain.Floor(map, x + dx * d, y + dy * d, h, 1)
+		if not own or h - next_ > 1 then return d - 0.5 end
+		h = next_
+	end
+end
+
 -- The points, a yard or two apart, moved to the middle of the piers and bridges, and of the narrow streets of towns,
 -- they are over: the real ones, as the walking map has them only by cells of 8 yards. The ends stay. Nil where
 -- nothing moves.
 local function Middled(st, points, apart, about)
 	local map, off, moves = st.map, {}, false
 	local n, near = #points, floor(about / apart + 0.5)
-	-- yards from a spot to where the floor ends that way
-	local function reach(x, y, h, dx, dy)
-		for d = 1, BROAD do
-			local next_, _, own = Terrain.Floor(map, x + dx * d, y + dy * d, h, 1)
-			if not own or h - next_ > 1 then return d - 0.5 end
-			h = next_
-		end
-	end
 	for i = 1, n, apart > 1.5 and 1 or 2 do
 		local p, a, b = points[i], points[max(1, i - near)], points[min(n, i + near)]
 		local h, own, _
@@ -571,8 +572,8 @@ local function Middled(st, points, apart, about)
 		local long = sqrt(dx * dx + dy * dy)
 		if own and abs(h - p.z) <= 2.5 and long > 4 then
 			local nx, ny = -dy / long, dx / long
-			local left = reach(p.x, p.y, h, nx, ny)
-			local right = left and reach(p.x, p.y, h, -nx, -ny)
+			local left = Reach(map, p.x, p.y, h, nx, ny)
+			local right = left and Reach(map, p.x, p.y, h, -nx, -ny)
 			if right and left + right <= BROAD * 2 then
 				local by = (left - right) / 2
 				off[i] = { nx * by, ny * by, h }
@@ -674,6 +675,31 @@ local function Evened(points, times)
 		points = even
 	end
 	return points
+end
+
+-- whether a real floor and not the ground is at a height of the walking maps, which are up to 4 yards out
+function Climb.Decked(st, x, y, z)
+	local h, _, own = Terrain.Floor(st.map, x, y, z, 4)
+	return own and abs(h - z) <= 4
+end
+
+-- yards of a line on a real pier or bridge that are over 2 from its middle
+function Climb.Aside(st, line)
+	local yards, points = 0, Sampled(line)
+	for i = 2, #points - 1 do
+		local a, p, b = points[i - 1], points[i], points[i + 1]
+		local z, h, own, _ = p.z or p.ground, nil, nil, nil
+		if z then h, _, own = Terrain.Floor(st.map, p.x, p.y, z, 2.5) end
+		local dx, dy = b.x - a.x, b.y - a.y
+		local long = sqrt(dx * dx + dy * dy)
+		if own and long > 0.1 then
+			local left = Reach(st.map, p.x, p.y, h, -dy / long, dx / long)
+			local right = left and Reach(st.map, p.x, p.y, h, dy / long, -dx / long)
+			if right and left + right <= BROAD * 2 and abs(left - right) > 4 then yards = yards + long / 2 end
+		end
+		pause()
+	end
+	return yards
 end
 
 -- The drawn line, over piers and bridges, moved to the middle of them where that puts nothing wrong with it.
@@ -927,6 +953,15 @@ function Climb.Short(st, line)
 		if troubles[i][2] == NO then cut = troubles[i][1] end
 	end
 	if not cut then return line end
+	-- nor does it first drop off the floor the goal is up beside
+	for i = 2, #feet do
+		local a, b = feet[i - 1], feet[i]
+		if b[1] >= cut then break end
+		if along[#line] - a[1] < SHORT and a[2] and b[2] and a[2] - b[2] > 5 and b[1] - a[1] < 3 then
+			cut = a[1] + LOOK + 0.01
+			break
+		end
+	end
 	local new, last = {}, nil
 	for i = 1, #line do
 		if along[i] >= cut - LOOK then break end

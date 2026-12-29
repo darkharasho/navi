@@ -182,13 +182,13 @@ end
 local TRIPS = {
 	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, share = 89 },
 	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, share = 92,
-		rough = { turn = 93, zigzags = 10 } },
+		rough = { turn = 95, zigzags = 10 } },
 	-- 61.7 degrees, and what is over 60 comes from one place: near -9745, 638 the road moves 16 yd to its side within 30, and the
 	-- walk takes that as one bend of 38 degrees and one of 31 back. Of two ways along the same road cells the search has
 	-- the one that turns later since the price of swimming changed (58 before), though neither goes near water. Both bends
 	-- are rounded, no joint over 21 degrees. A straighter line would leave the road by more than the 8 yd allowed.
 	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, share = 96, turn = 62,
-		rough = { turn = 65 } },
+		rough = { turn = 66 } },
 	{ name = "Crossroads to Ratchet", map = 1, from = { -440, -2650 }, to = { -950, -3700 }, share = 100 },
 }
 

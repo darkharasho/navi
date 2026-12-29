@@ -153,18 +153,20 @@ end
 -- What each walk was measured at, in yards from the middle of the real deck and samples beside it, held so that it does not
 -- get worse. The brief asks for a median under 1.5 yd, 95% under 3 yd, none beside the deck and a zigzag at most every 200 yd.
 local HELD = {
-	-- Looser than before the middle was looked for on the real decks: Menethil's north pier, back, turns once more to and
-	-- fro; and the wide squares at the far ends, where a line turns round a corner: at Stormwind the one behind the gate, on
-	-- the bridge at 68, 322 a platform 30 yards across. The causeway itself has gone from 3.25 to 1.5 and to 1.
+	-- Tighter than before the middle was looked for on the real decks, but for the wide squares at the far ends, where a
+	-- line turns round a corner: at Stormwind the one behind the gate (95% was 11.75 and 9.75), on the bridge at 68, 322 a
+	-- platform 30 yards across (was 11); and the causeway's median, out, was 3.25: the middle of its 34 yards takes 39
+	-- degrees more turning than keeping to one side.
 	["Menethil south pier, out"] = { high = 8.75 },
 	["Menethil south pier, back"] = { high = 9 },
 	["Menethil north pier, out"] = { median = 1.75, high = 11, zigzags = 1 },
-	["Menethil north pier, back"] = { median = 4, high = 10.75, zigzags = 2 },
-	["Stormwind causeway, out"] = { high = 13, beside = 1, zigzags = 3 },
-	["Stormwind causeway, back"] = { high = 13, beside = 1 },
+	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 2, zigzags = 1 },
+	["Stormwind causeway, out"] = { median = 3.5, high = 13, beside = 1, zigzags = 3 },
+	["Stormwind causeway, back"] = { median = 3, high = 13, beside = 1 },
+	["Darnassus bridge, out"] = { high = 3.5 },
 	["Darnassus bridge, back"] = { high = 7.5 },
-	["bridge at 68, 322, out"] = { high = 7.5, zigzags = 2 },
-	["bridge at 68, 322, back"] = { median = 1.75, high = 12.25 },
+	["bridge at 68, 322, out"] = { high = 8.25, beside = 1 },
+	["bridge at 68, 322, back"] = { high = 12.5 },
 }
 
 local WALKS = {

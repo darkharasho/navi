@@ -1620,7 +1620,7 @@ local function astray(st, points, spots)
 			for j = 1, n do
 				local t = (j - 0.5) / n
 				local x, y, z = a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, az + (bz - az) * t
-				if not floorAt(st, x, y, z) then
+				if not floorAt(st, x, y, z) and not (ns.Climb and ns.Climb.Decked(st, x, y, z)) then
 					if floorAt(st, x, y, z, true) then
 						wet = wet + length / n
 					else
@@ -1654,7 +1654,12 @@ local function noWorse(st, old, new, spots)
 	if z <= zigzags and z + j <= zigzags + joints and w <= max(worst + SAME, TURNED) then
 		-- off the edge at last; a step in the maps' heights on the way may read as a few yards with no floor
 		local gain = brink(st, old) - brink(st, new)
-		if gain >= 2 * SPACING and newWet + newOff <= wet + off + min(4, gain / 10) then
+		local most = 4
+		if ns.Climb then
+			gain, most = max(gain, ns.Climb.Aside(st, old) - ns.Climb.Aside(st, new)), 3
+		end
+		if gain >= 2 * SPACING and (not ns.Climb or math.deg(t - turn) <= gain)
+			and newWet + newOff <= wet + off + min(most, gain / 10) then
 			return true, max(0, t - turn)
 		end
 	end
@@ -2357,9 +2362,9 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	if job then
 		job.ground = known
 	end
-	local function dress(walk)
+	local function dress(walk, centring)
 		local plain = walk
-		local middle = Path.centring ~= false and middleOf(walk, {})
+		local middle = centring and middleOf(walk, {})
 		if Path.rounding ~= false then
 			walk = rounded(st, P, walk)
 		end
@@ -2367,11 +2372,11 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			walk = choose(st, walk, middle, again)
 		end
 		if ns.Climb then
-			if Path.centring ~= false then
+			if centring then
 				walk = ns.Climb.Middle(st, walk)
 			end
 			walk, stuck = ns.Climb.Mend(st, walk, true, known)
-			if Path.centring ~= false then
+			if centring then
 				walk = ns.Climb.Middle(st, walk)
 			end
 			if Path.rounding ~= false then
@@ -2391,7 +2396,24 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		shaped.wet = wetYards
 		return shaped, cost
 	end
-	points = dress(shaped)
+	points = dress(shaped, false)
+	-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
+	-- first: what mending it takes is then the same with centring and without.
+	if Path.centring ~= false and (middleOf(shaped, {}) or ns.Climb and ns.Climb.Middle(st, points) ~= points) then
+		local plain = stuck
+		local middle = dress(shaped, true)
+		if #stuck == #plain then
+			points, stuck = choose(st, points, middle, function() end), plain
+			if Path.rounding ~= false then
+				points = rounded(st, P, points, true) -- where the two were joined
+				points.wet = wetYards
+			end
+		elseif #stuck < #plain then
+			points = middle
+		else
+			stuck = plain
+		end
+	end
 	-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
 	-- once more without it. The best walk found is kept.
 	if job and #stuck > 0 then
