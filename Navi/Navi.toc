@@ -79,6 +79,7 @@ Air.lua
 Camera.lua
 Terrain.lua
 Floors.lua
+Ashore.lua
 Climb.lua
 Jumps.lua
 Line.lua

@@ -24,6 +24,7 @@ local planned, plannedAt -- the next ride the plan had
 local last -- where you were at the last look
 local carried, still, off = 0, 0, 0
 local ended, endedAt
+local dropped, droppedAt -- the ride there was as its trip ended
 local bound, boundAt -- where the flight just bought goes
 local BOUND = 30 -- seconds it takes at most to be in the air, so that a flight nobody bought borrows no name
 
@@ -110,6 +111,16 @@ function Ride.Update(plan, index, flying)
 
 	local seen, outrun = Look()
 	if not seen then return aboard end
+	-- A trip begun again at sea, as a quest's is that was out of the log for a moment, may not plan the ride it is on.
+	if not aboard and dropped then
+		local map, x, y = Engine.Position()
+		if GetTime() - droppedAt > REMEMBERED then
+			dropped = nil
+		elseif seen == "carried" and map and Engine.OnPath(dropped.route, map, x, y) then
+			aboard, dropped = dropped, nil
+			carried, still, off = 0, 0, 0
+		end
+	end
 	if not aboard then
 		carried = seen == "carried" and planned and OnPath() and carried + 1 or 0
 		-- Walking about a docked boat in bursts can read as carried, your speed being 0 at each look. It is neither
@@ -142,6 +153,7 @@ function Ride.Restore(saved)
 end
 
 function Ride.Reset()
+	if aboard and aboard.route then dropped, droppedAt = aboard, GetTime() end
 	aboard, planned, last, ended, endedAt = nil, nil, nil, nil, nil
 	carried, still, off = 0, 0, 0
 end
