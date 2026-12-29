@@ -169,7 +169,7 @@ end
 
 -- Whether a floor is the top of a rail or a wall there: narrow, and lower on both sides, to where one can stand on one.
 local ACROSS, RAIL = 2.1, 0.45
-local function Ridge(map, x, y, h)
+local function Narrow(map, x, y, h)
 	local function under(dx, dy)
 		local side = Terrain.Floor(map, x + dx, y + dy, h, 2.5)
 		return side and h - side or 0
@@ -183,6 +183,17 @@ local function Ridge(map, x, y, h)
 		end
 	end
 	return false
+end
+-- a line is looked at again after each change to it, most of it as it was: what was found at a spot is kept by its x
+local ridges, ridgesKept = {}, 0
+local function Ridge(map, x, y, h)
+	local known = ridges[x]
+	if known and known[1] == map and known[2] == y and known[3] == h then return known[4] end
+	if ridgesKept >= 4096 then ridges, ridgesKept = {}, 0 end
+	if not known then ridgesKept = ridgesKept + 1 end
+	local narrow = Narrow(map, x, y, h)
+	ridges[x] = { map, y, h, narrow }
+	return narrow
 end
 
 -- What can be wrong with a place on a line: nobody gets there, it is steep, there is no floor where there was one (a
