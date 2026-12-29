@@ -1629,7 +1629,7 @@ local function astray(st, points, spots)
 						spots[#spots + 1] = { x = x, y = y }
 					end
 				end
-				tick()
+				slice() -- each point asks for a floor or two
 			end
 		end
 	end
@@ -2350,7 +2350,12 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		return middleOf(span, mask)
 	end
-	local stuck, known = {}, {}
+	-- the next try at the same walk goes over much the same ground
+	local stuck, known = {}, job and job.ground or {}
+	known.lost = {}
+	if job then
+		job.ground = known
+	end
 	local function dress(walk)
 		local plain = walk
 		local middle = Path.centring ~= false and middleOf(walk, {})
@@ -2398,14 +2403,14 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			news = ns.Climb.Avoid(st, P, place, job.vain) or news
 		end
 		job.tries = (job.tries or 0) + 1
-		if news and job.tries < 8 and job.same < 3 then
+		if news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
 			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		ns.Climb.Forget(job.vain)
 		points, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 	end
 	if job then
-		job.best, job.tries, job.same, job.vain = nil, nil, nil, nil
+		job.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 	end
 	-- Smoothing only changes drawing: planning and FindMany use the same hazard-selected graph route and real cost.
 	return points, cost
@@ -2676,28 +2681,35 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 		end
 	end
 	hn = 0
-	-- The most any entrance reached so far was charged over its real yards, for roads and hazards: the frontier's cost
-	-- divided by it bounds the real yards of every target still unsettled.
-	local charged = 1
+	-- The frontier once more, by its real yards. The way to any target still unsettled goes over the frontier, and its
+	-- yards only grow, so the fewest there bound them all, whatever hills and roads made each cost.
+	local yardKeys, yardValues, yardSize = {}, {}, 0
+	local function apart(act, yards, id)
+		local keys, values, size = hk, hv, hn
+		hk, hv, hn = yardKeys, yardValues, yardSize
+		act(yards, id)
+		yardKeys, yardValues, yardSize = hk, hv, hn
+		hk, hv, hn = keys, values, size
+	end
 	local function relax(id, cost, realCost)
 		if not dist[id] or cost < dist[id] then
 			dist[id], real[id] = cost, realCost
-			local yards, walls = unwalled(realCost)
-			local charge = cost - walls * (ns.Climb and ns.Climb.WALL or 0)
-			if charge > yards * charged and yards > 0 then
-				charged = charge / yards
-			end
 			push(cost, id)
+			if job then
+				apart(push, unwalled(realCost, true), id)
+			end
 		end
 	end
-	-- What is not settled yet is taken to go over as many steps nobody can take as the nearest of it.
 	local function nearer()
-		if hn == 0 then
-			job.radius = huge
-			return
+		-- what was reached cheaper since, or gone on from, is not on the frontier
+		while yardSize > 0 do
+			local id = yardValues[1]
+			if not closed[id] and unwalled(real[id], true) == yardKeys[1] then
+				break
+			end
+			apart(pop)
 		end
-		local _, walls = unwalled(real[hv[1]])
-		job.radius = walls * DELAY + max(0, hk[1] - walls * (ns.Climb and ns.Climb.WALL or 0)) / charged
+		job.radius = yardSize > 0 and yardKeys[1] or huge
 	end
 	local function prepare(k)
 		local list = clusters[k]

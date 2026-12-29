@@ -533,6 +533,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 			end
 		end
 	end
+	known.spent = (known.spent or 0) + n
 	if not found then return end
 	local way, v = {}, found
 	while v do
@@ -781,10 +782,12 @@ end
 local SHORT = 15 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
+Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
 
 -- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
 -- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
--- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next.
+-- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next, and, in
+-- lost, the places where nothing better was found in this walk.
 function Climb.Mend(st, line, stand, known)
 	if not Climb.Has(st.map) then return line, {} end
 	local stuck = {}
@@ -843,7 +846,9 @@ function Climb.Mend(st, line, stand, known)
 		local x, y = spot(group.from)
 		local lost = floor(x) * 65536 + floor(y) -- nothing better was found there before
 		if group.weight > MOST and not known.lost[lost] then
-			local best -- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once
+			-- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once, and any
+			-- where two wider ones were no better
+			local best, vain = nil, 0
 			for n = 1, group.bad and #REACHES or group.weight > 20 and 3 or 2 do
 				local reach = REACHES[n]
 				local a = foot(max(0, group.from - reach), false)
@@ -865,8 +870,12 @@ function Climb.Mend(st, line, stand, known)
 					if way then
 						way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
 						local weight = Weigh((Climb.Check(st, way)))
-						if not best or weight < best[4] * 0.7 then best = { way, a[1], b[1], weight } end
-						if weight <= ENOUGH then break end
+						if not best or weight < best[4] * 0.7 then
+							best, vain = { way, a[1], b[1], weight }, 0
+						else
+							vain = vain + 1
+						end
+						if weight <= ENOUGH or best[4] < WEIGHT[NO] and (vain == 2 or known.spent > Climb.PLENTY) then break end
 					end
 				end
 			end

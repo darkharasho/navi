@@ -1072,7 +1072,7 @@ local function astray(st, points, spots)
 \t\t\t\t\t\tspots[#spots + 1] = { x = x, y = y }
 \t\t\t\t\tend
 \t\t\t\tend
-\t\t\t\ttick()
+\t\t\t\tslice() -- each point asks for a floor or two
 \t\t\tend
 \t\tend
 \tend
@@ -1365,7 +1365,12 @@ local function start(job)
 \t\tend
 \t\treturn middleOf(span, mask)
 \tend
-\tlocal stuck, known = {}, {}
+\t-- the next try at the same walk goes over much the same ground
+\tlocal stuck, known = {}, job and job.ground or {}
+\tknown.lost = {}
+\tif job then
+\t\tjob.ground = known
+\tend
 \tlocal function dress(walk)
 \t\tlocal plain = walk
 \t\tlocal middle = Path.centring ~= false and middleOf(walk, {})
@@ -1413,14 +1418,14 @@ local function start(job)
 \t\t\tnews = ns.Climb.Avoid(st, P, place, job.vain) or news
 \t\tend
 \t\tjob.tries = (job.tries or 0) + 1
-\t\tif news and job.tries < 8 and job.same < 3 then
+\t\tif news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
 \t\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 \t\tend
 \t\tns.Climb.Forget(job.vain)
 \t\tpoints, cost = ns.Climb.Short(st, job.best.points), job.best.cost
 \tend
 \tif job then
-\t\tjob.best, job.tries, job.same, job.vain = nil, nil, nil, nil
+\t\tjob.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 \tend
 """),
         ("""-- One baked walk's cost for choosing a route and its real yards, blended between walking on water and swimming.
@@ -1494,12 +1499,27 @@ end
         ("""\t\t\tif cost > realCost * charged and realCost > 0 then
 \t\t\t\tcharged = cost / realCost
 \t\t\tend
+\t\t\tpush(cost, id)
 """,
-         """\t\t\tlocal yards, walls = unwalled(realCost)
-\t\t\tlocal charge = cost - walls * (ns.Climb and ns.Climb.WALL or 0)
-\t\t\tif charge > yards * charged and yards > 0 then
-\t\t\t\tcharged = charge / yards
+         """\t\t\tpush(cost, id)
+\t\t\tif job then
+\t\t\t\tapart(push, unwalled(realCost, true), id)
 \t\t\tend
+"""),
+        ("""\t-- The most any entrance reached so far was charged over its real yards, for roads and hazards: the frontier's cost
+\t-- divided by it bounds the real yards of every target still unsettled.
+\tlocal charged = 1
+""",
+         """\t-- The frontier once more, by its real yards. The way to any target still unsettled goes over the frontier, and its
+\t-- yards only grow, so the fewest there bound them all, whatever hills and roads made each cost.
+\tlocal yardKeys, yardValues, yardSize = {}, {}, 0
+\tlocal function apart(act, yards, id)
+\t\tlocal keys, values, size = hk, hv, hn
+\t\thk, hv, hn = yardKeys, yardValues, yardSize
+\t\tact(yards, id)
+\t\tyardKeys, yardValues, yardSize = hk, hv, hn
+\t\thk, hv, hn = keys, values, size
+\tend
 """),
         ("""\t\t\tjob.radius = hk[1] / charged
 """,
@@ -1511,14 +1531,16 @@ end
 """),
         ("""\tlocal function prepare(k)
 \t\tlocal list""",
-         """\t-- What is not settled yet is taken to go over as many steps nobody can take as the nearest of it.
-\tlocal function nearer()
-\t\tif hn == 0 then
-\t\t\tjob.radius = huge
-\t\t\treturn
+         """\tlocal function nearer()
+\t\t-- what was reached cheaper since, or gone on from, is not on the frontier
+\t\twhile yardSize > 0 do
+\t\t\tlocal id = yardValues[1]
+\t\t\tif not closed[id] and unwalled(real[id], true) == yardKeys[1] then
+\t\t\t\tbreak
+\t\t\tend
+\t\t\tapart(pop)
 \t\tend
-\t\tlocal _, walls = unwalled(real[hv[1]])
-\t\tjob.radius = walls * DELAY + max(0, hk[1] - walls * (ns.Climb and ns.Climb.WALL or 0)) / charged
+\t\tjob.radius = yardSize > 0 and yardKeys[1] or huge
 \tend
 \tlocal function prepare(k)
 \t\tlocal list"""),
