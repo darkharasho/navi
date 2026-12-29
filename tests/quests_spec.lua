@@ -970,6 +970,35 @@ case("Questie restoring its saved focus after a reload, early or late, keeps the
 	end
 end)
 
+case("a restore that changes the game's quest, heard twice, keeps the own trip", function()
+	for _, after in ipairs({ 0.5, 4.5, 18, 50 }) do
+		for _, ready in ipairs({ "from the start", "before the restore", "after the restore" }) do
+			with()
+			follow()
+			button(2)
+			game(1)
+			ownTrip()
+			local options = world()
+			options.saved, options.notReady = h.disk(), ready ~= "from the start"
+			options.before = function()
+				h.questie.global.db.char.TrackerFocus = 2
+				h.client.quest = 1
+			end
+			h.start(options)
+			if ready == "before the restore" then h.questie.ready() end
+			run(after)
+			is(h.questie.restore(true), true)
+			run(2)
+			if ready == "after the restore" then h.questie.ready() end
+			run(10)
+			local what = ("after %s s, ready %s:"):format(after, ready)
+			is(headed(), "0 300", what)
+			game(1)
+			is(headed(), "200 0", what .. " selected then:")
+		end
+	end
+end)
+
 case("once the restore has been heard, selecting Questie's saved quest counts again", function()
 	reloaded(0)
 	run(4)

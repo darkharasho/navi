@@ -52,6 +52,7 @@ local dropped -- the focus last let go: quest, at
 local picked -- a quest the player has selected, to take over from a trip of their own
 local own -- that trip's end
 local restoring -- Questie's saved focus, until it has told the game of it
+local echo -- the same, heard from the game but not yet from the camera: quest, at
 local heard, questieWas -- whether the focus has been looked at, and whether Questie could say then
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
@@ -99,7 +100,14 @@ local function Focus()
 	if restoring == nil then restoring = kept or false end
 	if restoring and (kept ~= restoring or GetTime() > settleAt + 90) then restoring = false end
 	local theirs = restoring and heard and (again == restoring or game == restoring and game ~= lastGame)
-	if theirs then restoring, again = false, nil end
+	if echo and (again or GetTime() - echo.at > 1) then
+		if again == echo.quest then again = nil end
+		echo = nil
+	end
+	if theirs then
+		if not again then echo = { quest = restoring, at = GetTime() } end
+		restoring, again = false, nil
+	end
 	-- what is first heard, or heard while loading, is what was there already
 	local news = heard and GetTime() >= settleAt
 	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
