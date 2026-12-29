@@ -557,6 +557,8 @@ end
 -- The height of the player's feet, which the walking map gives only to a yard and a cell of 8 yards. They stand on
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
 local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor, feetOwn, feetGap, feetDoubt
+local feetAt, feetFrom -- the height last given, and the last one given on the ground, on a floor known there
+local feetUp -- whether they were off the ground in the last frame
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -597,7 +599,17 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	-- The true floor, where the floors are known: the walking map only says which, or the line where it goes on from
 	-- the floor the feet are on. Where there is no walking map the line says which to start on.
 	local falling = Air ~= nil and Air.Falling()
-	local followed = going and feetFloor or nil
+	local landed = going and feetUp and not falling
+	feetUp = falling
+	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
+	-- come down from a glide, they are on the floor found there, and the line may still be up where it began
+	local down, floored
+	if Air and not falling then down, floored = Air.Landed(map, x, y, now) end
+	if down then
+		if not going then feetFloor, feetOwn, feetGap, moved = down, floored, 0, 0 end
+		if line and abs(line - down) > FLOOR then line, by, on, deck = nil, nil, false, false end
+	end
+	local followed = (going or down) and feetFloor or nil
 	local says, far = walk, LOSE
 	if line and not falling then
 		if distance <= HALF and (not walk or followed and abs(line - followed) <= FLOOR) then
@@ -622,7 +634,9 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		feetGap = feetGap + moved
 		if feetGap >= GAP then feetFloor = nil end
 	else
-		feetFloor = nil
+		-- down again at about the height jumped from, over a gap in the floor with no line by: it is still that floor
+		feetFloor = landed and not by and feetFrom and abs(feetFrom - feetAt) <= APART and feetAt or nil
+		feetGap = 0
 	end
 	local target, source
 	-- where the walking map does not know the floor, the route's height stands in for it
@@ -632,6 +646,10 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		and not (terrain and abs(terrain - feetFloor) <= APART) then
 		-- in a gap in the floor just stood on the feet keep to the line over it, not to the ground below
 		target, source = line, "line"
+	elseif feetFloor and not falling and terrain and feetFloor - terrain > LOSE
+		and not by and not (walk and abs(walk - feetFloor) > SLACK) then
+		-- with no line there either, to the floor itself: nothing says they have fallen a storey
+		target, source = feetFloor, "floor"
 	elseif terrain and (on or (not deck and Near(terrain, walk or line))) then
 		target, source = terrain, "terrain"
 	elseif line and distance <= BY and (not walk or abs(line - walk) <= FLOOR
@@ -643,6 +661,8 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	end
 	if not target then return 0 end
 
+	-- Nobody rises by a storey in a frame: found that far too low, the feet were on the wrong one, and are put right
+	-- at once, with the line.
 	local off = 0
 	-- Off the ground the feet follow the jump or the fall, not the floor: nothing is eased or taken for a jump of the
 	-- source. Coming down they make up what is left as they do after a drop.
@@ -650,10 +670,11 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		if not going then Air.Reset() end
 		local height, left = Air.Feet(target, going and feetTarget + feetOff or target, now)
 		if height or left then
-			off = left and max(-SLACK, min(SLACK, left - target)) or 0
+			off = left and left - target >= -LOSE and max(-SLACK, min(SLACK, left - target)) or 0
 			feetDropped = abs(off) > 1 and now - SURE or nil
 			feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
-			return height or target + off
+			feetAt = height or target + off
+			return feetAt
 		end
 	end
 	if going then
@@ -697,13 +718,16 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		local settle = step == 0 and EASE * dt or 0
 		if off * change < 0 and abs(change) < MOST then settle = min(settle, MOST - abs(change)) end
 		if feetDropped and now - feetDropped >= SURE then settle = max(settle, abs(off) * min(1, CATCH * dt)) end
+		if off < -LOSE then off = 0 end
 		off = off > 0 and max(0, off - settle) or min(0, off + settle)
 		off = max(-SLACK, min(SLACK, off))
 	else
 		feetDropped = nil
 	end
 	feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff = map, x, y, now, source, target, off
-	return target + off
+	feetAt = target + off
+	feetFrom = feetFloor and feetAt
+	return feetAt
 end
 
 ---------------------------------------------------------------- quads
@@ -1114,7 +1138,8 @@ function Line.At(x, y, now, wanted)
 	if not coming and revision == wanted then return reached end
 end
 
-function Line.Draw(x, y, feet, now)
+-- With hidden nothing is drawn, but all is kept ready for the first frame that is.
+function Line.Draw(x, y, feet, now, hidden)
 	used = 0
 	local map, segment, fraction, distance = Locate(x, y, now)
 	located = now
@@ -1126,7 +1151,16 @@ function Line.Draw(x, y, feet, now)
 				path.lean, path.rise, path.goal = {}, {}, {} end
 				Prepare(segment, map, now)
 			end
+			if hidden then
+				feetMap = nil
+				HideFrom(1)
+				Line.empty = true
+				return distance
+			end
 			local standing = Feet(map, x, y, feet, segment, fraction, distance, now)
+			if Navi.Jumps then
+				Navi.Watched(Navi.Jumps.See, path, segment, map, x, y, standing, feetSource, feetDoubt ~= nil, feet, now)
+			end
 			Stand(x, y)
 			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
 			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end

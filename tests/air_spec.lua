@@ -168,4 +168,30 @@ test("a secret IsFalling is not read", function()
 	assert(abs(w.Line.feet) < 0.01)
 end)
 
+-- The client goes on saying it is falling for a frame or two after the character is down, and a key pressed then is a
+-- jump already.
+test("a jump pressed the moment one lands is a jump too", function()
+	for _, fps in ipairs({ 20, 30, 60 }) do
+		for late = 0, 2 do
+			local w = world(flat, fps)
+			local client, step = w.client, w.client.step
+			for _ = 1, 2 * fps do w.frame(7) end
+			local most, down, up = 0, 0, 0 -- frames since the last landing, and in the air
+			-- the client's word is late frames behind
+			function client.step(...)
+				if w.air then up, down = up + 1, down + 1 else up, down = 0, 1 end
+				client.falling = up >= 2 or down <= late
+				return step(...)
+			end
+			for i = 1, 4 * fps do
+				w.frame(7, i > 1 and not w.air)
+				-- a frame or two of the way up are not seen
+				if up > 2 then most = max(most, abs(w.Line.feet - w.feet)) end
+			end
+			client.step = step
+			assert(most < 0.6, string.format("%.2f yd off at %d fps, %d frames late", most, fps, late))
+		end
+	end
+end)
+
 os.exit(failures == 0 and 0 or 1)

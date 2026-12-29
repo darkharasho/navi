@@ -54,12 +54,32 @@ local function mostly(wanted, seconds, change)
 	run(0.5)
 	local before = {}
 	for _, reason in ipairs(REASONS) do before[reason] = why()[reason] or 0 end
+	local carried, by = 0, why().carried or {}
+	for _, spent in pairs(by) do carried = carried + spent end
 	run(seconds or 4)
+	for _, spent in pairs(why().carried or {}) do carried = carried - spent end
+	assert(wanted == "drawn" or carried == 0, "carried on for " .. -carried .. " s")
 	for _, reason in ipairs(REASONS) do
 		local spent = (why()[reason] or 0) - before[reason]
 		local want = reason == wanted and (seconds or 4) or 0
 		assert(math.abs(spent - want) <= 0.21, reason .. ": " .. spent .. " s, wanted " .. want .. " of " .. wanted)
 	end
+	is(h.errors()[1], nil)
+end
+
+-- the same for a line drawn all the while from a camera carried on, for that reason
+local function carriedOn(wanted, change)
+	change()
+	run(0.5)
+	local drawn, before = why().drawn, {}
+	for reason, spent in pairs(why().carried or {}) do before[reason] = spent end
+	run(4)
+	assert(math.abs(why().drawn - drawn - 4) <= 0.21, "drawn for " .. why().drawn - drawn .. " s")
+	for reason, spent in pairs(why().carried) do
+		local want = reason == wanted and 4 or 0
+		assert(math.abs(spent - (before[reason] or 0) - want) <= 0.21, reason .. " " .. spent .. " s, wanted " .. want)
+	end
+	assert(why().carried[wanted], "no " .. wanted)
 	is(h.errors()[1], nil)
 end
 
@@ -126,11 +146,11 @@ case("killed in a fight with the line hidden in combat: it is there for the ghos
 	end
 end)
 
-case("invalid: the game places its marker nowhere, with the state it gives", function()
+case("drawn, but carried on for invalid: the game places its marker nowhere, with the state it gives", function()
 	ghost()
 	run(1)
 	C_Navigation.GetTargetState = function() return 3 end
-	mostly("invalid", 4, function() client.markerHidden = true end)
+	carriedOn("invalid", function() client.markerHidden = true end)
 	is(why().state, 3)
 	is(why().kind, Enum.SuperTrackingType.Corpse)
 end)
@@ -147,26 +167,27 @@ case("nomarker: the game's marker is on something else, and what", function()
 	C_SuperTrack.GetHighestPrioritySuperTrackingType = real
 end)
 
-case("away: the body is out of view", function()
+case("drawn, but carried on for away: the body is out of view", function()
 	ghost()
 	run(1)
-	mostly("away", 4, function() client.camera.pitch = 0.9 end)
+	carriedOn("away", function() client.camera.pitch = 0.9 end)
 end)
 
-case("height: within the yards its height is not sure for, and how many", function()
+case("drawn, but carried on for height: within the yards its height is not sure for, and how many", function()
 	ghost(nil, INN, { INN[1] + 90, INN[2] })
 	run(1)
-	h.place(INN[1] + 50, INN[2])
-	look(INN[1], INN[2])
-	mostly("height")
+	carriedOn("height", function()
+		h.place(INN[1] + 50, INN[2])
+		look(INN[1], INN[2])
+	end)
 	assert(why().unsure >= 60 and why().unsure % 1 == 0, why().unsure)
 	is(why().distance, 50)
 end)
 
-case("unsolved: a marker and a height, and no camera fits them", function()
+case("drawn, but carried on for unsolved: a marker and a height, and no camera fits them", function()
 	ghost()
 	run(1)
-	mostly("unsolved", 4, function()
+	carriedOn("unsolved", function()
 		C_Navigation.GetFrame = function()
 			return { GetCenter = function() return -9e6, 9e6 end, GetEffectiveScale = function() return 1 end }
 		end
@@ -230,6 +251,8 @@ case("within reach and out again, or after a reload: the same body's record goes
 	run(6)
 	assert(total() < 7, total())
 	for _, junk in ipairs({ 5, { why = 5 }, { why = { body = 5, drawn = "x" } },
+		{ why = { body = { map = 0, x = why().body.x, y = why().body.y }, carried = "x" } },
+		{ why = { body = { map = 0, x = why().body.x, y = why().body.y }, carried = { away = "x", unsolved = {} } } },
 		{ why = { body = { map = 0, x = why().body.x, y = why().body.y }, drawn = "x", ghost = 5 } } }) do
 		ghost(nil, nil, nil, function() NaviDB.corpse = junk end)
 		run(2)
@@ -246,7 +269,7 @@ case("bounded and rounded, and only for a body", function()
 		n = n + 1
 		if type(value) == "number" then assert(math.abs(value * 10 - math.floor(value * 10 + 0.5)) < 1e-6, key .. " " .. value) end
 	end
-	assert(n <= 14, n .. " fields")
+	assert(n <= 15, n .. " fields")
 	client.revive()
 	run(1)
 	h.Trip.Start({ map = 0, x = at(400, 0), y = select(2, at(400, 0)) })

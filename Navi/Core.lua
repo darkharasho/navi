@@ -2,7 +2,7 @@
 local _, Navi = ...
 
 local Engine, Trip, Prompt, Line, Camera, Map = Navi.Engine, Navi.Trip, Navi.Prompt, Navi.Line, Navi.Camera, Navi.Map
-local Flights, Marker = Navi.Flights, Navi.Marker
+local Flights, Marker, Air = Navi.Flights, Navi.Marker, Navi.Air
 
 local INSTRUCTION = "Hold Alt and click a spot on your map, then follow the line."
 local NOT_STARTED = "Navi couldn't start. Type /reload to try again."
@@ -64,8 +64,9 @@ local function Round(value, places)
 end
 
 -- The seconds the line to a body was drawn, and those it was not by what kept it away: one of combat, nomarker, invalid,
--- away, height, unsolved and line. For the reports of a line that is on the maps and not on the screen.
-local spent = {} -- the same, not rounded
+-- away, height, unsolved and line. In carried, those drawn from a camera that was not read but carried on, by why.
+-- For the reports of a line that is on the maps and not on the screen.
+local spent, carrying = {}, {} -- the same, not rounded
 
 local function Whole(map, x, y) return { map = map, x = Round(x, 0), y = Round(y, 0) } end
 
@@ -75,25 +76,37 @@ local function Reasons(to, was)
 	local old = type(why) == "table" and why.body
 	if not (type(old) == "table" and old.map == body.map and old.x == body.x and old.y == body.y) then why = {} end
 	why.body = body
-	for reason in pairs(spent) do spent[reason] = nil end
+	if type(why.carried) ~= "table" then why.carried = nil end
+	wipe(spent)
+	wipe(carrying)
 	return why
+end
+
+local function Add(sums, record, reason, dt)
+	if not sums[reason] then sums[reason] = type(record[reason]) == "number" and record[reason] or 0 end
+	sums[reason] = sums[reason] + dt
+	record[reason] = Round(sums[reason], 1)
 end
 
 local function Explain(s, dt, usable)
 	local why = report and report.why
 	if not (why and s.path) then return end
-	local reason, kind, state = Camera.Unread()
+	local unread, kind, state, carried = Camera.Unread()
+	local reason = unread
 	if Camera.overlay:GetAlpha() == 0 then
 		reason = "combat"
 	elseif usable and not Line.empty then
 		reason = "drawn"
-	else
-		reason = reason or "line"
+		if carried then
+			why.carried = why.carried or {}
+			Add(carrying, why.carried, unread, dt)
+		end
+	elseif carried or not unread then
+		reason = "line"
 	end
-	if not spent[reason] then spent[reason] = type(why[reason]) == "number" and why[reason] or 0 end
-	spent[reason] = spent[reason] + dt
-	why[reason], why.kind, why.state = Round(spent[reason], 1), kind, state or why.state
-	if reason == "height" and goal.distance then
+	Add(spent, why, reason, dt)
+	why.kind, why.state = kind, state or why.state
+	if unread == "height" and goal.distance then
 		why.unsure, why.distance = Round(goal.unsure, 0), Round(goal.distance, 0)
 	end
 	if type(why.ghost) ~= "table" then
@@ -149,9 +162,16 @@ local function DrawLine(s, usable)
 	if usable then
 		local map, x, y = Camera.Player()
 		if x then
+			-- how high one glides nobody knows, so nothing on the ground can be drawn until they are down
+			local now = GetTime()
+			local gliding = Air.Gliding(map, x, y, now)
 			local walk = Engine.Feet(map, x, y)
-			local off = Line.Draw(x, y, walk, GetTime())
-			Sign(Marker.Draw, map, x, y, walk, off ~= nil, fading)
+			local off = Line.Draw(x, y, walk, now, gliding)
+			if gliding then
+				Sign(Marker.Hide)
+			else
+				Sign(Marker.Draw, map, x, y, walk, off ~= nil, fading)
+			end
 			return off
 		end
 	end
@@ -161,8 +181,7 @@ end
 
 local function Watch(s, dt, off)
 	local status = Camera.status
-	-- a body out of view is worth no words once the line has been there
-	if s.path and not fading and (status == "blocked" or status == "lost" or status == "away" and solved == 0) then
+	if s.path and not fading and (status == "blocked" or status == "lost") then
 		undrawn = undrawn + dt
 		if undrawn >= CANNOT_AFTER and not said then
 			said = true

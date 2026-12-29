@@ -22,3 +22,4 @@ function Navi.Extra(name, down)
 end
 
 Navi.Hills = Navi.Extra("hills") -- shared by the line and the sign
+Navi.Watched = Navi.Extra("jumps")
