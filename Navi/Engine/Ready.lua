@@ -5,8 +5,12 @@ local _, Navi = ...
 local ns = NaviPathData.ns
 local Engine = Navi.Engine
 
--- Upstream plans 2.5 ms a slice and up to 12 while there is no route yet; Navi keeps a frame under 3 ms.
-ns.Path.budget = 2
+-- Upstream plans 2.5 ms a slice and up to 12 while there is no route yet; Navi keeps a frame under 3 ms,
+-- with or without one. Upstream's own 2.5 would be read as leaving the choice to it.
+ns.Path.budget = 2.4
+-- Entrance graphs kept decoded, in KB, while a trip is searched for; upstream keeps 16384. A walk round a mountain range
+-- searches so much of the map that the clusters pushed each other out, and were decoded 20 times each.
+ns.Path.graphKB = 24576
 
 local CHOICES = {
 	journey = true,

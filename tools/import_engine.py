@@ -203,6 +203,90 @@ end"""),
 \t\treturn sees(a, b) and not (P.refuses and P.refuses(X[a], Y[a], PZ[at[a] or 1], X[b], Y[b], PZ[at[b] or n]))
 \tend
 \t-- Nodes are reached in order, so best[b] already holds"""),
+        ("""local GRAPH_DIAGONAL = sqrt(2)
+""",
+         """local GRAPH_DIAGONAL = sqrt(2)
+local ordinals = {} -- which of its entrance's edges each one read last is, where only those into one cluster are
+"""),
+        ("""\t\t\tout[used + 1], out[used + 2], out[used + 3] = destCluster * 4096 + target, walk + swim, walk
+\t\t\tused = used + 3
+""",
+         """\t\t\tout[used + 1], out[used + 2], out[used + 3] = destCluster * 4096 + target, walk + swim, walk
+\t\t\tused = used + 3
+\t\t\tif wanted then
+\t\t\t\tordinals[used / 3] = e + 1
+\t\t\tend
+"""),
+        ("""\t\t\t\t\t\tlocal count = degree * 3
+\t\t\t\t\t\tif type(out) ~= "table" then
+""",
+         """\t\t\t\t\t\tlocal count = degree * 3
+\t\t\t\t\t\tlocal whole = type(out) == "table"
+\t\t\t\t\t\tif not whole then
+"""),
+        ("""\t\t\t\t\t\t\t\tif not list then
+\t\t\t\t\t\t\t\t\tlist = {}
+\t\t\t\t\t\t\t\t\tinto[target] = list
+\t\t\t\t\t\t\t\tend
+\t\t\t\t\t\t\t\tlocal at = #list
+""",
+         """\t\t\t\t\t\t\t\tif not list then
+\t\t\t\t\t\t\t\t\tlist = { ordinals = {} }
+\t\t\t\t\t\t\t\t\tinto[target] = list
+\t\t\t\t\t\t\t\tend
+\t\t\t\t\t\t\t\tlocal at = #list
+\t\t\t\t\t\t\t\tlist.ordinals[at / 3 + 1] = whole and (i + 2) / 3 or ordinals[(i + 2) / 3]
+"""),
+        ("""\t\tbytes = bytes + 64 + #list * 16
+\tend
+\tcharge(st, k, bytes)
+""",
+         """\t\tbytes = bytes + 128 + #list * 22
+\tend
+\tcharge(st, k, bytes)
+"""),
+        ("""local function roadEdges(st, id, strong)
+\tlocal k = floor(id / 4096)
+""",
+         """local function roadRatios(st, k, strong)
+"""),
+        ("""\t\t\tcharge(st, k, #data.ratios + arrayBytes(#data.at))
+\t\tend
+\tend
+\tlocal cached""",
+         """\t\t\tcharge(st, k, #data.ratios + arrayBytes(#data.at))
+\t\tend
+\tend
+\treturn data
+end
+
+local function roadEdges(st, id, strong)
+\tlocal k = floor(id / 4096)
+\tlocal cache, data = strong and st.roadStrong or st.roadEdges, roadRatios(st, k, strong)
+\tlocal cached"""),
+        ("""\tlocal into = preceding(st, id)
+\tlocal r = {}
+\tlocal choice, real = defaultRatios(strong)
+\tfor e = 1, #into / 3 do
+""",
+         """\tlocal into = preceding(st, id)
+\tlocal r = {}
+\tlocal choice, real = defaultRatios(strong)
+\tif into.ordinals then
+\t\t-- read once by each search that comes here, so they are not kept
+\t\tops = ops + 2
+\t\tfor e = 1, #into / 3 do
+\t\t\tlocal v = into[e * 3 - 2]
+\t\t\tlocal from = roadRatios(st, floor(v / 4096), strong)
+\t\t\tlocal j = ((from.at[v % 4096 + 1] or 0) + into.ordinals[e]) * 4
+\t\t\tlocal wet, wetReal, dry, dryReal = byte(from.ratios, j - 3, j)
+\t\t\tr[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+\t\t\tr[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
+\t\tend
+\t\treturn r
+\tend
+\tfor e = 1, #into / 3 do
+"""),
     ),
     "Routing/Path.lua": (
         # A drop costs only its yards, so a walk jumps off a bridge to save a few steps. A high one costs FALL_PRICE more,

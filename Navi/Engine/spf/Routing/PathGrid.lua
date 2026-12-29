@@ -1313,6 +1313,7 @@ local function indexGraph(s, C)
 end
 
 local GRAPH_DIAGONAL = sqrt(2)
+local ordinals = {} -- which of its entrance's edges each one read last is, where only those into one cluster are
 local function indexedEdges(st, k, s, rows, row, roads, out, wanted)
 	local base = rows[row + 5]
 	local count = roads == false and base or rows[row + 4]
@@ -1351,6 +1352,9 @@ local function indexedEdges(st, k, s, rows, row, roads, out, wanted)
 			walk = floor(distance * cs + 0.5) + walk
 			out[used + 1], out[used + 2], out[used + 3] = destCluster * 4096 + target, walk + swim, walk
 			used = used + 3
+			if wanted then
+				ordinals[used / 3] = e + 1
+			end
 		else
 			-- A reverse build only needs edges into one cluster. The other
 			-- clusters have independent target deltas and need only be skipped.
@@ -1546,7 +1550,8 @@ local function buildInbound(st, k, roads)
 						local source = from * 4096 + row / GRAPH_ROW
 						local out = roads == false and st.baseAdj[source] or st.nadj[source]
 						local count = degree * 3
-						if type(out) ~= "table" then
+						local whole = type(out) == "table"
+						if not whole then
 							out = scratch
 							count = indexedEdges(st, from, s, rows, row, roads, scratch, wanted)
 						end
@@ -1555,10 +1560,11 @@ local function buildInbound(st, k, roads)
 							if floor(target / 4096) == k then
 								local list = into[target]
 								if not list then
-									list = {}
+									list = { ordinals = {} }
 									into[target] = list
 								end
 								local at = #list
+								list.ordinals[at / 3 + 1] = whole and (i + 2) / 3 or ordinals[(i + 2) / 3]
 								list[at + 1], list[at + 2], list[at + 3] = source, out[i + 1], out[i + 2]
 							end
 						end
@@ -1619,7 +1625,7 @@ local function buildInbound(st, k, roads)
 		else
 			st.nadjIn[id] = list
 		end
-		bytes = bytes + 64 + #list * 16
+		bytes = bytes + 128 + #list * 22
 	end
 	charge(st, k, bytes)
 	if roads == false then
@@ -1779,8 +1785,7 @@ end
 
 -- An entrance's edge ratios, aligned with adjacent(st, id): for edge e, the preference and real ratio with normal
 -- swimming, then with water walking. With strong set, the walks chosen with roads preferred, else without.
-local function roadEdges(st, id, strong)
-	local k = floor(id / 4096)
+local function roadRatios(st, k, strong)
 	local cache = strong and st.roadStrong or st.roadEdges
 	local data = cache[k]
 	if not data then
@@ -1797,6 +1802,12 @@ local function roadEdges(st, id, strong)
 			charge(st, k, #data.ratios + arrayBytes(#data.at))
 		end
 	end
+	return data
+end
+
+local function roadEdges(st, id, strong)
+	local k = floor(id / 4096)
+	local cache, data = strong and st.roadStrong or st.roadEdges, roadRatios(st, k, strong)
 	local cached = data.byId[id]
 	if cached then
 		return cached
@@ -1833,6 +1844,19 @@ local function roadEdgesIn(st, id, strong)
 	local into = preceding(st, id)
 	local r = {}
 	local choice, real = defaultRatios(strong)
+	if into.ordinals then
+		-- read once by each search that comes here, so they are not kept
+		ops = ops + 2
+		for e = 1, #into / 3 do
+			local v = into[e * 3 - 2]
+			local from = roadRatios(st, floor(v / 4096), strong)
+			local j = ((from.at[v % 4096 + 1] or 0) + into.ordinals[e]) * 4
+			local wet, wetReal, dry, dryReal = byte(from.ratios, j - 3, j)
+			r[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+			r[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
+		end
+		return r
+	end
 	for e = 1, #into / 3 do
 		local v = into[e * 3 - 2]
 		slice()
