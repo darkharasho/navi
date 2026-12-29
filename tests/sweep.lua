@@ -89,7 +89,10 @@ local function floorKind(st, x, y, z)
 		node = node == cell and at[-(cell + 1)] or node + 1
 		if node and at[node + 1] ~= cell then node = nil end
 	end
-	return found
+	if found then return found end
+	-- the line lies on the real floors where it was drawn over the ground, and a cell here has one height for 8 yards
+	local h, known, own = Navi.Terrain.Floor(st.map, x, y, z, 3)
+	return h and math.abs(h - z) <= 3 and (own or known) and "dry" or nil
 end
 
 -- yards of the line over water, and at heights the maps have no floor at

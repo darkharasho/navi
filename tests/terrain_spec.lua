@@ -875,7 +875,10 @@ end
 -- Hillsides that the walking map's cells, 8 yd wide, have as a level floor. They were taken for decks here, at 110 and
 -- 310, and the line held to them within 4 yd; the game's models have nothing there but a slope, at 103 and 305.
 for _, r in ipairs({
-	{ "Talondeep", 1, { 1985, -522 }, { 2071, -436 }, { 2028, -479 }, ground = 103.3, within = 1 },
+	-- the planner goes round this bank now: the way over it is the one it gave before
+	{ "Talondeep", 1, { 1985, -522 }, { 2071, -436 }, { 2028, -479 }, ground = 103.3, within = 1,
+		path = { { map = 1, x = 1986, y = -521, z = 112 }, { map = 1, x = 2026, y = -482, z = 110 },
+			{ map = 1, x = 2042, y = -466, z = 98 }, { map = 1, x = 2074, y = -434, z = 98 } } },
 	-- beside the Loch dam: the planner does not start a walk up there
 	{ "the Loch dam", 0, { -4798, -3110 }, { -4846, -3140 }, { -4824, -3144 }, ground = 304.8, within = 0.5,
 		path = { { map = 0, x = -4806, y = -3144, z = 310 }, { map = 0, x = -4846, y = -3144, z = 310 } } },
@@ -1138,14 +1141,14 @@ test("in a cave under a hill the line and feet stay on the cave's floor", functi
 end)
 
 -- The yards the line may be above and below the route where it is not on the real floor nearest that, and the feet from
--- it: what is measured, and a little. The route is not the floor itself: it cuts the sides of ledges and stairs, and
--- over Talondeep it climbs the face of a rock that the ground (92.6) goes on beside.
+-- it: what is measured, and a little. The route is on the floor itself, but it passes close by the sides of ledges, 4 to 6
+-- yards up, and there a section of the line is laid on the ledge.
 local INDOORS = {
-	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 1, below = 5, feet = 5.5 },
+	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 5, below = 1, feet = 5 },
 	-- near (1527,368) the storey the route is on ends, and the next to stand on is 9 yd down
 	{ "the Undercity's ruins", 0, { 1640, 420 }, { 1545, 370 }, above = 1, below = 5, feet = 6 },
-	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 3.5, below = 4.5, feet = 12.5 },
-	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 3.5, below = 6.5, feet = 6.5 },
+	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 6.5, below = 1, feet = 6 },
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, below = 1, feet = 4 },
 	-- the goal is in a cliff that a cell of the walking map juts into: from y 776 on there is no floor in the game's models
 	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 1, below = 1, feet = 1, cliff = 776 },
 	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 4, below = 4.5, feet = 6 },
