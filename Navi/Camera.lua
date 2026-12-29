@@ -14,12 +14,19 @@ local CLOSE = { 10.5, 8.5 }
 local SPARE = 0.02 -- screen fraction inside the margins that a new spot must have
 local EDGE_X, EDGE_Y = 0.12, 0.08
 local SETTLE = 3 -- frames before the marker shows a newly placed waypoint
+local LATE = 15 -- frames in which it may still be found at the last one, while the camera is known
+local PLAIN = 0.5 -- as near as this to one of the two, against the other, it is on that one
 local GRACE = 0.25 -- seconds the last camera stays good without a solve
 local RETRY, HELD = 1, 2 -- seconds between retakes of the waypoint, and of peace before "blocked" clears
 local ZOOM_EASE = 0.110
 local RELEASED = 0.3 -- yards short of the zoom at which it is out again
 local OFF_CENTRE = 2 -- yards to the side the waypoint must be for its marker to show the distance
+local ABREAST = 7 -- yards ahead or behind below which the marker says little about how far down the camera looks
+local NARROW = 3.5 -- yards to the side below which it is moved in time, with something in the way
+local STAY = 6 -- frames a waypoint is left for that at least
 local CLEAN = 0.05 -- yards short of the zoom still counted as nothing in the way
+local CREPT, FORGET = 0.12, 0.9 -- yards short in a row, each frame's part of the sum, that are a wall closing in slowly
+local SWINGS = 0.006 -- radians by which a wall must explain the marker better where the game swings the camera round itself
 local STEADY = 0.002 -- radians off the settled pitch within which an unmeasurable distance is let pass
 
 -- Height the camera turns about, in yards above the feet. Gnome and Night Elf are measured, others guessed.
@@ -301,6 +308,7 @@ local placed, newest = {}, 0 -- our recent pins, in map terms
 local body -- the player's corpse while they are a ghost: map, x, y, and Rise, its height over the feet at a spot
 local onBody = false -- the marker stays on it whatever is tracked, so it is read there
 local patience = 0 -- frames the waypoint is still given to take the marker
+local known = false -- the camera is known, from the marker
 local owed = false -- the player's quest was let go for the marker, and no pin of ours says so
 
 local function PlainPoint(point)
@@ -487,6 +495,7 @@ local function Choose(px, py, transform, yaw)
 		for _, distance in ipairs(distances) do
 			for degrees = -180, 170, 10 do
 				local spot, worth = Try(distance, rad(degrees))
+				if worth and abs(distance * cos(rad(degrees))) < ABREAST then worth = worth - 1 end
 				if worth and (not most or worth > most) then best, most = spot, worth end
 			end
 		end
@@ -515,8 +524,11 @@ local function Plant(px, py, transform, yaw)
 	newest = newest % REMEMBERED + 1
 	placed[newest] = ours
 	Seen()
+	local before = known and anchor and not anchor.body and (anchor.before or anchor) or nil
+	if before then before.before = nil end
 	anchor = {
-		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0,
+		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0, before = before, late = LATE, age = 0,
+		beside = abs((spot.x - px) * cos(yaw) + (spot.y - py) * sin(yaw)) < ABREAST, -- there was no better place
 		nearest = min(NEAREST, spot.distance - 2),
 	}
 end
@@ -600,10 +612,12 @@ end
 ---------------------------------------------------------------- tracking
 local last -- the previous frame, which is the one the marker shows
 local offset, lastPitch, pull = 0, nil, nil
-local known, sinceSolve = false, 0
+local sinceSolve = 0
 local tries = 0 -- places looked at without reading the waypoint
 local settled -- the pitch last seen with nothing in the way
 local kept -- the camera's tilt as last known in this session, never above level: a line in the sky is worse than none
+local crept = 0 -- how far short the distance has been of late, added up
+local swings = false -- the game turns the camera back behind the player
 local loose = false -- the left button has turned the camera on its own since it was last known which way that looks
 local source -- what the newest camera came from while the marker is on the corpse: "solved", or why it was not
 local slipYaw, slipPitch = 0, 0 -- what is left of the last jump between two such cameras
@@ -612,7 +626,7 @@ local carried = false -- the newest camera is the last one known, carried on
 local edges = {}
 
 local function StartOver()
-	offset, pull, lastPitch, settled, known = 0, nil, nil, nil, false
+	offset, pull, lastPitch, settled, known, crept = 0, nil, nil, nil, false, 0
 end
 
 local function Forget()
@@ -669,13 +683,31 @@ local function ReadCamera(left)
 			local home = yaw and abs(Wrap(yaw - last.facing)) < abs(Wrap(expected - last.facing))
 			return yaw, pitch, nil, home and abs(pitch - settled) < STEADY, false
 		end
-		local clean = yaw and abs(short) < CLEAN
+		crept = crept * FORGET + short
+		local clean = yaw and abs(short) < CLEAN and abs(crept) < CREPT
 		return yaw, pitch, nil, clean, clean
 	end
 	-- A wall pulls the camera straight in and turning swings it round, and neither changes the pitch: the true
 	-- reading is the one that keeps it. With the right button held the yaw is certain.
-	if not yaw or last.right or abs(p - settled) <= abs(pitch - settled) then return Wrap(expected), p, dist, true, true end
+	if not yaw or last.right or abs(p - settled) + (swings and SWINGS or 0) <= abs(pitch - settled) then
+		-- blind, the distance was only held, and the pitch takes up what it has changed by
+		return Wrap(expected), p, dist, true, not blind
+	end
 	return yaw, pitch, nil, true, true
+end
+
+-- Which spot the marker is on just after the waypoint was moved: the new one, the last one, or nil when neither is
+-- plainly where the camera carried on has it.
+local function Shown(sx, sy)
+	local function Off(spot)
+		local right, up, depth = Camera.View(spot.x, spot.y, 0)
+		if depth < 0.5 then return end
+		local x, y = Camera.Screen(right, up, depth)
+		return (x - sx) ^ 2 + (y - sy) ^ 2
+	end
+	local new, old = Off(anchor), Off(anchor.before)
+	if new and (not old or new < old * PLAIN ^ 2) then return anchor end
+	if old and (not new or old < new * PLAIN ^ 2) then return anchor.before end
 end
 
 -- the side the marker is off to, and how far from the middle it stands in parts of the screen
@@ -738,16 +770,33 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 
 	if anchor and not anchor.body and anchor.uiMap ~= transform.uiMap then anchor = nil end
 	if anchor then
+		anchor.age = (anchor.age or 0) + 1
+		local spot = anchor
+		if anchor.before then
+			anchor.late = anchor.late - 1
+			if anchor.late <= 0 or not known then anchor.before = nil end
+		end
 		if anchor.wait > 0 then
 			anchor.wait = anchor.wait - 1
-		else
+			if not anchor.before then spot = nil end
+		end
+		if spot then
 			local sx, sy, clamped = Marker()
-			if not sx then unread, stateSeen = "invalid", C_Navigation.GetTargetState() end
+			if anchor.before and sx then
+				-- at the edge of the screen it says nothing of where it is; in doubt it is on the new one in good time
+				spot = not clamped and last and Shown(sx, sy) or anchor.wait == 0 and anchor or nil
+				if spot == anchor then
+					anchor.before, anchor.wait = nil, 0
+					if pull then lastPitch = nil end -- what was held is put right now, which is no tilting
+				end
+			end
+			if not spot then sx = nil end
+			if spot and not sx then unread, stateSeen = "invalid", C_Navigation.GetTargetState() end
 			local rise, near = 0, nil
 			if anchor.body and last then rise, near = anchor.body.Rise(transform.continent, last.x, last.y) end
 			if sx and clamped then unread = "away" elseif sx and not rise then unread = "height" end
 			if sx and not clamped and last and rise then
-				seen.ax, seen.ay, seen.az = anchor.x - last.x, anchor.y - last.y, rise
+				seen.ax, seen.ay, seen.az = spot.x - last.x, spot.y - last.y, rise
 				seen.sx, seen.sy, seen.dist, seen.pivot = sx, sy, last.drawn, view.pivot
 				local yaw, pitch, dist, keepYaw, keepPitch = ReadCamera(left)
 				if yaw then
@@ -796,7 +845,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 			local blind = not anchor.body and (pull or unclear) and OffCentre(view.yaw) < OFF_CENTRE
 			if solved and not blind and sx > view.w * EDGE_X and sx < view.w * (1 - EDGE_X) and sy > view.h * EDGE_Y and sy < view.h * (1 - EDGE_Y) then
 				anchor.bad = 0
-			else
+			elseif spot == anchor then
 				anchor.bad = anchor.bad + 1
 			end
 		end
@@ -830,6 +879,10 @@ end
 local function NeedsMove(px, py)
 	if not anchor then return true end
 	local gone = sqrt((anchor.x - px) ^ 2 + (anchor.y - py) ^ 2)
+	if known and not anchor.before and anchor.age > STAY then
+		if pull and OffCentre(view.yaw) < NARROW then return true end
+		if not anchor.beside and abs((anchor.x - px) * cos(view.yaw) + (anchor.y - py) * sin(view.yaw)) < ABREAST then return true end
+	end
 	return gone < anchor.nearest or gone > FARTHEST or anchor.bad > 5
 end
 
@@ -838,6 +891,8 @@ local function Settings()
 	local fov = GetCVar("cameraFov")
 	fov = Usable(fov) and tonumber(fov) or 90
 	if not (Usable(w) and Usable(h)) then return end
+	local style = GetCVar("cameraSmoothStyle")
+	swings = Usable(style) and tonumber(style) ~= 0
 	view.w, view.h = w, h
 	view.focal = h * 0.98156 * tan(rad(27)) / tan(rad(fov * 0.3))
 	return true
