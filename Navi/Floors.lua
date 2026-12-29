@@ -62,10 +62,16 @@ local function Unpack(raw, at)
 	return chunk
 end
 
+-- one look after another is in the same chunk
+local lastData, lastId, lastChunk
 local function Chunk(data, map, row, column)
 	local id = (map * 2048 + row) * 2048 + column
+	if id == lastId and data == lastData then return lastChunk end
 	local chunk = chunks.get(id)
-	if chunk ~= nil then return chunk end
+	if chunk ~= nil then
+		lastData, lastId, lastChunk = data, id, chunk
+		return chunk
+	end
 	local raw = Block(data, map, floor(row / 4) * 256 + floor(column / 4))
 	chunk = false
 	if raw then
@@ -82,12 +88,16 @@ end
 local function At(data, map, i, j, near, top)
 	local chunk = Chunk(data, map, floor(i / 32), floor(j / 32))
 	if not chunk then return end
-	local p, best, least = (i % 32) * 32 + j % 32 + 1, nil, huge
-	for layer = 0, chunk.n - 1 do
-		local h = chunk[p + layer * LAYER]
+	local p = (i % 32) * 32 + j % 32 + 1
+	local best = chunk[p]
+	if not best or best > top then return end
+	-- the floors of a point go up, so once one is further off the rest are too
+	for q = p + LAYER, p + (chunk.n - 1) * LAYER, LAYER do
+		local h = chunk[q]
 		if not h or h > top then break end
-		local off = abs(h - near)
-		if off < least then best, least = h, off end
+		local off, least = abs(h - near), abs(best - near)
+		if off > least then break end
+		if off < least then best = h end
 	end
 	return best
 end
@@ -122,9 +132,27 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 	local south, east = u - i, v - j
 	local top = near + (reach or REACH)
 	local ri, rj = south < 0.5 and 0 or 1, east < 0.5 and 0 or 1
-	local ref = At(data, map, i + ri, j + rj, near / STEP, top / STEP)
-	local height
-	if not (ref or rough) then
+	local ref, height
+	-- Nearly every spot is in the middle of a chunk, with no floor about it or with a single one whose points are all
+	-- there: what follows comes to the same for those.
+	local simple = i % 32 < 31 and j % 32 < 31
+	if simple then
+		local chunk = Chunk(data, map, floor(i / 32), floor(j / 32))
+		if chunk then
+			local p = i % 32 * 32 + j % 32 + 1
+			local own = chunk[p + ri * 32 + rj]
+			local along, across = chunk[p + (1 - ri) * 32 + rj], chunk[p + ri * 32 + 1 - rj]
+			simple = own and along and across and own <= top / STEP and abs(along - own) <= SAME / STEP and abs(across - own) <= SAME / STEP
+				and (chunk.n == 1 or not (chunk[p + ri * 32 + rj + LAYER] or chunk[p + (1 - ri) * 32 + rj + LAYER]
+					or chunk[p + ri * 32 + 1 - rj + LAYER]))
+			if simple then
+				height = rough and own * STEP
+					or (own + (along - own) * (1 - 2 * ri) * (south - ri) + (across - own) * (1 - 2 * rj) * (east - rj)) * STEP
+			end
+		end
+	end
+	if not simple then ref = At(data, map, i + ri, j + rj, near / STEP, top / STEP) end
+	if not (simple or ref or rough) then
 		local one = At(data, map, i + 1 - ri, j + rj, near / STEP, top / STEP)
 		local two = At(data, map, i + ri, j + 1 - rj, near / STEP, top / STEP)
 		local three = At(data, map, i + 1 - ri, j + 1 - rj, near / STEP, top / STEP)
@@ -158,6 +186,47 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 		return ground, rough or not Unknown(map, i, j), false
 	end
 	if height then return height, true, true end
+end
+
+local AROUND, EVEN = 3, 2 -- points each way, and in units of STEP how far off a floor there may be
+local flats = Terrain.Cache(4096)
+
+-- Whether a floor goes on as good as level for 2 yards and more on all sides of a spot, at the height h there. False
+-- says nothing.
+function Terrain.Flat(map, x, y, h)
+	local all = NaviPathData and NaviPathData.floors
+	local data = all and all[map]
+	if not data then return false end
+	local i, j = floor((ORIGIN - x) / SPACE), floor((ORIGIN - y) / SPACE)
+	local row, column, r, c = floor(i / 32), floor(j / 32), i % 32, j % 32
+	if r < AROUND or c < AROUND or r + 1 + AROUND > 31 or c + 1 + AROUND > 31 then return false end
+	local chunk = Chunk(data, map, row, column)
+	if not chunk then return false end
+	local middle = r * 32 + c + 1
+	for p = middle, middle + (chunk.n - 1) * LAYER, LAYER do
+		local own = chunk[p]
+		if not own or own > h / STEP + EVEN then return false end
+		if abs(own - h / STEP) <= EVEN then
+			local id = ((map * 2048 + row) * 2048 + column) * 65536 + p
+			local flat = flats.get(id)
+			if flat == nil then
+				flat = true
+				for a = -AROUND, AROUND + 1 do
+					for q = p + a * 32 - AROUND, p + a * 32 + AROUND + 1 do
+						local near = chunk[q]
+						if not near or abs(near - own) > EVEN then
+							flat = false
+							break
+						end
+					end
+					if not flat then break end
+				end
+				flats.put(id, flat)
+			end
+			return flat
+		end
+	end
+	return false
 end
 
 -- For what looks at many points at once (tools/climbs.lua, Climb.lua): every floor over a block of 32 by 32 points, or

@@ -22,6 +22,9 @@ local HEARTH_MINIMUM_SAVING = 20
 -- A journey that would be one walk of at least LONG_WALK takes a ride instead when that arrives within RIDE_MARGIN
 -- of the walk's time and spends less than half its elapsed time walking (#1102).
 local LONG_WALK, RIDE_MARGIN = 600000, 1.1
+-- The most arrivals the search for that ride weighs before the walk stands. A walk of twenty minutes needs 2,000 at the
+-- most, one of three quarters of an hour 20,000: every ride that is shorter counts, and every order to take them in.
+local RIDDEN_MOST = 4000
 
 ---@param node SPFPoint
 ---@param landmasses SPFLandmass[]
@@ -708,6 +711,9 @@ local function Solve(options, cache, check, weigh)
 			check()
 			local current = pop()
 			if scoreCutoff and labels.key[current] >= scoreCutoff then
+				return nil
+			end
+			if ridden and labelCount > (options.feasibleOnly and RIDDEN_MOST / 4 or RIDDEN_MOST) then
 				return nil
 			end
 			if not labels.discarded[current] then

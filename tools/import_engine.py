@@ -39,6 +39,148 @@ ZONE_SQUARE, TILE = 64, 1600 / 3  # yards: a square of Data/ZoneCells.lua, and o
 
 # Exact replacements in upstream's code, each of which must find its text once.
 PATCHES = {
+    "Journey/JourneySearch.lua": (
+        ("""local PROBE_BUDGET = 60 -- ms before switching from candidate costs to shared endpoint searches
+""",
+         """local PROBE_BUDGET = 60 -- ms before switching from candidate costs to shared endpoint searches
+local PROBE_SHARE = 3 -- times as long as the shared searches that later probes may take
+"""),
+        ("""\t\t\t\tlocal lower = ns.Path.LowerBound(batch.point.map, batch.point, target)
+\t\t\t\tcost = math.max(lower, radius, bakedBound(batch, target))
+""",
+         """\t\t\t\tlocal lower = ns.Path.LowerBound(batch.point.map, batch.point, target)
+\t\t\t\tcost = math.max(lower, radius, bakedBound(batch, target), batch.asked and batch.asked[i] or 0)
+"""),
+        ("""\tlocal consider, request, startLandmarks
+""",
+         """\t-- The walks a plan waits for are bounded by the way over the frontier straight on to them, which is far more than
+\t-- its radius where the frontier has only hillsides near you left. batch.asked holds those bounds by target.
+\tlocal function ask(planned)
+\t\tfor _, leg in ipairs(planned and planned.pendingWalks or {}) do
+\t\t\tlocal batch = leg.from.kind == "start" and startBatch or leg.to.kind == "goal" and goalBatch or nil
+\t\t\tlocal target = batch and (batch.reverse and leg.from or leg.to)
+\t\t\tfor i, point in ipairs(batch and batch.targets or {}) do
+\t\t\t\tif SamePlace(point, target) then
+\t\t\t\t\tbatch.asked = batch.asked or {}
+\t\t\t\t\tbatch.asked[i] = batch.asked[i] or 0
+\t\t\t\tend
+\t\t\tend
+\t\tend
+\tend
+\tlocal function bounds(batch)
+\t\tlocal job = batch.job
+\t\tfor i, yards in pairs(batch.asked or {}) do
+\t\t\tif batch.costs[i] == nil and job and job.Bound and not job.done then
+\t\t\t\tbatch.asked[i] = math.max(yards, job.Bound(i))
+\t\t\tend
+\t\tend
+\tend
+\tlocal consider, request, startLandmarks
+"""),
+        ("""\t\tslices, lastRevision = 0, revision
+\t\tstartCosts, goalCosts = walks(startBatch), walks(goalBatch)
+""",
+         """\t\tslices, lastRevision = 0, revision
+\t\tbounds(startBatch)
+\t\tbounds(goalBatch)
+\t\tstartCosts, goalCosts = walks(startBatch), walks(goalBatch)
+"""),
+        ("""\t\tlocal planned = previewed and preview or best()
+\t\tpreview = nil
+""",
+         """\t\tlocal planned = previewed and preview or best()
+\t\task(planned)
+\t\tpreview = nil
+"""),
+        ("""\t\tif #probes > 0 and probeCPU < PROBE_BUDGET then
+""",
+         """\t\t-- Roads and hills send a shared search over half a continent for one place the plan waits for, which a walk
+\t\t-- searched on its own heads for: the probes may take PROBE_SHARE times as long as those have.
+\t\tlocal shared = (startBatch.job and startBatch.job.cpu or 0) + (goalBatch.job and goalBatch.job.cpu or 0)
+\t\t-- What the plans between them take counts with them: past a goal behind walls each leaves the next a wider choice.
+\t\tlocal later = probeCPU + (search.plans or 0) + job.cpu < PROBE_BUDGET + PROBE_SHARE * shared
+\t\tif #probes > 0 and (probeCPU < PROBE_BUDGET or later) then
+"""),
+        ("""\t\t\t\t\tprobeCPU = probeCPU + finished.cpu
+\t\t\t\t\tleft = left - 1
+\t\t\t\t\tif left == 0 then
+""",
+         """\t\t\t\t\tprobeCPU = probeCPU + finished.cpu
+\t\t\t\t\tleft = left - 1
+\t\t\t\t\tlocal over = cost == nil and batch.probes and batch.probes[probe.index] == false
+\t\t\t\t\tif cost and bound and leg.yards then
+\t\t\t\t\t\t-- time it would have waited for a ride is not lost by walking longer
+\t\t\t\t\t\tlocal late = (cost - leg.yards) / lastRunSpeed * 1000
+\t\t\t\t\t\tfor _, later in ipairs(planned.legs) do
+\t\t\t\t\t\t\tlate = late - (later.wait or 0)
+\t\t\t\t\t\tend
+\t\t\t\t\t\tover = (planned.charged or planned.arrive) + late >= bound
+\t\t\t\t\tend
+\t\t\t\t\tif left > 0 and over then
+\t\t\t\t\t\t-- a journey with a walk nobody can take, or that takes longer than one that is known, needs no other
+\t\t\t\t\t\t-- walk of it measured
+\t\t\t\t\t\tleft = 0
+\t\t\t\t\t\tfor other, stop in pairs(beside) do
+\t\t\t\t\t\t\tif other ~= finished then
+\t\t\t\t\t\t\t\tns.Path.Cancel(other)
+\t\t\t\t\t\t\t\tprobeJobs[other] = nil
+\t\t\t\t\t\t\t\tprobeCPU = probeCPU + other.cpu
+\t\t\t\t\t\t\t\tstop()
+\t\t\t\t\t\t\tend
+\t\t\t\t\t\tend
+\t\t\t\t\tend
+\t\t\t\t\tif left == 0 then
+"""),
+        ("""\t\t\tlocal left = #probes
+\t\t\tfor _, probe in ipairs(probes) do
+\t\t\t\tlocal leg, batch = probe.leg, probe.batch
+""",
+         """\t\t\tlocal left, beside = #probes, {}
+\t\t\tfor _, probe in ipairs(probes) do
+\t\t\t\tlocal leg, batch = probe.leg, probe.batch
+"""),
+        ("""\t\t\t\tlocal probeJob = ns.Path.FindCost(leg.from.map, leg.from, leg.to, answer, waterCost, hazards)
+\t\t\t\tprobeJobs[probeJob], probeJob.onError = true, Search.JobFailed
+\t\t\t\tif direct then
+""",
+         """\t\t\t\tlocal probeJob = ns.Path.FindCost(leg.from.map, leg.from, leg.to, answer, waterCost, hazards)
+\t\t\t\tprobeJobs[probeJob], probeJob.onError = true, Search.JobFailed
+\t\t\t\tbeside[probeJob] = function()
+\t\t\t\t\tpendingProbes[batch][probe.index] = nil
+\t\t\t\tend
+\t\t\t\tif direct then
+"""),
+        ("""\t\tif not stale() then
+\t\t\tstartLandmarks()
+\t\tend
+\t\tconsidering = nil
+""",
+         """\t\tif not stale() then
+\t\t\tstartLandmarks()
+\t\t\tsearch.plans = (search.plans or 0) + job.cpu
+\t\tend
+\t\tconsidering = nil
+"""),
+    ),
+    "Routing/Planner.lua": (
+        ("""local LONG_WALK, RIDE_MARGIN = 600000, 1.1
+""", """local LONG_WALK, RIDE_MARGIN = 600000, 1.1
+-- The most arrivals the search for that ride weighs before the walk stands. A walk of twenty minutes needs 2,000 at the
+-- most, one of three quarters of an hour 20,000: every ride that is shorter counts, and every order to take them in.
+local RIDDEN_MOST = 4000
+"""),
+        ("""\t\t\tif scoreCutoff and labels.key[current] >= scoreCutoff then
+\t\t\t\treturn nil
+\t\t\tend
+""",
+         """\t\t\tif scoreCutoff and labels.key[current] >= scoreCutoff then
+\t\t\t\treturn nil
+\t\t\tend
+\t\t\tif ridden and labelCount > (options.feasibleOnly and RIDDEN_MOST / 4 or RIDDEN_MOST) then
+\t\t\t\treturn nil
+\t\t\tend
+"""),
+    ),
     "Routing/PathGrid.lua": (
         # With roads preferred a pull is held near the road rather than to the walk's share of painted cells, which
         # refuses almost every straight line along a stair-stepped road and leaves the walk weaving from cell to cell.
@@ -379,7 +521,7 @@ local RETRIES = 8 -- other cells"""),
 \t\t\t\taddAll(ka, nodes, #nodes, 1, -1)
 \t\t\telse -- neighbouring entrances across a cluster border
 """),
-        ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif ns.Climb then
+        ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif ns.Climb and not (job and job.bare) then
 \t\tif job then
 \t\t\tjob.kept = job.kept or {}
 \t\tend
@@ -1379,8 +1521,8 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 """, """\t\tlocal function relax(v, gv, rv, fromNode)
 """),
         ("""local function start(job)
-""", """-- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
-local function Strays(hz, road, plain)
+""", """-- Whether the road walk meets a hostile town or a high zone that none of the others meets.
+local function Strays(hz, road, ...)
 \tlocal function met(points)
 \t\tlocal notes = {}
 \t\tfor first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
@@ -1393,8 +1535,10 @@ local function Strays(hz, road, plain)
 \t\treturn notes
 \tend
 \tlocal allowed = {}
-\tfor _, note in ipairs(plain and met(plain) or {}) do
-\t\tallowed[note] = true
+\tfor _, other in ipairs({ ... }) do
+\t\tfor _, note in ipairs(met(other)) do
+\t\t\tallowed[note] = true
+\t\tend
 \tend
 \tfor _, note in ipairs(met(road)) do
 \t\tif not allowed[note] then
@@ -1411,20 +1555,43 @@ local TOWN_STRETCH = 1.6
 -- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 \tlocal hz = job.hazards
-\tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tlocal long = ns.LongSwimming and ns.LongSwimming()
 \tlocal town = TownOf(job.map, job.from, job.to)
-\tif not road or not long and not town and not Strays(hz, road) then
-\t\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
-\t\treturn road, cost
+\tlocal stretch = town and (town.stretch or TOWN_STRETCH)
+\tlocal direct = sqrt((job.from.x - job.to.x) ^ 2 + (job.from.y - job.to.y) ^ 2)
+\tlocal plain, plainCost
+\t-- Asked before a road walk is drawn, which is most of the work.
+\tfunction job.across(road, cost)
+\t\tlocal first, last = road[1], road[#road]
+\t\t-- what is met at either end, every walk meets
+\t\tif not long and not Strays(hz, road, { first, first }, { last, last }) then
+\t\t\tif not stretch or cost <= direct * stretch then
+\t\t\t\treturn false
+\t\t\tend
+\t\t\t-- how long the other walk is does not take the walk itself
+\t\t\tplainCost = plainCost or run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+\t\t\treturn plainCost ~= nil and cost > plainCost * stretch
+\t\tend
+\t\tif not plain then
+\t\t\tjob.bare = true
+\t\t\tplain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\t\t\tjob.bare = nil
+\t\tend
+\t\t-- with long swims asked for, a road walk does not take the place of a swim
+\t\treturn plain
+\t\t\tand (
+\t\t\t\tstretch and cost > plainCost * stretch
+\t\t\t\tor Strays(hz, road, plain)
+\t\t\t\tor long and (plain.wet or 0) > (road.wet or 0) + 100
+\t\t\t)
 \tend
-\tjob.bare = true
-\tlocal plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
-\tjob.bare = nil
-\t-- with long swims asked for, a road walk does not take the place of a swim
-\tif plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+\tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+\tjob.across = nil
+\tif cost == "across" then
+\t\tjob.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 \t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 \tend
+\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 \treturn road, cost
 end
 
@@ -1466,9 +1633,8 @@ local function start(job)
 \tif job then
 \t\tjob.ground = known
 \tend
-\tlocal function dress(walk, centring)
+\tlocal function dress(walk, centring, middle)
 \t\tlocal plain = walk
-\t\tlocal middle = centring and middleOf(walk, {})
 \t\tif Path.rounding ~= false then
 \t\t\twalk = rounded(st, P, walk)
 \t\tend
@@ -1487,54 +1653,77 @@ local function start(job)
 \t\t\t\twalk = rounded(st, P, walk, true)
 \t\t\tend
 \t\t\tif #stuck > 0 then -- it may be the rounding, or the middle of a floor that is not one
-\t\t\t\tlocal other, left = ns.Climb.Mend(st, plain, true, known)
+\t\t\t\tlocal _, left = ns.Climb.Mend(st, plain, false, known, stuck)
 \t\t\t\tif #left < #stuck then
-\t\t\t\t\twalk, stuck = other, left
+\t\t\t\t\tlocal other, all = ns.Climb.Mend(st, plain, true, known)
+\t\t\t\t\tif #all < #stuck then
+\t\t\t\t\t\twalk, stuck = other, all
+\t\t\t\t\tend
 \t\t\t\tend
 \t\t\tend
 \t\tend
 \t\twalk.wet = wetYards
 \t\treturn walk
 \tend
+\tshaped.wet = wetYards
 \tif job and job.bare then -- only looked at, not drawn
-\t\tshaped.wet = wetYards
 \t\treturn shaped, cost
 \tend
-\tpoints = dress(shaped, false)
+\tif job and job.across and not job.best and job.across(shaped, cost) then
+\t\treturn nil, "across" -- the one across country is to be drawn
+\tend
+\t-- A walk planned again is drawn only when the places nothing was found for on the last are mended on it.
+\tlocal places = job and job.best and job.best.places
+\tif places then
+\t\tlocal line = Path.rounding ~= false and rounded(st, P, shaped) or shaped
+\t\tstuck = select(2, ns.Climb.Mend(st, line, false, known, places))
+\tend
+\tif not places or #stuck < #places then
+\t\tpoints = dress(shaped, false)
+\tend
 \t-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
 \t-- first: what mending it takes is then the same with centring and without.
-\tif Path.centring ~= false and (middleOf(shaped, {}) or ns.Climb and ns.Climb.Middle(st, points) ~= points) then
-\t\tlocal plain = stuck
-\t\tlocal middle = dress(shaped, true)
-\t\tif #stuck == #plain then
-\t\t\tpoints, stuck = choose(st, points, middle, function() end), plain
-\t\t\tif Path.rounding ~= false then
-\t\t\t\tpoints = rounded(st, P, points, true) -- where the two were joined
-\t\t\t\tpoints.wet = wetYards
-\t\t\tend
-\t\telseif #stuck < #plain then
-\t\t\tpoints = middle
-\t\telse
-\t\t\tstuck = plain
+\tlocal function middled()
+\t\tlocal moved = Path.centring ~= false and middleOf(shaped, {})
+\t\tif Path.centring == false or not moved and not (ns.Climb and ns.Climb.Middle(st, points) ~= points) then
+\t\t\treturn points, stuck
 \t\tend
+\t\tlocal plain = stuck
+\t\tlocal middle = dress(shaped, true, moved)
+\t\tif #stuck < #plain then
+\t\t\treturn middle, stuck
+\t\telseif #stuck > #plain then
+\t\t\treturn points, plain
+\t\tend
+\t\tlocal both = choose(st, points, middle, function() end)
+\t\tif Path.rounding ~= false then
+\t\t\tboth = rounded(st, P, both, true) -- where the two were joined
+\t\t\tboth.wet = wetYards
+\t\tend
+\t\treturn both, plain
 \tend
 \t-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
-\t-- once more without it. The best walk found is kept.
+\t-- once more without it. The best walk found is kept, and only that one is centred.
 \tif job and #stuck > 0 then
 \t\tjob.same = (job.same or 0) + 1
 \t\tif not job.best or #stuck < job.best.stuck then
-\t\t\tjob.best, job.same, job.vain = { stuck = #stuck, points = points, cost = cost }, 0, {}
+\t\t\tif job.best and job.across and job.across(shaped, cost) then
+\t\t\t\treturn nil, "across" -- the one across country is to be drawn
+\t\t\tend
+\t\t\tjob.best, job.same, job.vain = { stuck = #stuck, places = stuck, middled = middled, cost = cost }, 0, {}
 \t\tend
 \t\tlocal news = false
 \t\tfor _, place in ipairs(stuck) do
 \t\t\tnews = ns.Climb.Avoid(st, P, place, job.vain) or news
 \t\tend
 \t\tjob.tries = (job.tries or 0) + 1
-\t\tif news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
+\t\tif news and job.tries < 8 and job.same < 2 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
 \t\t\treturn Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 \t\tend
 \t\tns.Climb.Forget(job.vain)
-\t\tpoints, cost = ns.Climb.Short(st, job.best.points), job.best.cost
+\t\tpoints, cost = ns.Climb.Short(st, (job.best.middled())), job.best.cost
+\telse
+\t\tpoints, stuck = middled()
 \tend
 \tif job then
 \t\tjob.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
@@ -1936,6 +2125,108 @@ local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
 \t\t\townOffset = ownOffset + ELSEWHERE
 \t\tend
 """),
+        ("""\tlocal yardKeys, yardValues, yardSize = {}, {}, 0
+""",
+         """\tlocal yardKeys, yardValues, yardSize = {}, {}, 0
+\t-- where each entrance of it is, and the one just gone on from while its edges are still to come
+\tlocal atX, atY, open = {}, {}, nil
+"""),
+        ("""\t\tjob.radius = yardSize > 0 and yardKeys[1] or huge
+\tend
+""",
+         """\t\tjob.radius = yardSize > 0 and yardKeys[1] or huge
+\tend
+\t-- The fewest yards a walk to or from target i can still have: over the frontier, and from there straight on.
+\t-- `radius` alone waits for the last hillside behind you, which leads nowhere near it.
+\tlocal function bound(i)
+\t\tif open == nil then
+\t\t\treturn 0
+\t\tend
+\t\tlocal goal, least = targets[i], huge
+\t\tlocal gx, gy, cs = goal.x, goal.y, st.cs
+\t\tlocal slack, lower = (4 * SNAP + 3) * SQRT2 * cs, max(0, 1 - 0.5 / cs)
+\t\tlocal function over(id, yards)
+\t\t\tlocal x = atX[id]
+\t\t\tif x then
+\t\t\t\tlocal dx, dy = abs(x - gx), abs(atY[id] - gy)
+\t\t\t\tyards = yards + max(0, (dx > dy and dx + (SQRT2 - 1) * dy or dy + (SQRT2 - 1) * dx) - slack) * lower
+\t\t\telseif id < 0 and id ~= -i then
+\t\t\t\treturn
+\t\t\tend
+\t\t\tif yards < least then
+\t\t\t\tleast = yards
+\t\t\tend
+\t\tend
+\t\tif open then
+\t\t\tover(open, unwalled(real[open], true))
+\t\tend
+\t\t-- down the heap, and no further where the yards alone are more than the least so far
+\t\tlocal waiting, size = { 1 }, 1
+\t\twhile size > 0 do
+\t\t\tlocal n = waiting[size]
+\t\t\tsize = size - 1
+\t\t\tif n <= yardSize and yardKeys[n] < least then
+\t\t\t\tlocal id = yardValues[n]
+\t\t\t\tif not closed[id] then
+\t\t\t\t\tover(id, unwalled(real[id], true))
+\t\t\t\tend
+\t\t\t\twaiting[size + 1], waiting[size + 2] = 2 * n + 1, 2 * n
+\t\t\t\tsize = size + 2
+\t\t\tend
+\t\tend
+\t\treturn least
+\tend
+\tif job then
+\t\tjob.Bound = bound
+\tend
+"""),
+        ("""\tfor id, cost in pairs(seed) do
+\t\trelax(id, cost, seedReal[id])
+\tend
+\tlocal u
+""",
+         """\tfor id, cost in pairs(seed) do
+\t\tif job then
+\t\t\tatX[id], atY[id] = nodeXY(st, id)
+\t\tend
+\t\trelax(id, cost, seedReal[id])
+\tend
+\topen = false
+\tlocal u
+"""),
+        ("""\t\t\tclosed[u] = true
+\t\t\tif u < 0 then
+""",
+         """\t\t\tclosed[u], open = true, u
+\t\t\tif u < 0 then
+"""),
+        ("""\t\t\t\t\t\tlocal choice, yards = edgeRoad(ratios, (e + 2) / 3, adj[e + 1], adj[e + 2], blend)
+\t\t\t\t\t\trelax(v, dist[u] + choice * factor, real[u] + yards)
+""",
+         """\t\t\t\t\t\tlocal choice, yards = edgeRoad(ratios, (e + 2) / 3, adj[e + 1], adj[e + 2], blend)
+\t\t\t\t\t\tif job and not atX[v] then
+\t\t\t\t\t\t\t-- an edge to another cluster is one step over its border, and that one need not be loaded for this
+\t\t\t\t\t\t\tif floor(v / 4096) == k then
+\t\t\t\t\t\t\t\tatX[v], atY[v] = nodeXY(st, v)
+\t\t\t\t\t\t\telse
+\t\t\t\t\t\t\t\tatX[v], atY[v] = atX[u], atY[u]
+\t\t\t\t\t\t\tend
+\t\t\t\t\t\tend
+\t\t\t\t\t\trelax(v, dist[u] + choice * factor, real[u] + yards)
+"""),
+        ("""\t\tif job then
+\t\t\tnearer()
+\t\tend
+\t\texpanded()
+\tend
+\t-- A reverse frontier spent""",
+         """\t\topen = false
+\t\tif job then
+\t\t\tnearer()
+\t\tend
+\t\texpanded()
+\tend
+\t-- A reverse frontier spent"""),
     ),
     # A long road walk can take seconds longer to find than a plain one. The first route shows the plain walk, and is
     # redrawn along the road when that one lands.

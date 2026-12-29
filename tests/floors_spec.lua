@@ -431,6 +431,8 @@ if installed then test("the floors cost a frame no more than 0.1 ms", function()
 	local best = math.huge
 	for go = 1, 3 do
 		if go > 1 then
+			jit.off() -- the first go is of the walks above, compiled; the game's Lua has no compiler
+			jit.flush()
 			results, highs = {}, {}
 			for n, place in ipairs(PLACES) do
 				for _, speed in ipairs({ 7, 14 }) do
