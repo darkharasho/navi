@@ -457,7 +457,8 @@ end
 -- How far in yards a straight line may pass from a road point of the walk it replaces. A town's streets are narrow, and
 -- 8 yd from one is grass or a wall.
 local ROAD_TOLERANCE, TOWN_TOLERANCE = 8, 6
--- The town both places are in (ns.Towns, baked beside the road edges).
+-- The town both places are in (ns.Towns, baked beside the road edges). Its stretch, if any, takes the place of
+-- TOWN_STRETCH there.
 local function TownOf(map, from, to)
 \tlocal function within(t, p)
 \t\treturn t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
@@ -1398,20 +1399,25 @@ local function Strays(hz, road, plain)
 \treturn false
 end
 
+-- How many times as long as straight across a walk along the streets of a town may be: there is no rough ground in one to
+-- be kept off.
+local TOWN_STRETCH = 1.6
+
 -- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 \tlocal hz = job.hazards
 \tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tlocal long = ns.LongSwimming and ns.LongSwimming()
-\tif not road or not long and not Strays(hz, road) then
+\tlocal town = TownOf(job.map, job.from, job.to)
+\tif not road or not long and not town and not Strays(hz, road) then
 \t\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 \t\treturn road, cost
 \tend
 \tjob.bare = true
-\tlocal plain = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\tlocal plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 \tjob.bare = nil
 \t-- with long swims asked for, a road walk does not take the place of a swim
-\tif plain and (Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+\tif plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
 \t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 \tend
 \treturn road, cost
@@ -1451,7 +1457,7 @@ local function start(job)
 \tend
 \t-- the next try at the same walk goes over much the same ground
 \tlocal stuck, known = {}, job and job.ground or {}
-\tknown.lost = {}
+\tknown.lost, known.hazards = {}, hz
 \tif job then
 \t\tjob.ground = known
 \tend

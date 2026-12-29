@@ -930,7 +930,8 @@ end
 -- How far in yards a straight line may pass from a road point of the walk it replaces. A town's streets are narrow, and
 -- 8 yd from one is grass or a wall.
 local ROAD_TOLERANCE, TOWN_TOLERANCE = 8, 6
--- The town both places are in (ns.Towns, baked beside the road edges).
+-- The town both places are in (ns.Towns, baked beside the road edges). Its stretch, if any, takes the place of
+-- TOWN_STRETCH there.
 local function TownOf(map, from, to)
 	local function within(t, p)
 		return t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
@@ -2352,7 +2353,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	end
 	-- the next try at the same walk goes over much the same ground
 	local stuck, known = {}, job and job.ground or {}
-	known.lost = {}
+	known.lost, known.hazards = {}, hz
 	if job then
 		job.ground = known
 	end
@@ -3434,20 +3435,25 @@ local function Strays(hz, road, plain)
 	return false
 end
 
+-- How many times as long as straight across a walk along the streets of a town may be: there is no rough ground in one to
+-- be kept off.
+local TOWN_STRETCH = 1.6
+
 -- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 	local hz = job.hazards
 	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 	local long = ns.LongSwimming and ns.LongSwimming()
-	if not road or not long and not Strays(hz, road) then
+	local town = TownOf(job.map, job.from, job.to)
+	if not road or not long and not town and not Strays(hz, road) then
 		slice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 		return road, cost
 	end
 	job.bare = true
-	local plain = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 	job.bare = nil
 	-- with long swims asked for, a road walk does not take the place of a swim
-	if plain and (Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+	if plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
 		return run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
 	end
 	return road, cost

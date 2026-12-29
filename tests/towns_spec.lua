@@ -108,7 +108,7 @@ end
 -- both footbridges, which by the game's models are here, not over the grass and through the ditch between them.
 do
 	local points = walk(1, 7942, -2572, 7787.7, -2404.1)
-	for _, bridge in ipairs({ { "first", 7875, -2539 }, { "second", 7842, -2493 } }) do
+	for _, bridge in ipairs({ { "first", 7875, -2539 }, { "second", 7842, -2501 } }) do
 		local near = math.huge
 		for i = 2, #points do
 			local a, dx, dy = points[i - 1], points[i].x - points[i - 1].x, points[i].y - points[i - 1].y

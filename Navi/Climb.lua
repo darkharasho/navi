@@ -434,7 +434,9 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 	local across, down = math.ceil(highX / FINE) - I, math.ceil(highY / FINE) - J
 	if across * down > 40000 then return end
 	local function At(i, j) return (I + i + 0.5) * FINE, (J + j + 0.5) * FINE end
-	-- what a yard at a point costs more for being away from the line
+	local hazards = known.hazards
+	if hazards and not hazards.Near(map, lowX, lowY, highX, highY) then hazards = nil end
+	-- what a yard at a point costs more for being away from the line, or in a hostile town
 	local aside = {}
 	local function Aside(q, x, y)
 		local more = aside[q]
@@ -447,7 +449,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 			local t = long > 0 and max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / long)) or 0
 			least = min(least, (a.x + dx * t - x) ^ 2 + (a.y + dy * t - y) ^ 2)
 		end
-		more = max(0, sqrt(least) - NEAR) / NEAR
+		more = max(0, sqrt(least) - NEAR) / NEAR + (hazards and hazards.Point(map, x, y) - 1 or 0)
 		aside[q] = more
 		return more
 	end
@@ -779,7 +781,7 @@ local function Eased(st, way)
 	return way
 end
 
-local SHORT = 15 -- yards a line may end before a goal nobody gets up to
+local SHORT = 40 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
 Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
@@ -787,7 +789,7 @@ Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, af
 -- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
 -- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
 -- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next, and, in
--- lost, the places where nothing better was found in this walk.
+-- lost, the places where nothing better was found in this walk. known.hazards says what the search pays for hostile towns.
 function Climb.Mend(st, line, stand, known)
 	if not Climb.Has(st.map) then return line, {} end
 	local stuck = {}

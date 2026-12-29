@@ -101,17 +101,19 @@ local function measure(plan)
 end
 
 -- road: the share measured when the road data was changed; least: what it must beat;
--- short: yards with Follow roads off, measured before the change
+-- short: yards with Follow roads off, measured before the change, and again where the walk has since changed: north-east of
+-- Auberdine it goes round 50 yards up ground steeper than 35 degrees (1579 before), the other two are other ways round
+-- the same hills (1832 and 292)
 local TRIPS = {
 	{ name = "the owner's trip", map = 1, from = { 7218, -63 }, to = { 6120, -250 }, road = 60, least = 50, short = 1124 },
-	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, road = 95, least = 90, short = 1832 },
-	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, road = 94, least = 90, short = 1579 },
+	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, road = 95, least = 90, short = 1872 },
+	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, road = 94, least = 90, short = 1693 },
 	{ name = "Crossroads to Ratchet", map = 1, from = { -440, -2650 }, to = { -950, -3700 }, road = 100, least = 95,
 		short = 1210 },
 	-- a yard longer since a drop of 8 yd costs more than its length: 1575.3, where 2% is 1574.9
 	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, least = 90, short = 1544,
 		slack = 0.021 },
-	{ name = "a hop with no road", map = 1, from = { 6300, 150 }, to = { 6200, -100 }, short = 292 },
+	{ name = "a hop with no road", map = 1, from = { 6300, 150 }, to = { 6200, -100 }, short = 276 },
 }
 
 local failures = {}

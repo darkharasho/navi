@@ -1,5 +1,4 @@
--- Planning with roads preferred, on the trips it once took half a minute of CPU for, one of which it sent round by
--- tram and two boats. Timed, so it runs alone.
+-- Planning with roads preferred, on the trips it once took half a minute of CPU for. Timed, so it runs alone.
 jit.off() -- the game's Lua has no compiler
 
 local function check(ok, message)
@@ -37,18 +36,22 @@ local function plan(trip, followRoads)
 	return table.concat(modes, " "), Engine.PlanningTime() - cpu, first or math.huge
 end
 
--- cpu: twice the milliseconds it took before roads were preferred; first: one and a half times the seconds its first
--- route took to show then. Both were measured on the machine these specs are written on.
+-- Both once went straight over the mountains, for 994 and 803 yards on ground steeper than 50 degrees, where nobody
+-- stands. The ways round are far longer, 8200 yards for the first, which the tram and two boats beat by four minutes,
+-- and longer to search for. cpu, in milliseconds, and first, the seconds until the first route, are one and a half times
+-- what was measured on the machine these specs are written on.
 local TRIPS = {
-	{ name = "Ironforge gate to Menethil", from = { -5050, -780 }, to = { -3750, -830 }, cpu = 1320, first = 8 },
-	{ name = "Ironforge to Thorium Point", from = { -4821, -1152 }, to = { -6510, -1160 }, cpu = 5400, first = 31 },
+	{ name = "Ironforge gate to Menethil", from = { -5050, -780 }, to = { -3750, -830 }, cpu = 4500, first = 27,
+		modes = "walk passage walk tram walk passage walk boat walk boat walk" },
+	{ name = "Ironforge to Thorium Point", from = { -4821, -1152 }, to = { -6510, -1160 }, cpu = 7500, first = 51,
+		modes = "walk" },
 }
 
 for _, trip in ipairs(TRIPS) do
 	local plain = plan(trip, false)
 	local modes, cpu, first = plan(trip, true)
 	print(string.format("planning: %s: %s, %.0f ms CPU, first route after %.1f s", trip.name, modes, cpu, first))
-	check(plain == "walk", trip.name .. " with roads off: " .. plain)
+	check(plain == trip.modes, trip.name .. " with roads off: " .. plain)
 	check(modes == plain, trip.name .. ": " .. modes .. ", with roads off " .. plain)
 	check(cpu <= trip.cpu, trip.name .. ": " .. cpu .. " ms of planning")
 	check(first <= trip.first, trip.name .. ": first route after " .. first .. " s")
