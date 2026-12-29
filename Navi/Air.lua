@@ -257,7 +257,8 @@ local function Again(ground, now)
 	if base + up * t - DOWN * t * t > ground + LAG then return false end
 	-- a key pressed in a fall is no jump: the ground may be the storey stepped off, which is not under them any more
 	if not (atMap and now - atTime < FRESH) then return true end
-	local under, sure = Navi.Terrain.Floor(atMap, atX, atY, ground, SAME)
+	-- up from a jump it may be a hole in the data, by a floor they are on
+	local under, sure = (up > 0 and Under or Navi.Terrain.Floor)(atMap, atX, atY, ground, SAME)
 	return not (sure and ground - under > SAME)
 end
 
