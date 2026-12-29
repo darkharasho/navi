@@ -141,6 +141,16 @@ function Camera.Pose()
 	return view.pivot, view.pitch
 end
 
+-- For the record of jumps: how the newest frame's camera stands and which way the player faces, the zoom it would have
+-- with nothing in the way, whether it was read from the marker, and the seconds since our waypoint was last moved.
+local lately = { read = false, zoom = 0, facing = 0, moved = nil }
+function Camera.Look()
+	return view.yaw, view.pitch, view.pivot, view.dist, lately.zoom, lately.facing, lately.read, lately.moved
+end
+
+-- the size of the picture, and the focal length in the same units
+function Camera.Lens() return view.w, view.h, view.focal end
+
 ---------------------------------------------------------------- solving
 -- one marker reading: what it stands on relative to the player's feet, where it was drawn, and what is taken as known
 local seen = { ax = 0, ay = 0, az = 0, sx = 0, sy = 0, yaw = 0, dist = 0, pivot = 0 }
@@ -500,7 +510,7 @@ local function Plant(px, py, transform, yaw)
 	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
 	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
 	LetGo()
-	patience = SETTLE
+	patience, lately.moved = SETTLE, 0
 	ours = { uiMap = transform.uiMap, x = spot.mx, y = spot.my }
 	newest = newest % REMEMBERED + 1
 	placed[newest] = ours
@@ -837,6 +847,7 @@ function Camera.Update(dt)
 	if not started then return false end
 	unread, carried = "unsolved", false
 	clock = clock + dt
+	lately.moved = lately.moved and lately.moved + dt
 	local px, py, transform = Position()
 	local facing, setting = GetPlayerFacing(), GetCameraZoom()
 	local key, guess, wide = HeightKey()
@@ -855,6 +866,7 @@ function Camera.Update(dt)
 		anchor = { x = body.x, y = body.y, body = body, wait = SETTLE, bad = 0 }
 	end
 	local solved = Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
+	lately.read, lately.zoom, lately.facing = solved, drawn, facing
 	if owned and NeedsMove(px, py) then
 		-- a waypoint given up without ever being read: look somewhere else
 		if anchor and anchor.blind and anchor.bad > 5 then

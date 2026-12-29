@@ -22,7 +22,11 @@ test("the jump key pressed in a fall is no jump: the feet are down with the char
 		for _, keys in ipairs({ { [10] = true }, { [16] = true, [36] = true }, { [14] = true, [28] = true, [42] = true, [56] = true } }) do
 			local map, x, y, z, dx, dy = unpack(at)
 			local off = fall(map, x, y, z, dx, dy, nil, nil, nil, nil, keys)
-			local record = NaviDB.jumps and NaviDB.jumps[1]
+			-- by less for a moment: only a frame of the fall is known when the key comes
+			local record
+			for _, r in ipairs(NaviDB.jumps or {}) do
+				if not record and abs(r.feet - r.was) > 1.5 then record = r end
+			end
 			if abs(off) >= 1 or record then
 				wrong[#wrong + 1] = string.format("(%.0f, %.0f): %.1f yd off a second after landing, %s", x, y, off,
 					record and "the feet went from " .. record.was .. " to " .. record.feet or "nothing recorded")
