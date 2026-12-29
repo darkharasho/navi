@@ -26,6 +26,7 @@ client.npc = nil -- the GUID of whoever you are talking to
 client.onTake = nil -- hears the flight bought
 client.noise = 0 -- standard deviation of the marker's position, px
 client.markerHidden = false
+client.late = 0 -- frames more than usual that the marker stays at the last waypoint once there is a new one
 client.clock = 0
 client.attempts = 0 -- calls to C_Map.SetUserWaypoint
 client.uiMap = 1429
@@ -626,6 +627,7 @@ SuperTrackedFrame = New()
 function SuperTrackedFrame:UpdateAlpha() self:SetAlpha(1) end
 
 local pointed -- the tracked waypoint as of the end of the last frame
+local waypointSeen, waypointAt, lateness = nil, nil, 0 -- the one the marker was last at
 local function Target()
 	if client.corpseTracked() then return client.corpse end
 	if client.ghost and client.ghostMarker == "nothing" then return end
@@ -633,7 +635,14 @@ local function Target()
 	local p = client.tracked and client.quest == 0 and client.waypoint
 	if not p then return end
 	local x, y = ToWorld(p.uiMapID, p.position.x, p.position.y)
-	return { x = x, y = y }
+	if waypointAt and p ~= waypointSeen then
+		if lateness < client.late then
+			lateness = lateness + 1
+			return waypointAt
+		end
+	end
+	waypointSeen, waypointAt, lateness = p, { x = x, y = y }, 0
+	return waypointAt
 end
 
 local function PlaceMarker()

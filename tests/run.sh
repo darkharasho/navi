@@ -16,7 +16,7 @@ run() {
 }
 
 # the slowest first, so that none is left to finish on its own; then every other
-first=(tests/{ledges,glide_ledges,travel,terrain,landing,faults,corpse,play,deathwalk,steady,glide}_spec.lua)
+first=(tests/{ledges,glide_ledges,records,travel,terrain,landing,faults,corpse,play,deathwalk,steady,glide}_spec.lua)
 together=()
 for spec in "${first[@]}" tests/*_spec.lua; do
 	[[ " $long ${alone[*]} ${together[*]} " == *" $spec "* ]] && continue

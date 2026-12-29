@@ -558,6 +558,7 @@ end
 -- the terrain where that is the same floor, else go by the line or the walking map, and never step.
 local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDropped, feetFloor, feetOwn, feetGap, feetDoubt
 local feetAt, feetFrom -- the height last given, and the last one given on the ground, on a floor known there
+local feetSure -- whether they came down on their floor: the walking map knows no roofs, and does not overrule that
 local feetUp -- whether they were off the ground in the last frame
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
@@ -614,6 +615,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		if line and abs(line - down) > FLOOR then line, by, on, deck = nil, nil, false, false end
 	end
 	local followed = (going or down) and feetFloor or nil
+	feetSure = followed ~= nil and (down ~= nil or feetSure)
 	local says, far = walk, LOSE
 	if line and not falling then
 		if distance <= HALF and (not walk or followed and abs(line - followed) <= FLOOR) then
@@ -623,7 +625,8 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 		end
 	end
 	-- a floor begun on by mistake is given up when the walking map keeps saying another
-	feetDoubt = followed and feetOwn and walk and says == walk and abs(walk - followed) > FLOOR and (feetDoubt or now) or nil
+	if feetSure and feetOwn then far = math.huge end
+	feetDoubt = followed and feetOwn and not feetSure and walk and says == walk and abs(walk - followed) > FLOOR and (feetDoubt or now) or nil
 	if feetDoubt and now - feetDoubt >= DOUBT then far = FLOOR end
 	local stands, known, own = True(map, x, y, followed, feetOwn, says, far)
 	if not known and line and distance <= HALF and not falling then
@@ -633,6 +636,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	end
 	local exact = known and stands or nil
 	if exact then
+		if followed and abs(exact - followed) > FLOOR then feetSure = false end
 		feetFloor, feetOwn, feetGap = exact, own, 0
 	elseif followed and not falling then
 		feetGap = feetGap + moved

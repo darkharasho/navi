@@ -42,6 +42,24 @@ local function miss(w)
 	return sqrt((tx - sx) ^ 2 + (ty - sy) ^ 2)
 end
 
+-- how far Navi has the player's feet, and the ground 10 yd on, from the truth: across and up, in pixels
+local function errors(w)
+	local c, found = w.client, {}
+	for i, on in ipairs({ 0, 10 }) do
+		local x, y = c.player.x + on * cos(c.camera.yaw), c.player.y + on * sin(c.camera.yaw)
+		local tx, ty = c.project(x, y, 0)
+		local sx, sy = w.Camera.Screen(w.Camera.View(x, y, 0))
+		found[i] = { sx - tx, sy - ty }
+	end
+	return found
+end
+
+local function change(now, before)
+	local most = 0
+	for i, e in ipairs(now) do most = max(most, sqrt((e[1] - before[i][1]) ^ 2 + (e[2] - before[i][2]) ^ 2)) end
+	return most
+end
+
 local function p95(w, step)
 	w.Camera.Start()
 	local errors = {}
@@ -118,6 +136,89 @@ end)
 accuracy("zooming", 6, function(c, i)
 	if i % 60 == 0 then c.camera.zoom = 6 + (i / 60 % 3) * 6 end
 	run_along(c, 1)
+end)
+
+-- The waypoint is moved about once a second in a run, and the marker is where the last one was for a frame or more
+for _, case in ipairs({ { "a slope behind pushing the camera in and out", push = true }, { "a marker late to the new waypoint", late = 5 },
+	{ "both", push = true, late = 2 } }) do
+	for _, speed in ipairs({ 1, 2 }) do
+		test("a run with " .. case[1] .. " at " .. 7 * speed .. " yd/s: no step where the waypoint is moved", function()
+			local w = world()
+			local c = w.client
+			c.camera.zoom, c.camera.pitch, c.late = 15, 0.233, case.late or 0
+			w.Camera.Start()
+			local attempts, since, before, moves, worst = 0, 99, nil, 0, 0
+			for i = 1, 1200 do
+				for _ = 1, speed do run_along(c, 1) end
+				if case.push then c.camera.collision = 12 + 8 * sin(i / 20) end
+				c.step(1)
+				since = since + 1
+				if c.attempts ~= attempts then attempts, since, moves = c.attempts, 0, moves + 1 end
+				local off = errors(w)
+				if i > 60 then
+					assert(w.usable, "lost")
+					if since <= 12 then worst = max(worst, change(off, before)) end
+				end
+				before = off
+			end
+			print(string.format("     %d moves, the largest step %.1f px", moves, worst))
+			assert(moves > 10 and worst < 10)
+		end)
+	end
+end
+
+-- On a winding way the waypoint comes to be beside the player, from where it hardly tells how far down the camera looks:
+-- a height a little off then upsets all. The right button is held, or not, or pressed and let go on the way.
+for _, button in ipairs({ "held", "not held", "pressed and let go" }) do
+	for _, speed in ipairs({ 1, 2 }) do
+		test("a winding run at " .. 7 * speed .. " yd/s, the right button " .. button .. ": no step, the height being off", function()
+			local w = world()
+			local c = w.client
+			c.camera.zoom, c.camera.pitch, c.camera.pivot = 15, 0.233, 1.856 -- taken for 1.8
+			w.Camera.Start()
+			local before, worst, aside, turned = nil, 0, button == "held" and 0 or 0.15, 1
+			for i = 1, 3600 do
+				local held = button == "held" or button == "pressed and let go" and i % 260 >= 130
+				-- pressed, the character turns to where the camera looks, and it stays behind them from then on
+				if held then turned, aside = turned + aside, 0 end
+				c.mouse.right = held
+				c.player.facing = turned + 1.2 * sin(i / 70)
+				c.camera.yaw = c.player.facing + aside
+				c.camera.collision = 14 + 7 * sin(i / 37)
+				for _ = 1, speed do run_along(c, c.player.facing) end
+				c.step(1)
+				local off = errors(w)
+				if i > 60 then
+					assert(w.usable, "lost")
+					worst = max(worst, change(off, before))
+				end
+				before = off
+			end
+			print(string.format("     the largest step %.1f px", worst))
+			assert(worst < 10)
+		end)
+	end
+end
+
+test("a camera the game swings back behind the player is no wall, the height being off", function()
+	local w = world()
+	local c = w.client
+	local Setting = GetCVar
+	function GetCVar(name) return name == "cameraSmoothStyle" and "4" or Setting(name) end
+	c.camera.zoom, c.camera.pitch, c.camera.pivot = 15, 0.233, 1.87
+	w.Camera.Start()
+	local before, worst = nil, 0
+	for i = 1, 3600 do
+		c.player.facing = 1 + 0.5 * sin(i / 90)
+		c.camera.yaw = c.camera.yaw + (c.player.facing - c.camera.yaw) * (1 - math.exp(-1 / 24))
+		run_along(c, c.player.facing)
+		c.step(1)
+		local off = errors(w)
+		if i > 60 then worst = max(worst, change(off, before)) end
+		before = off
+	end
+	GetCVar = Setting
+	assert(worst < 10, worst .. " px")
 end)
 
 ---------------------------------------------------------------- height learning
