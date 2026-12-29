@@ -17,7 +17,8 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
 - The road data is changed (2026-12-27), so that thin dirt roads are preferred too. In `Data/RoadCells.lua` a walking
   cell at least 0.12 painted counts as road in full, and a fainter one as not road at all. Cells in Desolace keep
   upstream's paint, as its cracked ground is painted with its road texture. `Navi_Maps/RoadEdges.lua` is not
-  upstream's file: it is baked from that changed data with upstream's own `tools/bake_roads.lua`.
+  upstream's file: it is baked from that changed data with upstream's `tools/bake_roads.lua`, patched to
+  weigh climbs.
 - Town streets are changed (2026-12-28). The bake patches upstream's `tools/bake_road_coverage.lua` so that, inside
   the boxes of the capitals, Lakeshire and Astranaar listed in `tools/import_engine.py`, a floor over water counts as
   road in full (but keeps its recorded trail's level outside Darnassus and Thunder Bluff), water never counts as road,
@@ -34,9 +35,9 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   costs when ways of travel are compared is the length of the walk that is drawn.
 - Walks keep off what a player cannot climb (2026-12-28). `Navi/Climb.lua` is Navi's own and reads `Navi_Maps/Climbs/`
   (below).
-  - `Routing/Path.lua` and `Routing/PathGrid.lua`: a yard of ground weighs up to 5 times as much the steeper it is, and
-    a step nobody can climb is taken only where there is no other way. Each such step counts 200 yd when ways of
-    travel are compared. `Navi_Maps/RoadEdges.lua` is baked with the same weights, its ratios are written on a scale of
+  - `Routing/Path.lua` and `Routing/PathGrid.lua`: a yard of ground weighs up to 5 times as much the steeper it is, a
+    steep step counts 60 yd more, and a step nobody can climb is taken only where there is no other way. One nobody can
+    climb counts 200 yd when ways of travel are compared. `Navi_Maps/RoadEdges.lua` is baked with the same weights, its ratios are written on a scale of
     their own, and those of one cluster are read as they are needed.
   - `Routing/Path.lua`: the drawn line is looked at against the true ground and floors. A piece that goes up what
     nobody can climb is drawn again over the ground beside it; where there is no way beside it either, the walk is
@@ -48,6 +49,10 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     shared searches for up to 3 times as long as those have taken, and dropped once their journey can no longer win.
   - `Routing/Planner.lua`: the search for a ride that is shorter than a long walk gives up after 4,000 arrivals, or
     1,000 where only a first way is asked for.
+- The line on show stays where it is (2026-12-28), in `Journey/JourneySearch.lua`. Upstream plans a trip again every 5 s,
+  and took the new walk each time where a trip goes over ground without a walking map, as by the Deeprun Tram, and at the
+  borders of zones. Now the walk you are on is kept while the new plan goes the same way and saves no more than 30 yd or a
+  tenth. Where another walk does take its place, the first 40 yd from you stay as they were if the two run together there.
 - A drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen (2026-12-28), in `Routing/Path.lua`
   and in the baked edges, so that a walk does not jump to save a few steps.
 - Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
