@@ -97,7 +97,9 @@ local PROBE_SHARE = 3 -- times as long as the shared searches that later probes 
          """\t\t-- Roads and hills send a shared search over half a continent for one place the plan waits for, which a walk
 \t\t-- searched on its own heads for: the probes may take PROBE_SHARE times as long as those have.
 \t\tlocal shared = (startBatch.job and startBatch.job.cpu or 0) + (goalBatch.job and goalBatch.job.cpu or 0)
-\t\tif #probes > 0 and probeCPU < PROBE_BUDGET + PROBE_SHARE * shared then
+\t\t-- What the plans between them take counts with them: past a goal behind walls each leaves the next a wider choice.
+\t\tlocal later = probeCPU + (search.plans or 0) + job.cpu < PROBE_BUDGET + PROBE_SHARE * shared
+\t\tif #probes > 0 and (probeCPU < PROBE_BUDGET or later) then
 """),
         ("""\t\t\t\t\tprobeCPU = probeCPU + finished.cpu
 \t\t\t\t\tleft = left - 1
@@ -147,6 +149,36 @@ local PROBE_SHARE = 3 -- times as long as the shared searches that later probes 
 \t\t\t\t\tpendingProbes[batch][probe.index] = nil
 \t\t\t\tend
 \t\t\t\tif direct then
+"""),
+        ("""\t\tif not stale() then
+\t\t\tstartLandmarks()
+\t\tend
+\t\tconsidering = nil
+""",
+         """\t\tif not stale() then
+\t\t\tstartLandmarks()
+\t\t\tsearch.plans = (search.plans or 0) + job.cpu
+\t\tend
+\t\tconsidering = nil
+"""),
+    ),
+    "Routing/Planner.lua": (
+        ("""local LONG_WALK, RIDE_MARGIN = 600000, 1.1
+""", """local LONG_WALK, RIDE_MARGIN = 600000, 1.1
+-- The most arrivals the search for that ride weighs before the walk stands. A walk of twenty minutes needs 2,000 at the
+-- most, one of three quarters of an hour 20,000: every ride that is shorter counts, and every order to take them in.
+local RIDDEN_MOST = 4000
+"""),
+        ("""\t\t\tif scoreCutoff and labels.key[current] >= scoreCutoff then
+\t\t\t\treturn nil
+\t\t\tend
+""",
+         """\t\t\tif scoreCutoff and labels.key[current] >= scoreCutoff then
+\t\t\t\treturn nil
+\t\t\tend
+\t\t\tif ridden and labelCount > (options.feasibleOnly and RIDDEN_MOST / 4 or RIDDEN_MOST) then
+\t\t\t\treturn nil
+\t\t\tend
 """),
     ),
     "Routing/PathGrid.lua": (
@@ -489,7 +521,7 @@ local RETRIES = 8 -- other cells"""),
 \t\t\t\taddAll(ka, nodes, #nodes, 1, -1)
 \t\t\telse -- neighbouring entrances across a cluster border
 """),
-        ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif ns.Climb then
+        ("""\t-- Points carry the height of the surface they stand on; the returned cost uses""", """\tif ns.Climb and not (job and job.bare) then
 \t\tif job then
 \t\t\tjob.kept = job.kept or {}
 \t\tend

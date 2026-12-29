@@ -1269,7 +1269,9 @@ local function RefreshCosts(forced, replace)
 		-- Roads and hills send a shared search over half a continent for one place the plan waits for, which a walk
 		-- searched on its own heads for: the probes may take PROBE_SHARE times as long as those have.
 		local shared = (startBatch.job and startBatch.job.cpu or 0) + (goalBatch.job and goalBatch.job.cpu or 0)
-		if #probes > 0 and probeCPU < PROBE_BUDGET + PROBE_SHARE * shared then
+		-- What the plans between them take counts with them: past a goal behind walls each leaves the next a wider choice.
+		local later = probeCPU + (search.plans or 0) + job.cpu < PROBE_BUDGET + PROBE_SHARE * shared
+		if #probes > 0 and (probeCPU < PROBE_BUDGET or later) then
 			offerFeasible(offerable, lead or planned)
 			if stale() then
 				return
@@ -1510,6 +1512,7 @@ local function RefreshCosts(forced, replace)
 		end
 		if not stale() then
 			startLandmarks()
+			search.plans = (search.plans or 0) + job.cpu
 		end
 		considering = nil
 	end

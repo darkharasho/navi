@@ -2126,7 +2126,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 	end
 
-	if ns.Climb then
+	if ns.Climb and not (job and job.bare) then
 		if job then
 			job.kept = job.kept or {}
 		end

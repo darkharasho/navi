@@ -509,18 +509,28 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 	local hazards = known.hazards
 	if hazards and not hazards.Near(map, lowX, lowY, highX, highY) then hazards = nil end
 	-- what a yard at a point costs more for being away from the line, or in a hostile town
-	local aside = {}
+	local aside, pieces, nearest = {}, {}, 1
+	for n = first, last do
+		local a, b = line[n - 1], line[n]
+		local dx, dy = b.x - a.x, b.y - a.y
+		pieces[#pieces + 1] = { a.x, a.y, dx, dy, dx * dx + dy * dy }
+	end
 	local function Aside(q, x, y)
 		local more = aside[q]
 		if more then return more end
-		local least = math.huge
-		for i = first, last do
-			local a, b = line[i - 1], line[i]
-			local dx, dy = b.x - a.x, b.y - a.y
-			local long = dx * dx + dy * dy
-			local t = long > 0 and max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / long)) or 0
-			least = min(least, (a.x + dx * t - x) ^ 2 + (a.y + dy * t - y) ^ 2)
+		-- near one piece is enough, and mostly it is the one the last point was nearest to
+		local least, at = math.huge, nearest
+		for n = 0, #pieces do
+			local piece = pieces[n == 0 and nearest or n]
+			local ax, ay, dx, dy, long = piece[1], piece[2], piece[3], piece[4], piece[5]
+			local t = long > 0 and max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / long)) or 0
+			local far = (ax + dx * t - x) ^ 2 + (ay + dy * t - y) ^ 2
+			if far < least then
+				least, at = far, n == 0 and nearest or n
+				if far <= NEAR * NEAR then break end
+			end
 		end
+		nearest = at
 		more = max(0, sqrt(least) - NEAR) / NEAR + (hazards and hazards.Point(map, x, y) - 1 or 0)
 		aside[q] = more
 		return more
@@ -884,8 +894,17 @@ end
 
 local ENOUGH = 6 -- what may be wrong with a way (WEIGHT) that is taken without looking at wider ones
 local ENDS = 7 -- yards from the ends of a line within which another way leads over the same
--- A way found over the ground without its corners, as far as it is no worse to walk so.
-local function Eased(st, way)
+-- A way found over the ground without its corners, as far as it is no worse to walk so; with steep, steep ground that
+-- can be climbed is no worse.
+local function Eased(st, way, steep)
+	local function Wrong(line)
+		local weight = 0
+		for _, trouble in ipairs((Climb.Check(st, line))) do
+			if not steep or trouble[2] ~= STEEP_UP then weight = weight + WEIGHT[trouble[2]] end
+		end
+		return weight
+	end
+	local most = Wrong(way)
 	local points = Sampled(way)
 	for i = 2, #points - 1 do
 		local p = points[i]
@@ -898,7 +917,7 @@ local function Eased(st, way)
 			p.z = Terrain.Floor(st.map, p.x, p.y, p.z, STAIR) or p.z
 		end
 		local eased = Needed(even)
-		if Climb.AsGood(st, way, eased) then return eased end
+		if Wrong(eased) <= most then return eased end
 		pause()
 	end
 	return way
@@ -944,12 +963,56 @@ local function Keep(known, way, weight)
 	known.asking.way, known.asking.weight, known.asking = way and Copied(way), weight, nil
 end
 
+local TOOTH = 2 -- yards a point may be beside the straight that takes its place
+-- A way up steep ground goes a yard left and a yard right by turns, as every one of those steps is less steep than the
+-- straight between them. Nobody walks so: the straight is taken wherever it stays that near and can be climbed.
+local function Untoothed(st, way)
+	local map, out, i = st.map, { way[1] }, 1
+	local function Climbable(a, b)
+		local dx, dy = b.x - a.x, b.y - a.y
+		local long = sqrt(dx * dx + dy * dy)
+		local n, f = math.ceil(long / LOOK), a.z
+		for s = 1, n do
+			local x, y = a.x + dx * s / n, a.y + dy * s / n
+			local h, no, _, own = Foot(map, x, y, f, long / n, 2)
+			if not h or no or h < f - 1.6 or abs(h - a.z - (b.z - a.z) * s / n) > 2 or not Walkable(st, x, y, h, false)
+				or own and Ridge(map, x, y, h) then
+				return false
+			end
+			f = h
+			if s % 8 == 0 then pause() end
+		end
+		return abs(f - b.z) <= 1
+	end
+	while i < #way do
+		local far, a, corners, misses = i + 1, way[i], 0, 0
+		for j = i + 2, #way do
+			local b, near = way[j], true
+			local dx, dy = b.x - a.x, b.y - a.y
+			local long = max(0.01, sqrt(dx * dx + dy * dy))
+			for k = i + 1, j - 1 do
+				local p = way[k]
+				near = near and abs((p.x - a.x) * dy - (p.y - a.y) * dx) / long <= TOOTH
+			end
+			-- one bend is a bend, more are teeth
+			local p, q, o = way[j - 1], way[j], way[j - 2]
+			if (p.x - o.x) * (q.y - p.y) - (p.y - o.y) * (q.x - p.x) ~= 0 then corners = corners + 1 end
+			if near and corners > 1 and Climbable(a, b) then far, misses = j, 0 else misses = misses + 1 end
+			if misses > 5 then break end
+			pause()
+		end
+		out[#out + 1] = way[far]
+		i = far
+	end
+	return #out < #way and Eased(st, out, true) or way
+end
+
 local SHORT = 40 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
--- points looked at for each of those: where there is a way it hardly ever takes more, and where there is none it would be
--- all the ground about
-local MANY = { 4000, 2000, 3000, 4100, 6000 }
+-- points looked at for each of those: the most a way up a tower takes, and where there is none it would be all the ground
+-- about
+local MANY = { 8000, 4000, 6000, 8000, 9000 }
 local ABOUT_STUCK = 60 -- yards
 Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
 
@@ -1061,7 +1124,7 @@ function Climb.Mend(st, line, stand, known, about)
 				end
 			end
 			if best and best[4] < group.weight * 0.7 then
-				local way, from, to, new = best[1], best[2], best[3], {}
+				local way, from, to, new = Untoothed(st, best[1]), best[2], best[3], {}
 				for i = 1, #line do
 					if along[i] < from - 0.05 then new[#new + 1] = line[i] end
 				end
@@ -1165,7 +1228,7 @@ local BIG = 1048576
 -- cells of the walk before and after a step nobody can take that are walked another way; the wide one, which takes a while,
 -- only until it finds nothing once
 local WINDOWS = { 30, 80 }
-local CELLS = { 1e9, 8000 } -- cells looked at for each, more than there was ever a way in
+local CELLS = { 1e9, 12000 } -- cells looked at for each, more than there was ever a way in
 local CUT = 16 -- cells: a piece off the road no longer than this, between two on it, is looked at again
 local TRIES = 1500 -- cells looked at for that before it is left
 
