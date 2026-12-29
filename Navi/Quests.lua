@@ -51,6 +51,7 @@ local unwatched -- by quest of the log, whether it was not watched at the last l
 local dropped -- the focus last let go: quest, at
 local picked -- a quest the player has selected, to take over from a trip of their own
 local own -- that trip's end
+local restoring -- Questie's saved focus, until it has told the game of it
 local heard, questieWas -- whether the focus has been looked at, and whether Questie could say then
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
@@ -91,6 +92,14 @@ end
 local function Focus()
 	local questie, ready = Sources.QuestieFocus(), Sources.Questie() ~= nil
 	local game, again = Camera.Focus(), Camera.Picked()
+	local raw = C_SuperTrack.GetSuperTrackedQuestID()
+	if canaccessvalue and not canaccessvalue(raw) then game = lastGame end -- not told is not let go
+	-- Questie applies the focus it saved some time after login, and tells the game
+	local kept = type(Questie) == "table" and type(Questie.db) == "table" and type(Questie.db.char) == "table" and Questie.db.char.TrackerFocus or nil
+	if restoring == nil then restoring = kept or false end
+	if restoring and (kept ~= restoring or GetTime() > settleAt + 90) then restoring = false end
+	local theirs = restoring and heard and (again == restoring or game == restoring and game ~= lastGame)
+	if theirs then restoring, again = false, nil end
 	-- what is first heard, or heard while loading, is what was there already
 	local news = heard and GetTime() >= settleAt
 	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
@@ -104,8 +113,10 @@ local function Focus()
 		if now and now ~= before and selected then picked = now end
 		return now
 	end
-	lastGame = Heard(game, lastGame, news)
-	lastQuestie = Heard(questie, lastQuestie, news and questieWas)
+	local before = lastGame
+	lastGame = Heard(game, lastGame, news and not theirs)
+	lastQuestie = Heard(questie, lastQuestie, news and questieWas and not (Sources.QuestieFollows() and questie == before))
+	if not news then again = nil end
 	if again and again == lastGame then chosen, picked = again, again end
 	chosen = chosen or lastQuestie or lastGame
 	heard, questieWas = true, ready

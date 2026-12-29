@@ -927,15 +927,106 @@ case("while the way to your body leads, the quest waits, and is taken up after i
 	with()
 	follow()
 	ownTrip()
-	local goal = h.Trip.Goal()
-	h.Trip.Start({ map = 0, x = h.HOME[1] + 40, y = h.HOME[2], corpse = true })
-	run(2)
+	h.client.die()
+	h.client.release(at(0, 100))
+	run(3)
 	game(2)
 	run(3)
-	is(h.Trip.Goal().corpse, true)
-	h.Trip.Start(goal) -- alive again: their trip is back
-	run(3)
+	is(h.Trip.Snapshot().goal.corpse, true)
+	is(h.Trip.Active(), false, "their own trip ends at once:")
+	h.client.revive()
+	run(5)
 	is(headed(), "-500 0")
+end)
+
+-- a reload during an own trip, with a quest focused in Questie
+local function reloaded(tracked, notReady)
+	with()
+	follow()
+	button(2)
+	ownTrip()
+	local options = world()
+	options.saved, options.notReady = h.disk(), notReady
+	options.before = function()
+		h.questie.global.db.char.TrackerFocus = 2
+		h.client.quest = tracked
+	end
+	h.start(options)
+	if notReady then h.questie.ready() end
+end
+
+case("Questie restoring its saved focus after a reload, early or late, keeps the own trip", function()
+	for _, after in ipairs({ 0.5, 4, 18, 50 }) do
+		for _, tracked in ipairs({ 0, 1 }) do
+			for _, notReady in ipairs({ false, true }) do
+				reloaded(tracked, notReady)
+				run(after)
+				is(h.questie.restore(true), true)
+				run(10)
+				local what = ("after %s s, game on %d%s:"):format(after, tracked, notReady and ", not ready" or "")
+				is(headed(), "0 300", what)
+			end
+		end
+	end
+end)
+
+case("once the restore has been heard, selecting Questie's saved quest counts again", function()
+	reloaded(0)
+	run(4)
+	h.questie.restore(true)
+	run(5)
+	game(0)
+	game(2)
+	is(headed(), "-500 0")
+end)
+
+case("Questie's button on its saved quest is heard before any restore", function()
+	reloaded(0)
+	run(4)
+	button(2) -- off
+	is(headed(), "0 300")
+	button(2)
+	is(headed(), "-500 0")
+end)
+
+case("a quest given back by the game while loading does not end the own trip", function()
+	with()
+	follow()
+	ownTrip()
+	h.client.fire("PLAYER_ENTERING_WORLD")
+	game(2)
+	run(5)
+	is(headed(), "0 300")
+	game(0)
+	game(2)
+	is(headed(), "-500 0", "selected after loading:")
+end)
+
+case("Questie following super tracking: dying and rising does not end the own trip", function()
+	with({ follows = true, before = function() h.client.quest = 2 end })
+	follow()
+	ownTrip()
+	h.client.die()
+	run(3)
+	h.client.release(at(0, 100))
+	run(5)
+	h.client.revive()
+	run(10)
+	is(headed(), "0 300")
+	game(1)
+	is(headed(), "200 0", "a quest selected then:")
+end)
+
+case("a super tracked quest that cannot be read for a moment is not selected anew", function()
+	with()
+	follow()
+	game(2)
+	ownTrip()
+	h.client.secret("quest")
+	run(3)
+	h.client.secret(false)
+	run(5)
+	is(headed(), "0 300")
 end)
 
 case("a session with Questie's button: focus, own trip, focus again, and so on", function()
