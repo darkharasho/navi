@@ -2,8 +2,8 @@
 local PIN = "7f1ae769716c79d08562c2b92cdee5d31dec1212"
 -- The road data as tools/import_engine.py writes it from PIN. Baking the edges takes a minute, so that is not done
 -- here: after changing the import's road data, run it in full twice, compare, and record both hashes.
-local ROAD_CELLS = "f7978bdf86ef827313a7f9557dfec908a614f1a2a4b96d6a937f70cca9510389"
-local ROAD_EDGES = "99229a5b5bd1ec096fb20bf8aaa9d9d0054c13381887833310ac4664b499da96"
+local ROAD_CELLS = "cf36a17eacf32991e84f70ad34cfc3b4c6d33aadb11ee15d0c6ed89eed9ef971"
+local ROAD_EDGES = "fdc3992e80d248854822a8a8e1be18473b10d147d0bd233aa4ed921bab4b8145"
 local upstreams = os.getenv("HOME") .. "/dev/navi-upstream"
 local source = os.getenv("NAVI_SPF_SOURCE") or upstreams .. "/shortest-path-forever"
 -- only where nobody has ever put a checkout; one that is wrong, or is named and not there, fails
@@ -60,7 +60,7 @@ output("mkdir -p " .. quote(broken .. "/Navi/Engine/spf") .. " && cp Navi/Navi.t
 	.. " && echo old > " .. quote(broken .. "/Navi/Engine/spf/old.lua"))
 local script = [==[
 import sys; sys.path.insert(0, "tools"); import import_engine as i
-i.PATCHES["Journey/JourneySearch.lua"] += (("no such text", ""),)
+i.PATCHES["Routing/Path.lua"] += (("no such text", ""),)
 sys.argv = ["", "--no-bake", "--source", sys.argv[1], "--out", sys.argv[2]]
 i.main()
 ]==]
@@ -121,6 +121,7 @@ end
 
 local used, defined, guideUsed, guideDefined = {}, {}, {}, {}
 engine[#engine + 1] = "Navi_Maps/RoadEdges.lua" -- loads onto the engine's table with the maps
+engine[#engine + 1] = "Navi/Climb.lua" -- puts itself on the engine's table, which prices and mends by it
 for _, path in ipairs(engine) do
 	local code = read(path):gsub("%-%-[^\n]*", "")
 	for name in code:gmatch("%f[%w_]ns%.([%a_][%w_]*)") do used[name] = path end
