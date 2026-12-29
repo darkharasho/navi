@@ -42,6 +42,7 @@ local spot, former -- where they last stood, and a moment before that
 local top -- the highest they can have begun at
 local landing, landed, floored -- the floor the last fall, or glide the aura told of, came down on, when, and if it is no terrain
 local landingMap, landingX, landingY -- where they were when it was last asked for
+local atMap, atX, atY, atTime -- where they are, and when that was last said
 local rose -- whether a steered glide began with the floors still under them that they stood by: no edge did it
 local told -- whether the aura told of the glide, and not only how long it goes on
 local down -- when the last glide ended
@@ -200,6 +201,7 @@ end
 function Air.Gliding(map, x, y, now)
 	local was = aloft and now >= aloftAt and now - aloftAt < AFTER
 	if not was then told = nil end
+	atMap, atX, atY, atTime = map, x, y, now
 	if Fallen(now) then landing = nil end
 	if Air.Falling() then
 		felt = true
@@ -249,10 +251,14 @@ watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:SetScript("OnEvent", Auras)
 
 -- whether the key was pressed once this flight was over the floor, which makes it the next jump's
-local function Again(ground)
+local function Again(ground, now)
 	if not (began and pressed and pressed > began) then return false end
 	local t = pressed - began
-	return base + up * t - DOWN * t * t <= ground + LAG
+	if base + up * t - DOWN * t * t > ground + LAG then return false end
+	-- a key pressed in a fall is no jump: the ground may be the storey stepped off, which is not under them any more
+	if not (atMap and now - atTime < FRESH) then return true end
+	local under, sure = Navi.Terrain.Floor(atMap, atX, atY, ground, SAME)
+	return not (sure and ground - under > SAME)
 end
 
 -- floor is the ground at the spot, before what the feet were at the last frame. Off the ground this is the height of
@@ -268,11 +274,11 @@ function Air.Feet(ground, before, now)
 		-- where the fall has got to by now, if the floor has not stopped it, is nearer than where it was a frame ago
 		local t = now - began
 		local left = min(last, max(ground, base + up * t - DOWN * t * t))
-		if not Again(ground) then pressed = nil end
+		if not Again(ground, now) then pressed = nil end
 		began = nil
 		return nil, left
 	end
-	if not began or Again(ground) then
+	if not began or Again(ground, now) then
 		-- The falling is seen a frame or so after the character leaves the ground: a jump began with the key, a fall
 		-- without one in the frame before.
 		Fallen(now)
