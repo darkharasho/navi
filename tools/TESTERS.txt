@@ -1,0 +1,33 @@
+NAVI - test version for World of Warcraft: Forever
+
+Pick a spot on your map and follow the line on the ground, flights, boats and portals included.
+
+INSTALL
+1. Close the game.
+2. Unzip into the game's AddOns folder, so that you have both of these:
+     World of Warcraft\_forever_\Interface\AddOns\Navi
+     World of Warcraft\_forever_\Interface\AddOns\Navi_Maps
+   To update, delete those two folders first.
+3. Start the game and check that Navi is ticked under AddOns on the character screen.
+
+USE
+- Alt-click anywhere on the world map to go there.
+- /navi 45.8, 58.2   goes to a spot on the map you are in.
+- /navi              stops the trip.
+- /navi settings     colours, roads, quest mode and the rest. The fairy by the minimap opens them too.
+- Open each flight master's map once, so that Navi knows which flights you have.
+- If you die, a line leads to your body.
+
+KNOWN
+- Very long trips can take some seconds to work out; the message at the top says so meanwhile.
+- The line can now and then jump, or sit on the wrong level in a city with several.
+- It has mostly been played as Alliance. Horde trips are only tested by simulation: tell us how they go.
+
+IF SOMETHING LOOKS WRONG
+1. Take a screenshot, and note where you were and where you were going.
+2. Type /reload soon after. The game only saves Navi's notes then.
+3. Send the screenshot and this file:
+     World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\Navi.lua
+   It holds settings, map positions and what went wrong. It has no names or chat in it.
+
+Free software under the GPL, version 3 or later. LICENSE.txt and NOTICE.md in the Navi folder say whose work it builds on.
