@@ -68,6 +68,75 @@ end
 
 local function go() Trip.Start({ map = QUEST[1], x = QUEST[2], y = QUEST[3] }) end
 
+-- from Auberdine's pier over the sea, with what may happen at sea; what the trip said of it
+local function voyage(each)
+	place(1, 6419.9, 823.9)
+	local said = {}
+	Trip.OnChange(function(s) said[#said + 1] = s.state .. (s.text and ": " .. s.text or "") end)
+	return said, function()
+		arrive(295, 9, 79, each)
+		run(3)
+	end
+end
+
+local ALONG = { { -3712, -600 }, { -3718, -612 }, { -3752, -635 }, { -3748, -665 } }
+local function onPier()
+	walk(ALONG)
+	assert(Navi.Line.feet and abs(Navi.Line.feet - 8.7) < 1, "the feet are at " .. tostring(Navi.Line.feet))
+	local path = Trip.Snapshot().path
+	assert(path and path[1].z and path[1].z > 3, "the line comes out of the water")
+end
+
+case("the trip ended and begun again past the crossing: still the same ride, which ends on the pier", function()
+	start()
+	local again, back
+	local said, sail = voyage(function(t)
+		if t >= 50 and not again then
+			again = true
+			assert(Trip.Snapshot().state == "riding", "not riding: " .. Trip.Snapshot().state)
+			Trip.Cancel()
+		elseif t >= 53 and not back then
+			back = true
+			go()
+		end
+		if t > 60 and t < 75 then assert(Trip.Snapshot().state == "riding", "forgotten: " .. Trip.Snapshot().state) end
+	end)
+	go()
+	for _ = 1, 600 do
+		run(0.1)
+		if Trip.Snapshot().state == "waiting" then break end
+	end
+	sail()
+	assert(said[#said]:find("walking"), said[#said])
+	onPier()
+end)
+
+case("quest mode, with the quest's place known only once over the sea", function()
+	local h = dofile("tests/questclient.lua")
+	h.start({ quests = { { id = 98461, title = "Quest", objectives = {}, ready = true, pin = { 1437, QUEST[2], QUEST[3] } } } })
+	client, Navi, Trip, Terrain = h.client, h.Navi, h.Trip, h.Navi.Terrain
+	ns, Engine = NaviPathData.ns, Navi.Engine
+	local info, zones = C_Map.GetMapInfo, { [0] = { 1437 }, [1] = { 1448, 1439 } }
+	C_Map.GetMapInfo = function(uiMap)
+		local map = info(uiMap)
+		if map then map.parentMapID = 9000 + client.maps[uiMap].continent end
+		return map
+	end
+	C_Map.GetMapChildrenInfo = function(parent)
+		local list = {}
+		for i, uiMap in ipairs(zones[parent - 9000] or {}) do list[i] = { mapID = uiMap } end
+		return list
+	end
+	local _, sail = voyage()
+	C_SuperTrack.SetSuperTrackedQuestID(98461)
+	h.follow()
+	run(5)
+	assert(not Trip.Active(), "the place is known already")
+	sail()
+	assert(Trip.Active(), "no trip")
+	onPier()
+end)
+
 local PIERS = {
 	{ name = "Menethil's north pier", route = 295, dock = 9, spots = { { -3712, -600 }, { -3718, -612 }, { -3752, -635 },
 		{ -3757, -648 }, { -3748, -665 }, { -3735, -685 } } },
