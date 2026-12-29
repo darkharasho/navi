@@ -2360,9 +2360,8 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	if job then
 		job.ground = known
 	end
-	local function dress(walk, centring)
+	local function dress(walk, centring, middle)
 		local plain = walk
-		local middle = centring and middleOf(walk, {})
 		if Path.rounding ~= false then
 			walk = rounded(st, P, walk)
 		end
@@ -2381,9 +2380,12 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 				walk = rounded(st, P, walk, true)
 			end
 			if #stuck > 0 then -- it may be the rounding, or the middle of a floor that is not one
-				local other, left = ns.Climb.Mend(st, plain, true, known)
+				local _, left = ns.Climb.Mend(st, plain, false, known, stuck)
 				if #left < #stuck then
-					walk, stuck = other, left
+					local other, all = ns.Climb.Mend(st, plain, true, known)
+					if #all < #stuck then
+						walk, stuck = other, all
+					end
 				end
 			end
 		end
@@ -2397,27 +2399,31 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	points = dress(shaped, false)
 	-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
 	-- first: what mending it takes is then the same with centring and without.
-	if Path.centring ~= false and (middleOf(shaped, {}) or ns.Climb and ns.Climb.Middle(st, points) ~= points) then
-		local plain = stuck
-		local middle = dress(shaped, true)
-		if #stuck == #plain then
-			points, stuck = choose(st, points, middle, function() end), plain
-			if Path.rounding ~= false then
-				points = rounded(st, P, points, true) -- where the two were joined
-				points.wet = wetYards
-			end
-		elseif #stuck < #plain then
-			points = middle
-		else
-			stuck = plain
+	local function middled()
+		local moved = Path.centring ~= false and middleOf(shaped, {})
+		if Path.centring == false or not moved and not (ns.Climb and ns.Climb.Middle(st, points) ~= points) then
+			return points, stuck
 		end
+		local plain = stuck
+		local middle = dress(shaped, true, moved)
+		if #stuck < #plain then
+			return middle, stuck
+		elseif #stuck > #plain then
+			return points, plain
+		end
+		local both = choose(st, points, middle, function() end)
+		if Path.rounding ~= false then
+			both = rounded(st, P, both, true) -- where the two were joined
+			both.wet = wetYards
+		end
+		return both, plain
 	end
 	-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
-	-- once more without it. The best walk found is kept.
+	-- once more without it. The best walk found is kept, and only that one is centred.
 	if job and #stuck > 0 then
 		job.same = (job.same or 0) + 1
 		if not job.best or #stuck < job.best.stuck then
-			job.best, job.same, job.vain = { stuck = #stuck, points = points, cost = cost }, 0, {}
+			job.best, job.same, job.vain = { stuck = #stuck, middled = middled, cost = cost }, 0, {}
 		end
 		local news = false
 		for _, place in ipairs(stuck) do
@@ -2428,7 +2434,9 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		ns.Climb.Forget(job.vain)
-		points, cost = ns.Climb.Short(st, job.best.points), job.best.cost
+		points, cost = ns.Climb.Short(st, (job.best.middled())), job.best.cost
+	else
+		points, stuck = middled()
 	end
 	if job then
 		job.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
@@ -2705,6 +2713,8 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	-- The frontier once more, by its real yards. The way to any target still unsettled goes over the frontier, and its
 	-- yards only grow, so the fewest there bound them all, whatever hills and roads made each cost.
 	local yardKeys, yardValues, yardSize = {}, {}, 0
+	-- where each entrance of it is, and the one just gone on from while its edges are still to come
+	local atX, atY, open = {}, {}, nil
 	local function apart(act, yards, id)
 		local keys, values, size = hk, hv, hn
 		hk, hv, hn = yardKeys, yardValues, yardSize
@@ -2735,6 +2745,49 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 			apart(pop)
 		end
 		job.radius = yardSize > 0 and yardKeys[1] or huge
+	end
+	-- The fewest yards a walk to or from target i can still have: over the frontier, and from there straight on.
+	-- `radius` alone waits for the last hillside behind you, which leads nowhere near it.
+	local function bound(i)
+		if open == nil then
+			return 0
+		end
+		local goal, least = targets[i], huge
+		local gx, gy, cs = goal.x, goal.y, st.cs
+		local slack, lower = (4 * SNAP + 3) * SQRT2 * cs, max(0, 1 - 0.5 / cs)
+		local function over(id, yards)
+			local x = atX[id]
+			if x then
+				local dx, dy = abs(x - gx), abs(atY[id] - gy)
+				yards = yards + max(0, (dx > dy and dx + (SQRT2 - 1) * dy or dy + (SQRT2 - 1) * dx) - slack) * lower
+			elseif id < 0 and id ~= -i then
+				return
+			end
+			if yards < least then
+				least = yards
+			end
+		end
+		if open then
+			over(open, unwalled(real[open], true))
+		end
+		-- down the heap, and no further where the yards alone are more than the least so far
+		local waiting, size = { 1 }, 1
+		while size > 0 do
+			local n = waiting[size]
+			size = size - 1
+			if n <= yardSize and yardKeys[n] < least then
+				local id = yardValues[n]
+				if not closed[id] then
+					over(id, unwalled(real[id], true))
+				end
+				waiting[size + 1], waiting[size + 2] = 2 * n + 1, 2 * n
+				size = size + 2
+			end
+		end
+		return least
+	end
+	if job then
+		job.Bound = bound
 	end
 	local function prepare(k)
 		local list = clusters[k]
@@ -2804,8 +2857,12 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	-- that lead there.
 	local seed, seedReal = (reverse and sourceIn) or source, (reverse and sourceInReal) or sourceReal
 	for id, cost in pairs(seed) do
+		if job then
+			atX[id], atY[id] = nodeXY(st, id)
+		end
 		relax(id, cost, seedReal[id])
 	end
+	open = false
 	local u
 	while hn > 0 and left > 0 do
 		-- Until the popped node's outgoing edges are relaxed, its key still bounds the frontier.
@@ -2814,7 +2871,7 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 		end
 		u = pop()
 		if not closed[u] then
-			closed[u] = true
+			closed[u], open = true, u
 			if u < 0 then
 				costs[-u], left = unwalled(real[u], true), left - 1
 				if job then
@@ -2837,11 +2894,20 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 					if not closed[v] and climbNodes(st, reverse and v or u, reverse and u or v) then
 						local factor = hz and hazard(st, hz, u, v) or 1
 						local choice, yards = edgeRoad(ratios, (e + 2) / 3, adj[e + 1], adj[e + 2], blend)
+						if job and not atX[v] then
+							-- an edge to another cluster is one step over its border, and that one need not be loaded for this
+							if floor(v / 4096) == k then
+								atX[v], atY[v] = nodeXY(st, v)
+							else
+								atX[v], atY[v] = atX[u], atY[u]
+							end
+						end
 						relax(v, dist[u] + choice * factor, real[u] + yards)
 					end
 				end
 			end
 		end
+		open = false
 		if job then
 			nearer()
 		end

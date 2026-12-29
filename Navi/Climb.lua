@@ -348,6 +348,41 @@ local function Along(line)
 	return along
 end
 
+-- A line is followed again after each change to it, and most of it is as it was: what was found along a straight piece
+-- is kept, by its ends and what they stood on at its start. An entry has the ends, the state before and after, and
+-- { t, f } for every point looked at and { t, what } for every one with something wrong.
+local STATE = { "f", "over", "lost", "own", "plain", "fallen" }
+local pieces, piecesKept, piecesOf = {}, 0, nil
+local PIECES = 1024
+
+local function Piece(st, a, b, state, last)
+	local floors = NaviPathData.floors
+	if piecesOf ~= floors then pieces, piecesKept, piecesOf = {}, 0, floors end
+	local az, bz = a.z or a.ground or false, b.z or b.ground or false
+	local key = a.x * 3 + b.x * 7 + a.y * 11 + b.y * 13 + (state.f or 0)
+	local piece = pieces[key]
+	if piece and piece.map == st.map and piece.ax == a.x and piece.ay == a.y and piece.az == az and piece.bx == b.x
+		and piece.by == b.y and piece.bz == bz and piece.last == last then
+		local same = true
+		for i, name in ipairs(STATE) do same = same and piece.before[i] == (state[name] or false) end
+		if same then
+			for i, name in ipairs(STATE) do state[name] = piece.after[i] or nil end
+			return piece
+		end
+	end
+	piece = { map = st.map, ax = a.x, ay = a.y, az = az, bx = b.x, by = b.y, bz = bz, last = last,
+		before = {}, after = {}, ts = {}, fs = {}, badT = {}, bad = {} }
+	for i, name in ipairs(STATE) do piece.before[i] = state[name] or false end
+	local ts, fs, badT, bad = piece.ts, piece.fs, piece.badT, piece.bad
+	Follow(st, a, b, state, function(t, f) ts[#ts + 1], fs[#fs + 1] = t, f or false end,
+		function(t, what) badT[#badT + 1], bad[#bad + 1] = t, what end, last)
+	for i, name in ipairs(STATE) do piece.after[i] = state[name] or false end
+	if piecesKept >= PIECES then pieces, piecesKept = {}, 0 end
+	if not pieces[key] then piecesKept = piecesKept + 1 end
+	pieces[key] = piece
+	return piece
+end
+
 -- Every place where something is wrong with a line, as { d, what }: yards along it, and which of the above;
 -- and what they stand on at the points looked at, as { d, height }.
 function Climb.Check(st, line)
@@ -370,8 +405,10 @@ function Climb.Check(st, line)
 		if a.jump then
 			state.f = nil
 		elseif long > 0.01 then
-			Follow(st, a, b, state, function(t, f) feet[#feet + 1] = { base + long * t, f } end,
-				function(t, what) troubles[#troubles + 1] = { base + long * t, what } end, i == #line)
+			local piece = Piece(st, a, b, state, i == #line)
+			for j, t in ipairs(piece.ts) do feet[#feet + 1] = { base + long * t, piece.fs[j] or nil } end
+			for j, t in ipairs(piece.badT) do troubles[#troubles + 1] = { base + long * t, piece.bad[j] } end
+			pause()
 		end
 	end
 	return troubles, feet, along
@@ -420,15 +457,38 @@ end
 local NEAR = 8 -- yards beside the line that are as good as on it; twice as far costs a yard more a yard
 local SURE = 0.8 -- yards: a surface that near a height is the nearest, as surfaces are at least ROOM (Floors.lua) apart
 
--- Terrain.Floor from height f at a point of the grid of half points, asked once for every surface.
+-- Whether there are no floors about a spot, at any height.
+local function Bare(map, x, y)
+	local i, j = floor((ORIGIN - x) / FINE), floor((ORIGIN - y) / FINE)
+	for a = i, i + 1 do
+		for b = j, j + 1 do
+			local block = Terrain.Surfaces(map, floor(a / 32), floor(b / 32))
+			if block and block[a % 32 * 32 + b % 32 + 1] then return false end
+		end
+	end
+	return true
+end
+
+-- Terrain.Floor from height f at a point of the grid of half points, asked once for every surface. Of a point without
+-- floors the ground is all there is to know: its height, or false, with false for a second surface.
 local function Floor(map, heights, i, j, f)
 	heights = Row(heights, i)
 	local key = j * 4
-	for slot = key, key + 2, 2 do
-		local h = heights[slot]
-		if h and abs(h - f) <= SURE then return h, heights[slot + 1] end
+	local first, second = heights[key], heights[key + 2]
+	if second == false then
+		if first and first - f <= STAIR then return first, false end
+		return
 	end
-	local h, _, own = Terrain.Floor(map, (i + 1) * FINE / 2, (j + 1) * FINE / 2, f, STAIR)
+	if first and abs(first - f) <= SURE then return first, heights[key + 1] end
+	if second and abs(second - f) <= SURE then return second, heights[key + 3] end
+	local x, y = (i + 1) * FINE / 2, (j + 1) * FINE / 2
+	if not first and Bare(map, x, y) then
+		first = Terrain.Height(map, x, y) or false
+		heights[key], heights[key + 2] = first, false
+		if first and first - f <= STAIR then return first, false end
+		return
+	end
+	local h, _, own = Terrain.Floor(map, x, y, f, STAIR)
 	if h then
 		local slot = heights[key] and key + 2 or key
 		heights[slot], heights[slot + 1] = h, own
@@ -438,7 +498,7 @@ end
 
 -- The way on foot from one place to another, both { x, y, z }, inside a box: points a yard apart, or nil. It
 -- keeps near the points first to last of the line, which may be on a road.
-local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last)
+local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last, most)
 	local slopes, walkables, rails, heights = known.slopes, known.walkables, known.rails, known.heights
 	local map = st.map
 	local I, J = floor(lowX / FINE), floor(lowY / FINE)
@@ -484,27 +544,38 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 		if not done[u] then
 			done[u] = true
 			n = n + 1
+			if n > most then break end
 			if n % 4 == 0 then pause() end
-			local i, j, f = floor(q / down), q % down, high[u]
+			local i, j, f, sofar = floor(q / down), q % down, high[u], cost[u]
 			for d = 0, 7 do
 				local a, b = i + DX[d], j + DY[d]
 				if a >= 0 and b >= 0 and a < across and b < down then
-					local x, y = At(a, b)
-					local length = (d < 4 and 1 or 1.41422) * FINE
-					local h, own = Floor(map, heights, (I + a) * 2, (J + b) * 2, f)
-					local v = h and State(a * down + b, h)
+					local row, key, h, own = heights[(I + a) * 2], (J + b) * 8, nil, false
+					-- most is ground looked at before, with no floors
+					if row and row[key + 2] == false then
+						h = row[key]
+						if not h or h - f > STAIR then h = nil end
+					else
+						h, own = Floor(map, heights, (I + a) * 2, (J + b) * 2, f)
+					end
+					local at = a * down + b
+					local v = h and at * 64 + floor(h / 3) % 64
 					if h and not done[v] and h - f > -3 then
+						local x, y = (I + a + 0.5) * FINE, (J + b + 0.5) * FINE
+						local length = d < 4 and FINE or 1.41422 * FINE
 						local rise = h - f
-						local ground = Row(slopes, I + a)[J + b]
+						local steepness = slopes[I + a] or Row(slopes, I + a)
+						local ground = steepness[J + b]
 						if not own and not ground then
 							ground = Slope(map, x, y, h)
-							slopes[I + a][J + b] = ground
+							steepness[J + b] = ground
 						end
 						local id = (J + b) * 64 + floor(h / 3) % 64
-						local walkable = Row(walkables, I + a)[id]
+						local footing = walkables[I + a] or Row(walkables, I + a)
+						local walkable = footing[id]
 						if walkable == nil then
 							walkable = Walkable(st, x, y, h, own)
-							walkables[I + a][id] = walkable
+							footing[id] = walkable
 						end
 						if walkable and d >= 4 and rise <= 0.9 then
 							-- the edge of a stair may lie between the two
@@ -535,7 +606,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 							else
 								more = more + length * (rise > STEEP * length and 5 or ground > STEEP and 1 or ground > 0.5 and 0.3 or 0)
 							end
-							local c = cost[u] + length * (1 + Aside(a * down + b, x, y)) + more
+							local c = sofar + length * (1 + (aside[at] or Aside(at, x, y))) + more
 							if not cost[v] or c < cost[v] then
 								cost[v], parent[v], high[v] = c, u, h
 								Push(heap, c + sqrt((a - ti) ^ 2 + (b - tj) ^ 2) * FINE, v)
@@ -767,7 +838,18 @@ function Climb.Middle(st, line)
 end
 
 -- a way pulled straight where that is as easy
-local function Pulled(st, way)
+local function Pulled(st, way, rails)
+	-- whether there is a rail, by the point of the grid nearest: one straight after another crosses the same ground
+	local function Rail(x, y, h)
+		local i, j = floor(x / FINE), floor(y / FINE)
+		local row, id = Row(rails, i), j * 64 + floor(h / 3) % 64
+		local rail = row[id]
+		if rail == nil then
+			rail = Ridge(st.map, (i + 0.5) * FINE, (j + 0.5) * FINE, h)
+			row[id] = rail
+		end
+		return rail
+	end
 	local out, i = { way[1] }, 1
 	while i < #way do
 		local j, misses, far = i + 1, 0, i + 1
@@ -780,7 +862,7 @@ local function Pulled(st, way)
 				local x, y = a.x + (b.x - a.x) * s / n, a.y + (b.y - a.y) * s / n
 				local h, no, steep, own = Foot(st.map, x, y, f, long / n, 2)
 				if not h or no or steep or h < f - 1.6 or h - f > 1.25 * long / n + 0.35 or not Walkable(st, x, y, h, false)
-					or own and Ridge(st.map, x, y, h) then
+					or own and Rail(x, y, h) then
 					clear = false
 					break
 				end
@@ -818,16 +900,61 @@ local function Eased(st, way)
 	return way
 end
 
+-- What was found from one place to another, known.ways: by what the search goes by, the ends, how far it may go and the
+-- line it keeps to. Found gives the way, its weight and whether it was looked for; Keep what is to be told next time.
+local function Copied(way)
+	local copy = {}
+	for i, point in ipairs(way) do
+		local own = {}
+		for key, value in pairs(point) do own[key] = value end
+		copy[i] = own
+	end
+	return copy
+end
+
+local function Found(known, line, first, last, ...)
+	local ways, asked, n = known.ways or {}, { ... }, select("#", ...)
+	known.ways = ways
+	for i = first - 1, last do
+		asked[n + 1], asked[n + 2] = line[i].x, line[i].y
+		n = n + 2
+	end
+	local key = 0
+	for i = 1, n do key = (key * 3 + asked[i]) % 1048576 end
+	for _, one in ipairs(ways[key] or {}) do
+		local same = #one.asked == n
+		for i = 1, same and n or 0 do
+			if one.asked[i] ~= asked[i] then
+				same = false
+				break
+			end
+		end
+		if same then return one.way and Copied(one.way), one.weight, true end
+	end
+	ways[key] = ways[key] or {}
+	known.asking = { asked = asked }
+	table.insert(ways[key], known.asking)
+end
+
+local function Keep(known, way, weight)
+	known.asking.way, known.asking.weight, known.asking = way and Copied(way), weight, nil
+end
+
 local SHORT = 40 -- yards a line may end before a goal nobody gets up to
 local REST = 12 -- yards from a place to where it is known what they stand on
 local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that are drawn again
+-- points looked at for each of those: where there is a way it hardly ever takes more, and where there is none it would be
+-- all the ground about
+local MANY = { 4000, 2000, 3000, 4100, 6000 }
+local ABOUT_STUCK = 60 -- yards
 Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
 
 -- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
 -- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
 -- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next, and, in
 -- lost, the places where nothing better was found in this walk. known.hazards says what the search pays for hostile towns.
-function Climb.Mend(st, line, stand, known)
+-- With about, a list of places, only what is wrong near those is mended.
+function Climb.Mend(st, line, stand, known, about)
 	if not Climb.Has(st.map) then return line, {} end
 	local stuck = {}
 	known.slopes, known.walkables, known.rails = known.slopes or {}, known.walkables or {}, known.rails or {}
@@ -884,7 +1011,11 @@ function Climb.Mend(st, line, stand, known)
 		local group, mended = groups[g], false
 		local x, y = spot(group.from)
 		local lost = floor(x) * 65536 + floor(y) -- nothing better was found there before
-		if group.weight > MOST and not known.lost[lost] then
+		local asked = not about
+		for _, place in ipairs(about or {}) do
+			asked = asked or (place.x - x) ^ 2 + (place.y - y) ^ 2 < ABOUT_STUCK ^ 2
+		end
+		if group.weight > MOST and asked and not known.lost[lost] then
 			-- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once, and any
 			-- where two wider ones were no better
 			local best, vain = nil, 0
@@ -904,11 +1035,18 @@ function Climb.Mend(st, line, stand, known)
 					for i = ai - 1, bi - 1 do jumps = jumps or line[i].jump end
 					if jumps then break end
 					local room = reach * 0.8 + 4
-					local way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
-						lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi)
+					-- the next try at the walk, and its centred line, have most of the same bad places to go round
+					local way, weight, asked = Found(known, line, ai, bi, ax, ay, a[2], bx, by, b[2], reach)
+					if not asked then
+						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
+							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi, MANY[n])
+						if way then
+							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way, known.rails))
+							weight = Weigh((Climb.Check(st, way)))
+						end
+						Keep(known, way, weight)
+					end
 					if way then
-						way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
-						local weight = Weigh((Climb.Check(st, way)))
 						if not best or weight < best[4] * 0.7 then
 							best, vain = { way, a[1], b[1], weight }, 0
 						else
@@ -934,7 +1072,7 @@ function Climb.Mend(st, line, stand, known)
 			end
 			known.lost[lost] = not mended or nil
 		end
-		if group.bad and not mended then
+		if group.bad and asked and not mended then
 			local at = foot(group.from, false)
 			stuck[#stuck + 1] = { x = x, y = y, z = at and at[2],
 				atEnd = group.to < ENDS or group.from > along[#line] - ENDS }
@@ -1023,6 +1161,7 @@ local BIG = 1048576
 -- cells of the walk before and after a step nobody can take that are walked another way; the wide one, which takes a while,
 -- only until it finds nothing once
 local WINDOWS = { 30, 80 }
+local CELLS = { 1e9, 8000 } -- cells looked at for each, more than there was ever a way in
 local CUT = 16 -- cells: a piece off the road no longer than this, between two on it, is looked at again
 local TRIES = 1500 -- cells looked at for that before it is left
 
@@ -1130,7 +1269,7 @@ function Climb.Around(st, P, price, road, kept)
 		local at, found = clusters[first - 1] * BIG + nodes[first - 1], false
 		for w = 1, wide and 2 or 1 do
 			local window = WINDOWS[w]
-			found = Replace(max(1, first - window), min(#clusters, first + window), floor(window * 0.6) + 10, 1e9)
+			found = Replace(max(1, first - window), min(#clusters, first + window), floor(window * 0.6) + 10, CELLS[w])
 			if found then break end
 			wide = w == 1
 			kept.narrow = not wide or nil

@@ -62,10 +62,16 @@ local function Unpack(raw, at)
 	return chunk
 end
 
+-- one look after another is in the same chunk
+local lastData, lastId, lastChunk
 local function Chunk(data, map, row, column)
 	local id = (map * 2048 + row) * 2048 + column
+	if id == lastId and data == lastData then return lastChunk end
 	local chunk = chunks.get(id)
-	if chunk ~= nil then return chunk end
+	if chunk ~= nil then
+		lastData, lastId, lastChunk = data, id, chunk
+		return chunk
+	end
 	local raw = Block(data, map, floor(row / 4) * 256 + floor(column / 4))
 	chunk = false
 	if raw then
@@ -82,12 +88,14 @@ end
 local function At(data, map, i, j, near, top)
 	local chunk = Chunk(data, map, floor(i / 32), floor(j / 32))
 	if not chunk then return end
-	local p, best, least = (i % 32) * 32 + j % 32 + 1, nil, huge
-	for layer = 0, chunk.n - 1 do
-		local h = chunk[p + layer * LAYER]
-		if not h or h > top then break end
-		local off = abs(h - near)
-		if off < least then best, least = h, off end
+	local p = (i % 32) * 32 + j % 32 + 1
+	local best = chunk[p]
+	if not best or best > top then return end
+	-- the floors of a point go up, so once one is further off the rest are too
+	for q = p + LAYER, p + (chunk.n - 1) * LAYER, LAYER do
+		local h = chunk[q]
+		if not h or h > top or abs(h - near) >= abs(best - near) then break end
+		best = h
 	end
 	return best
 end
@@ -124,7 +132,9 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 	local ri, rj = south < 0.5 and 0 or 1, east < 0.5 and 0 or 1
 	local ref = At(data, map, i + ri, j + rj, near / STEP, top / STEP)
 	local height
-	if not (ref or rough) then
+	-- most ground has no floors anywhere near
+	local bare = not ref and i % 32 < 31 and j % 32 < 31 and not Chunk(data, map, floor(i / 32), floor(j / 32))
+	if not (ref or rough or bare) then
 		local one = At(data, map, i + 1 - ri, j + rj, near / STEP, top / STEP)
 		local two = At(data, map, i + ri, j + 1 - rj, near / STEP, top / STEP)
 		local three = At(data, map, i + 1 - ri, j + 1 - rj, near / STEP, top / STEP)
