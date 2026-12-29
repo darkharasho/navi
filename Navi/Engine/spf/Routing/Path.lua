@@ -2785,10 +2785,14 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 			over(open, unwalled(real[open], true))
 		end
 		-- down the heap, and no further where the yards alone are more than the least so far
-		local waiting, size = { 1 }, 1
+		local waiting, size, looked = { 1 }, 1, 0
 		while size > 0 do
 			local n = waiting[size]
 			size = size - 1
+			looked = looked + 1
+			if looked % 64 == 0 then
+				slice() -- a frontier has thousands, and a plan asks for many targets; the search itself waits meanwhile
+			end
 			if n <= yardSize and yardKeys[n] < least then
 				local id = yardValues[n]
 				if not closed[id] then

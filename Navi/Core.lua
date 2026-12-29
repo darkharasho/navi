@@ -203,11 +203,31 @@ local function Watch(s, dt, off)
 	end
 end
 
+local SLOW = 5 -- ms of planning in a frame that are more than there should be
+local held, was = 0, nil -- MB of memory, and the path, at the last frame
+local since = 0 -- frames since the longest one: what it planned is drawn in the next
 local function Measure(s, usable, drawing)
 	local planning = Engine.PlanningTime()
 	local spent = planning - planned
 	planned = planning
+	local piece, kind = Engine.LongestPiece()
+	local memory = collectgarbage("count") / 1024
+	local freed = held - memory
+	held = memory
+	local moved = s.path ~= was
+	was = s.path
 	if not report then return end
+	-- what the longest frame was: one piece that did not pause, or the collector, which gives memory back
+	if spent > SLOW and spent > report.planMs then
+		local map, x, y = Engine.Position()
+		report.slow = ("piece %.1f %s, freed %.1f of %.0f MB, after %.0f s, at %s %.0f %.0f"):format(piece, kind or "?", freed,
+			memory + freed, GetTime() - began, tostring(map), x or 0, y or 0)
+		since = 0
+	end
+	since = since + 1
+	if moved and report.slow and since <= 3 and not report.slow:find("changed", 1, true) then
+		report.slow = report.slow .. ", the line changed"
+	end
 	report.planMs = math.max(report.planMs, Round(spent, 2))
 	report.drawMs = math.max(report.drawMs, Round(drawing, 2))
 	if ToBody() then report.marker = Camera.Marker() end

@@ -83,6 +83,9 @@ local PROBE_SHARE = 3 -- times as long as the shared searches that later probes 
          """\t\tslices, lastRevision = 0, revision
 \t\tbounds(startBatch)
 \t\tbounds(goalBatch)
+\t\tif stale() then
+\t\t\treturn
+\t\tend
 \t\tstartCosts, goalCosts = walks(startBatch), walks(goalBatch)
 """),
         ("""\t\tlocal planned = previewed and preview or best()
@@ -327,6 +330,30 @@ local function RefreshCosts(forced, replace, setting)
 """,
          """\t\t\tRefreshCosts(true, replace, changed)
 \t\t\treturn true
+"""),
+    ),
+    "Routing/PathJobs.lua": (
+        ("""Path.work = { frames = 0, cpu = 0 }
+""",
+         """Path.work = { frames = 0, cpu = 0, longest = 0 }
+"""),
+        ("""\t\tjob.frames = job.frames + 1
+\t\tjob.cpu = job.cpu + clock() - t0
+""",
+         """\t\tjob.frames = job.frames + 1
+\t\tlocal took = clock() - t0
+\t\tjob.cpu = job.cpu + took
+\t\t-- the longest turn a job took, for Core.lua's report
+\t\tif took > Path.work.longest then
+\t\t\tPath.work.longest = took
+\t\t\tPath.work.kind = job.notify and "answer"
+\t\t\t\tor job.plain and "plan"
+\t\t\t\tor job.decode and "decode"
+\t\t\t\tor job.targets and "walks"
+\t\t\t\tor job.costOnly and "cost"
+\t\t\t\tor job.coarse and "sketch"
+\t\t\t\tor "line"
+\t\tend
 """),
     ),
     "Routing/Planner.lua": (
@@ -2328,10 +2355,14 @@ local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
 \t\t\tover(open, unwalled(real[open], true))
 \t\tend
 \t\t-- down the heap, and no further where the yards alone are more than the least so far
-\t\tlocal waiting, size = { 1 }, 1
+\t\tlocal waiting, size, looked = { 1 }, 1, 0
 \t\twhile size > 0 do
 \t\t\tlocal n = waiting[size]
 \t\t\tsize = size - 1
+\t\t\tlooked = looked + 1
+\t\t\tif looked % 64 == 0 then
+\t\t\t\tslice() -- a frontier has thousands, and a plan asks for many targets; the search itself waits meanwhile
+\t\t\tend
 \t\t\tif n <= yardSize and yardKeys[n] < least then
 \t\t\t\tlocal id = yardValues[n]
 \t\t\t\tif not closed[id] then

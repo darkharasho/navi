@@ -77,3 +77,37 @@ do
 	print(string.format("planning: Marshal's Refuge to Thalanaar: longest frame %.1f ms", best))
 	check(best < 4, "a frame of " .. best .. " ms")
 end
+
+-- Nothing is worked out for long without a pause: with next to no budget a frame is one such piece. Judging the walks
+-- not yet measured, on a search that has spread wide, once took 9 ms here in one.
+do
+	local best, what = math.huge, nil
+	for _ = 1, 2 do
+		local client, Engine, ns = start(true)
+		client.step(5)
+		local p = client.player
+		p.map, p.x, p.y = 0, -4840, -1100
+		Engine.Go({ map = 0, x = -14300, y = 520 })
+		client.step(1)
+		ns.Path.budget = 0.3
+		Engine.LongestPiece()
+		local longest, kind, settled = 0, nil, false
+		collectgarbage("stop") -- its own pauses are not planning
+		for frame = 1, 30000 do
+			client.step(1)
+			local took, doing = Engine.LongestPiece()
+			if took > longest then longest, kind = took, doing end
+			if frame % 1000 == 0 then
+				collectgarbage("collect")
+				collectgarbage("stop")
+			end
+			settled = frame > 120 and Engine.Plan() and not Engine.Status() and not ns.JourneyStatus()
+			if settled then break end
+		end
+		collectgarbage("restart")
+		check(settled, "still planning")
+		if longest < best then best, what = longest, kind end
+	end
+	print(string.format("planning: Ironforge to Booty Bay: %.1f ms at most without a pause (%s)", best, what))
+	check(best < 4, best .. " ms without a pause")
+end

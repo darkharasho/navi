@@ -24,7 +24,7 @@ local start, scratch, Spare = Search.start, Search.scratch, Search.Spare
 local NO_ROUTE_SHARE, NO_ROUTE_MOST, NO_ROUTE_EASY = 1 / 3, 12, 1000
 local ROUTE_BUDGET = Path.budget
 -- Path work so far, for the report's journey timings: frames that ran a slice, and their milliseconds.
-Path.work = { frames = 0, cpu = 0 }
+Path.work = { frames = 0, cpu = 0, longest = 0 }
 -- Path.work.cpu when the queue last emptied or a route was last followed: the first route's search counts from here.
 local waitingSince = 0
 local function budget()
@@ -153,7 +153,19 @@ pump = function()
 		end
 		job.expansions = Expansions()
 		job.frames = job.frames + 1
-		job.cpu = job.cpu + clock() - t0
+		local took = clock() - t0
+		job.cpu = job.cpu + took
+		-- the longest turn a job took, for Core.lua's report
+		if took > Path.work.longest then
+			Path.work.longest = took
+			Path.work.kind = job.notify and "answer"
+				or job.plain and "plan"
+				or job.decode and "decode"
+				or job.targets and "walks"
+				or job.costOnly and "cost"
+				or job.coarse and "sketch"
+				or "line"
+		end
 		Deadline(math.huge)
 		if job.cancelled then
 			-- Cancelled from inside its own resume (a plan's answer that replaced its journey): nothing more runs.
