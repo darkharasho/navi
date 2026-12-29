@@ -694,6 +694,7 @@ local function Middled(st, points, apart, about)
 			if h and (own or not off[i]) and abs(h - p.z) <= 2.5 then p = { map = map, x = qx, y = qy, z = h, was = p.was or p } end
 		end
 		out[i] = p
+		pause()
 	end
 	return out
 end
@@ -731,6 +732,7 @@ local function Needed(points)
 			end
 		end
 		from = to
+		pause()
 	end
 	return new
 end
@@ -750,6 +752,7 @@ local function Sampled(line)
 					z = az and bz and az + (bz - az) * t, extra = true }
 			end
 		end
+		pause()
 	end
 	return points
 end
@@ -765,6 +768,7 @@ local function Evened(points, times)
 			else
 				even[i] = p
 			end
+			if i % 32 == 0 then pause() end
 		end
 		points = even
 	end

@@ -47,6 +47,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     fewest yards a walk to each can still have, from the way over its frontier.
   - `Journey/JourneySearch.lua`: that bound is used for the walks a plan waits for. Single walks are searched beside the
     shared searches for up to 3 times as long as those have taken, and dropped once their journey can no longer win.
+  - `Routing/PathJobs.lua`: the longest turn a job took is noted, for Navi's own report.
   - `Routing/Planner.lua`: the search for a ride that is shorter than a long walk gives up after 4,000 arrivals, or
     1,000 where only a first way is asked for.
 - The line on show stays where it is (2026-12-28), in `Journey/JourneySearch.lua`. Upstream plans a trip again every 5 s,

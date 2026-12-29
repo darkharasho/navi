@@ -1220,6 +1220,9 @@ local function RefreshCosts(forced, replace, setting)
 		slices, lastRevision = 0, revision
 		bounds(startBatch)
 		bounds(goalBatch)
+		if stale() then
+			return
+		end
 		startCosts, goalCosts = walks(startBatch), walks(goalBatch)
 		local goalError = goalBatch.reason
 		-- Why an endpoint has no walk at all, a failed search first. A missing map is not one: its walks are estimated.

@@ -584,6 +584,14 @@ function Engine.PlanningTime()
 	return ns.Path.work.cpu
 end
 
+-- the longest a piece of planning took without a pause since this was last asked, and what it was
+function Engine.LongestPiece()
+	local work = ns.Path.work
+	local took, kind = work.longest, work.kind
+	work.longest, work.kind = 0, nil
+	return took, kind
+end
+
 function Engine.MapPoint(uiMapID, x, y)
 	local map, position = C_Map.GetWorldPosFromMapPos(uiMapID, CreateVector2D(x, y))
 	if not (Usable(map) and Usable(position)) then return end
