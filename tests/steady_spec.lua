@@ -136,6 +136,7 @@ for _, lost in ipairs(LOST) do
 				p.x, p.y = p.x + (spot[1] - p.x) * 0.1, p.y + (spot[2] - p.y) * 0.1
 				client.step(1)
 			end
+			client.step(240) -- off the line now, so that it may be planned again from here: that is not the jump's doing
 			local before = Navi.Line.feet
 			for i = -20, 300 do
 				Navi.Camera.Update = i >= lost.from and i <= lost.to and function() return false end or Update

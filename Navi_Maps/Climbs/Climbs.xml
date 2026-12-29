@@ -1,0 +1,8 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<Script file="Climbs0_01.lua"/>
+	<Script file="Climbs0_02.lua"/>
+	<Script file="Climbs0_03.lua"/>
+	<Script file="Climbs1_01.lua"/>
+	<Script file="Climbs1_02.lua"/>
+	<Script file="Climbs1_03.lua"/>
+</Ui>

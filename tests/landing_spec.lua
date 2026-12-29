@@ -319,7 +319,8 @@ local function sailToStormwind()
 end
 
 local function onPier(when, floor)
-	close(snap().path[1].z, PIER, 1, when .. ", first point:")
+	-- the height of the floor itself; the walking map, which has 6 for all of it, is a yard and a half off on the landing
+	close(snap().path[1].z, floor or PIER, 1, when .. ", first point:")
 	for _, p in ipairs(snap().path) do assert(not p.z or p.z > 0, when .. ": swims at " .. p.x .. "," .. p.y) end
 	close(Navi.Line.feet, floor or PIER, 1, when .. ", line feet:")
 end

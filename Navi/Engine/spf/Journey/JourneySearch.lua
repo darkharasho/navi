@@ -568,30 +568,12 @@ local function Commit(planned)
 		Walks.Drop(followed)
 	end
 	followed = planned
-	Walks.Resume(planned)
 	local timing = Search.timing
 	if timing then
 		timing.last = Elapsed(timing)
 		timing.first = timing.first or timing.last
 	end
 	return publish(planned, "route")
-end
-
--- The road walk for a leg drawn without it has landed (JourneyWalks).
-function Search.Redraw(key, entry, keyOf)
-	local redrawn = false
-	for _, planned in pairs({ followed, search and search.candidate, search and search.offer }) do
-		for _, leg in ipairs(planned.legs) do
-			if leg.mode == "walk" and leg.measured and keyOf(leg.from, leg.to) == key then
-				leg.walkPoints, leg.walkCost = entry.points, entry.cost
-				leg.wet, leg.hazardNotes = entry.points.wet, entry.notes
-				redrawn = redrawn or planned == followed
-			end
-		end
-	end
-	if redrawn then
-		publish(followed, "walks")
-	end
 end
 
 -- A proved journey keeps exact endpoint vectors and their lower bounds, never suspended search stacks.
@@ -690,7 +672,6 @@ FinishSearch = function()
 	search = nil
 	ReleaseCosts()
 	if keep then
-		Walks.Resume(followed)
 		followed.provisional = nil
 		if same then
 			followed.unknownFlight, followed.unknownFlightMaps = planned.unknownFlight, planned.unknownFlightMaps

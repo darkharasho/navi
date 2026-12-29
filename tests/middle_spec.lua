@@ -32,8 +32,7 @@ local function walk(map, from, to)
 	for frame = 1, 7200 do
 		client.step(1)
 		local plan = Engine.Plan()
-		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus()
-			and not ns.JourneySearch.Walks.Upgrading() then
+		if frame > 120 and plan and not plan.provisional and not Engine.Status() and not ns.JourneyStatus() then
 			assert(#Engine.errors == 0, Engine.errors[1])
 			for _, leg in ipairs(plan.legs) do
 				if leg.mode == "walk" then return leg.walkPoints end
@@ -112,16 +111,17 @@ local function along(points)
 	return out
 end
 
--- Distances from the middle of the real deck where the line is on one, the samples beside it, those outside every
--- walkable cell, and zigzags.
+-- Distances from the middle of the real deck where the line is on one, the samples beside it, those off the decks
+-- and outside every walkable cell, and zigzags.
 local function measure(map, points)
 	local off, beside, outside = {}, 0, 0
 	local line = along(points)
 	for i = 8, #line - 8 do
 		local p = line[i]
-		-- in water, or nowhere the maps have floor within a step of the line's height
-		if not floor(map, p.x, p.y, p.z) then outside = outside + 1 end
+		-- in water, or nowhere the maps have floor within a step of the line's height; the walking map leaves out parts of
+		-- the real decks
 		local h, deck = real(map, p.x, p.y, p.z)
+		if not deck and not floor(map, p.x, p.y, p.z) then outside = outside + 1 end
 		if not h then
 			beside = beside + 1
 		elseif deck then
@@ -153,22 +153,20 @@ end
 -- What each walk was measured at, in yards from the middle of the real deck and samples beside it, held so that it does not
 -- get worse. The brief asks for a median under 1.5 yd, 95% under 3 yd, none beside the deck and a zigzag at most every 200 yd.
 local HELD = {
-	["Auberdine pier, out"] = { high = 4.75, beside = 1 },
-	["Auberdine pier, back"] = { high = 4, beside = 3 },
-	["Auberdine far pier, out"] = { high = 3.5, beside = 1 },
-	["Auberdine far pier, back"] = { high = 4.75, beside = 1 },
-	["Menethil south pier, out"] = { high = 10.25 },
-	["Menethil south pier, back"] = { high = 10.25, beside = 1 },
-	["Menethil north pier, out"] = { median = 5, high = 12.25, beside = 15, zigzags = 2 },
-	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 14, zigzags = 1 },
-	["Theramore pier, back"] = { median = 2.5, high = 4.5 },
-	["Ratchet pier, back"] = { high = 3.75 },
-	["Stormwind causeway, out"] = { median = 3.25, high = 11.75, beside = 7, zigzags = 4 },
-	["Stormwind causeway, back"] = { median = 3.25, high = 9.75, beside = 7, zigzags = 2 },
-	["Darnassus bridge, out"] = { median = 3, high = 7.25, beside = 2 },
-	["Darnassus bridge, back"] = { median = 3.5, high = 7.75 },
-	["bridge at 68, 322, out"] = { median = 4.25, high = 10.25, beside = 11, zigzags = 3 },
-	["bridge at 68, 322, back"] = { median = 2.5, high = 11, beside = 14 },
+	-- Tighter than before the middle was looked for on the real decks, but for the wide squares at the far ends, where a
+	-- line turns round a corner: at Stormwind the one behind the gate (95% was 11.75 and 9.75), on the bridge at 68, 322 a
+	-- platform 30 yards across (was 11); and the causeway's median, out, was 3.25: the middle of its 34 yards takes 39
+	-- degrees more turning than keeping to one side.
+	["Menethil south pier, out"] = { high = 8.75 },
+	["Menethil south pier, back"] = { high = 9 },
+	["Menethil north pier, out"] = { median = 1.75, high = 11, zigzags = 1 },
+	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 2, zigzags = 1 },
+	["Stormwind causeway, out"] = { median = 3.5, high = 13, beside = 1, zigzags = 3 },
+	["Stormwind causeway, back"] = { median = 3, high = 13, beside = 1 },
+	["Darnassus bridge, out"] = { high = 3.5 },
+	["Darnassus bridge, back"] = { high = 7.5 },
+	["bridge at 68, 322, out"] = { high = 8.25, beside = 1 },
+	["bridge at 68, 322, back"] = { high = 12.5 },
 }
 
 local WALKS = {

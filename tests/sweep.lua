@@ -89,7 +89,12 @@ local function floorKind(st, x, y, z)
 		node = node == cell and at[-(cell + 1)] or node + 1
 		if node and at[node + 1] ~= cell then node = nil end
 	end
-	return found
+	if found then return found end
+	-- the line lies on the real floors where it was drawn over the ground, and a cell here has one height for 8 yards, in
+	-- steps of 2: as in middle_spec it may be 4 yards out, as under the arch of the bridge at Lakeshire
+	local h, known = Navi.Terrain.Floor(st.map, x, y, z, 4)
+	-- where a floor may be missing from the models, nothing is known against the line
+	return h and (not known or math.abs(h - z) <= 4) and "dry" or nil
 end
 
 -- yards of the line over water, and at heights the maps have no floor at
@@ -141,6 +146,15 @@ local function toEdge(st, x, y, z, nx, ny)
 	end
 end
 
+-- the same on a real deck, from the game's models, which the walking map has only by cells of 8 yards
+local function realEdge(st, x, y, z, nx, ny)
+	for d = 0.5, 34, 0.5 do
+		local h, _, own = Navi.Terrain.Floor(st.map, x + nx * d, y + ny * d, z, 1)
+		if not own or z - h > 1 then return d - 0.25 end
+		z = h
+	end
+end
+
 -- yards of the line within 6 yards of the edge of a bridge or pier, and not near its middle
 local function edge(map, points)
 	local st = ns.PathGrid.State(map)
@@ -155,9 +169,12 @@ local function edge(map, points)
 			for s = 1, n do
 				local t = (s - 0.5) / n
 				local x, y = a.x + dx * t, a.y + dy * t
-				local h = surface(st, x, y, za + (zb - za) * t)
-				local left = h and toEdge(st, x, y, h, -dy / length, dx / length)
-				local right = left and toEdge(st, x, y, h, dy / length, -dx / length)
+				local z = za + (zb - za) * t
+				local h, _, own = Navi.Terrain.Floor(map, x, y, z, 2.5)
+				local reach = own and realEdge or toEdge
+				if not own then h = surface(st, x, y, z) end
+				local left = h and reach(st, x, y, h, -dy / length, dx / length)
+				local right = left and reach(st, x, y, h, dy / length, -dx / length)
 				if right and left + right <= 34 and math.min(left, right) < math.min(6, (left + right) / 2 - 1) then
 					yards = yards + length / n
 				end

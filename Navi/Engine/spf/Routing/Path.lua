@@ -29,14 +29,6 @@ local function expanded()
 	slice()
 end
 
--- The ratios contain both a preference cost and the real cost of the walk baked at basis. Their difference is the
--- off-road part times (basis - 1). Reweight that part only; ETA keeps the real ratio.
-local function roadChoice(choice, real, factor, basis)
-	if factor == basis then
-		return choice -- keep the existing default's arithmetic exactly
-	end
-	return real + (choice - real) * (factor - 1) / (basis - 1)
-end
 -- A water yard's cost in running yards on this map, and where it lies between the two costs every graph edge carries:
 -- 0 is walking on water, 1 the swim the map was baked with. The real edge never costs less than the line between those
 -- two, so the graph stays a lower bound of the grid it was cut from.
@@ -47,30 +39,32 @@ local function waterPrice(st, waterCost)
 	local swim = waterCost and math.min(waterCost, st.swim) or st.swim
 	return swim, st.swim > 1 and (swim - 1) / (st.swim - 1) or 0
 end
--- One baked walk's cost for choosing a route and its real yards, blended between walking on water and swimming.
-local function bakedWalk(ratios, at, swum, walked, blend, offroad, basis)
-	local choice = walked * roadChoice(ratios[at - 1], ratios[at], offroad, basis)
-	local real = walked * ratios[at]
-	return choice + (swum * roadChoice(ratios[at - 3], ratios[at - 2], offroad, basis) - choice) * blend,
-		real + (swum * ratios[at - 2] - real) * blend
+-- Real yards say how many steps nobody can take they go over: each adds WALLED to them. For the way of travel each counts
+-- as DELAY yards; a walk that is drawn has its own length.
+local WALLED, DELAY = 1000000, 200
+-- the yards, with what the steps take if counted is set, and the number of those
+local function unwalled(real, counted)
+	local walls = math.floor(real / WALLED)
+	return real - walls * (WALLED - (counted and DELAY or 0)), walls
 end
--- An edge's cost for choosing a route and its real yards: the walk the player's preference makes cheapest of the one
--- baked at the default, the one strong offers above it, and below it the edge itself, off the road all the way.
-local function edgeRoad(ratios, strong, edge, swum, walked, blend, offroad)
+
+-- An edge's cost for choosing a route and its real yards.
+local function edgeRoad(ratios, edge, swum, walked, blend)
 	local at = edge * 4
-	local choice, real = bakedWalk(ratios, at, swum, walked, blend, offroad, OFFROAD)
-	if strong and strong[at] then
-		local strongChoice, strongReal = bakedWalk(strong, at, swum, walked, blend, offroad, ROAD_MAX)
-		if strongChoice < choice then
-			return strongChoice, strongReal
-		end
-	elseif offroad < OFFROAD then
-		local yards = walked + (swum - walked) * blend
-		if yards * offroad < choice then
-			return yards * offroad, yards
-		end
+	local wet, dry, wetReal, dryReal = ratios[at - 3], ratios[at - 1], swum * ratios[at - 2], walked * ratios[at]
+	local wall = ns.Climb and ns.Climb.WALL or 0
+	-- below nothing is a number of steps nobody can take, over ground priced as rough
+	if wet < 0 then
+		wet, wetReal = swum * 4 - wet * wall, wetReal - wet * WALLED
+	else
+		wet = swum * wet
 	end
-	return choice, real
+	if dry < 0 then
+		dry, dryReal = walked * 4 - dry * wall, dryReal - dry * WALLED
+	else
+		dry = walked * dry
+	end
+	return dry + (wet - dry) * blend, dryReal + (wetReal - dryReal) * blend
 end
 -- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.
 -- No drop is as high as NO_FALL: such a link is a teleport.
@@ -195,7 +189,7 @@ local function factorOf(st, hz)
 	end
 end
 
-local opposite = Grid.OPPOSITE
+local opposite, DIRECTION = Grid.OPPOSITE, Grid.DIRECTION
 local outgoing, hasDirection = {}, {}
 for mask = 0, 255 do
 	local steps, directions = {}, {}
@@ -338,6 +332,7 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 	local links = st.links[k]
 	local room = st.fmt >= 4 and (links.clearance or links.clearanceWet or links.clearancePlanes)
 	local roadExtra = offroad - 1
+	local climb = ns.Climb and ns.Climb.Of(st.map, k)
 	tree.gen = tree.gen + 1
 	local gen = tree.gen
 	tree.k = k
@@ -390,6 +385,25 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 					factor[base] = f
 				end
 				choice = choice * f
+			end
+		end
+		if climb then
+			choice = choice * ns.Climb.Ground(climb, entered)
+			if length then
+				local a, b = u, v
+				if reverse then
+					a, b = v, u
+				end
+				local ca, cb = a < N and a or at[a + 1], b < N and b or at[b + 1]
+				local dy = cb % C - ca % C
+				local d = DIRECTION[((cb - ca - dy) / C + 1) * 3 + dy + 1]
+				if d then
+					local price = ns.Climb.Price(climb, a, b, d)
+					choice = choice + price
+					if price >= ns.Climb.WALL then
+						step = step + WALLED
+					end
+				end
 			end
 		end
 		if override and override > 0 then
@@ -721,7 +735,7 @@ end
 -- the cheapest: a street beside or over a canal is not walked from the canal bed. The player's measured height band
 -- (Band.lua) narrows those surfaces to the ones they can be standing on; a band that fits none of them is no
 -- measurement and every surface stays, exactly as a point with no band. Returns each surface's connection, the
--- entrance costs merged by minimum and, per entrance, the surface it came from. inbound returns the costs into the
+-- entrance costs merged by minimum (a surface the point is hardly on, ELSEWHERE dearer) and, per entrance, the surface it came from. inbound returns the costs into the
 -- point instead, which is what a goal needs, in the fifth to seventh places, and leaves the outbound ones empty: each
 -- caller walks a point one way, and on format 2 the other way is a second grid search. The surfaces themselves are
 -- returned too: a walk drawn or searched to a point ends on them, never on wherever the outbound rescue moved it.
@@ -747,12 +761,23 @@ local function connector(st, swim, k, node, point, roadsOn, hz)
 	return choice, real
 end
 
+local ELSEWHERE = 5000
 local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
 	local nodes = surfaces(st, k, node, point)
+	-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one: the
+	-- way goes there only where there is none to the right one.
+	local open = not point.z and #nodes > 1 and ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
+	local aside = {}
+	for _, n in ipairs(open and nodes or {}) do
+		aside[n] = math.abs(st.z[k][n + 1] - open) > 4
+	end
 	local ends, merged, mergedReal, via = {}, {}, {}, {}
 	for _, start in ipairs(nodes) do
 		local n, edges, reals, tree = connect(st, swim, k, start, roadsOn, hz, inbound)
 		local ownOffset, ownRealOffset = connector(st, swim, k, start, point, roadsOn, hz)
+		if aside[start] then
+			ownOffset = ownOffset + ELSEWHERE
+		end
 		-- A rescued walk starts or ends on the replacement surface itself. The old point has no walking connector
 		-- to that surface.
 		local offset, realOffset = 0, 0
@@ -900,16 +925,11 @@ local function Unhazarded(hz)
 		}
 	return hz.unhazarded
 end
--- How many times the plain walk's length a walk along roads may be.
-local ROAD_STRETCH = 1.6
 -- How far in yards a straight line may pass from a road point of the walk it replaces. A town's streets are narrow, and
 -- 8 yd from one is grass or a wall.
 local ROAD_TOLERANCE, TOWN_TOLERANCE = 8, 6
--- Yards between a road walk's ends under which its search is exact. Further apart it takes too long.
-local EXACT_UNDER = 600
-
 -- The town both places are in (ns.Towns, baked beside the road edges). Its stretch, if any, takes the place of
--- ROAD_STRETCH there.
+-- TOWN_STRETCH there.
 local function TownOf(map, from, to)
 	local function within(t, p)
 		return t[2] == map and p.x >= t[3] and p.x <= t[5] and p.y >= t[4] and p.y <= t[6]
@@ -922,42 +942,10 @@ local function TownOf(map, from, to)
 end
 
 -- What run asks while roads are preferred, in one table: a function may have no more than 60 upvalues.
-local Prefer = {}
-
--- How many times the least cost a yard the search guesses for the way still to go.
-function Prefer.eager(from, to)
-	return (to.x - from.x) ^ 2 + (to.y - from.y) ^ 2 < EXACT_UNDER ^ 2 and 1 or 2.5
-end
+local Prefer = { unwalled = unwalled }
 
 function Prefer.near(map, from, to)
 	return Grid.roadTolerance or TownOf(map, from, to) and TOWN_TOLERANCE or ROAD_TOLERANCE
-end
-
--- The edges between entrances known to drop, and what that adds to them. Which way an edge goes depends on the roads.
-function Prefer.falls(st, roadsOn)
-	st.falls = st.falls or { {}, {} }
-	return st.falls[roadsOn and 2 or 1]
-end
-
--- Whether the way from entrance a to b through these nodes of cluster k, last first, is newly found to drop.
-function Prefer.learn(st, roadsOn, a, b, k, nodes)
-	local falls = Prefer.falls(st, roadsOn)
-	if falls[a] and falls[a][b] then
-		return false
-	end
-	local z, price = st.z[k], 0
-	for i = 2, #nodes do
-		local fall = z[nodes[i] + 1] - z[nodes[i - 1] + 1]
-		if fall > FALL and fall < NO_FALL then
-			price = price + FALL_PRICE
-		end
-	end
-	if price == 0 then
-		return false
-	end
-	falls[a] = falls[a] or {}
-	falls[a][b] = price
-	return true
 end
 
 -- Whether the straight line from a to b passes closely every road point among path entries first..last.
@@ -1067,8 +1055,8 @@ local function arc(st, P, a, b, c, bend)
 end
 
 -- Rounds the drawn line's corners. A corner where that cannot be checked stays, marked sharp; one at a jump or under
--- cover is left alone.
-local function rounded(st, P, points)
+-- cover is left alone. With checked, no arc goes over ground that is worse to walk than the corner.
+local function rounded(st, P, points, checked)
 	local out = { points[1] }
 	local function add(point)
 		local last = out[#out]
@@ -1084,6 +1072,16 @@ local function rounded(st, P, points)
 		if math.abs(bend) > ROUND_JOINT then
 			if not (a.jump or b.jump or a.depth or b.depth or c.depth or a.depthCut or b.depthCut) then
 				line = arc(st, P, a, b, c, bend)
+				if line and checked then
+					local round = { out[#out] }
+					for j, point in ipairs(line) do
+						round[j + 1] = point
+					end
+					round[#round + 1] = c
+					if not ns.Climb.AsGood(st, { out[#out], b, c }, round) then
+						line = nil
+					end
+				end
 			end
 			b.sharp = not line or nil
 		end
@@ -1620,7 +1618,7 @@ local function astray(st, points, spots)
 			for j = 1, n do
 				local t = (j - 0.5) / n
 				local x, y, z = a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, az + (bz - az) * t
-				if not floorAt(st, x, y, z) then
+				if not floorAt(st, x, y, z) and not (ns.Climb and ns.Climb.Decked(st, x, y, z)) then
 					if floorAt(st, x, y, z, true) then
 						wet = wet + length / n
 					else
@@ -1630,7 +1628,7 @@ local function astray(st, points, spots)
 						spots[#spots + 1] = { x = x, y = y }
 					end
 				end
-				tick()
+				slice() -- each point asks for a floor or two
 			end
 		end
 	end
@@ -1654,7 +1652,12 @@ local function noWorse(st, old, new, spots)
 	if z <= zigzags and z + j <= zigzags + joints and w <= max(worst + SAME, TURNED) then
 		-- off the edge at last; a step in the maps' heights on the way may read as a few yards with no floor
 		local gain = brink(st, old) - brink(st, new)
-		if gain >= 2 * SPACING and newWet + newOff <= wet + off + min(4, gain / 10) then
+		local most = 4
+		if ns.Climb then
+			gain, most = max(gain, ns.Climb.Aside(st, old) - ns.Climb.Aside(st, new)), 3
+		end
+		if gain >= 2 * SPACING and (not ns.Climb or math.deg(t - turn) <= gain)
+			and newWet + newOff <= wet + off + min(most, gain / 10) then
 			return true, max(0, t - turn)
 		end
 	end
@@ -1804,9 +1807,6 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	if hz and hz.ConnectorWalk and hz.ConnectorWalk(from, to) then
 		hz = Unhazarded(hz)
 	end
-	if costOnly then
-		hz = Unroaded(hz)
-	end
 	local st = State(map)
 	if not st then
 		return nil, "nodata"
@@ -1839,7 +1839,6 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 	local C = st.C
 	local roadsOn = hz and hz.roads and hz.roadFactor ~= 1
 	local offroad = hz and hz.roadFactor or OFFROAD
-	local strongRoads = roadsOn and offroad > OFFROAD
 
 	local S, G = trees.S, trees.G
 	local starts, source, sourceReal, sourceVia = connectPoint(st, swim, sk, sc, from, roadsOn, hz)
@@ -1910,28 +1909,36 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		local goalY = y0 + (gk % st.ny * C + goalCell % C + 0.5) * cs
 		local lower = max(0, 1 - 0.5 / cs)
 		local margin = SNAP * SQRT2 * cs
-		local eager = roadsOn and Prefer.eager(from, to) or 1
 		local function h(id)
 			local x, y = nodeXY(st, id)
 			local dx, dy = abs(x - goalX), abs(y - goalY)
 			local gap = dx > dy and dx + (SQRT2 - 1) * dy or dy + (SQRT2 - 1) * dx
-			return max(0, gap - margin) * lower * eager
+			return max(0, gap - margin) * lower
 		end
 		agen = agen + 1
 		local gen = agen
 		hn = 0
 		local g, distances, parent, stamp, closed = ag, areal, apar, astamp, aclosed
-		local falls = not costOnly and Prefer.eager(from, to) == 1 and Prefer.falls(st, roadsOn)
 		-- Encoded drops can cost less than their horizontal span. Settle the shared frontier by cost
 		-- so a cheaper approach can reach a landing before it closes.
-		local cap = job and job.cap
-		local function relax(v, gv, rv, fromNode)
-			if cap and rv + (v ~= GOAL and h(v) / eager or 0) > cap then
-				return
+		-- A goal up on a rock costs what no walk is worth, and the search for it goes over half the continent. The
+		-- longer one takes, the more it heads for the goal.
+		local eager, patience = 1, 3000
+		local function hurry()
+			eager, patience = eager * 4, 3000
+			local size, waiting = hn, hv
+			hk, hv, hn = {}, {}, 0
+			for i = 1, size do
+				local v = waiting[i]
+				if closed[v] ~= gen then
+					push(g[v] + (v == GOAL and 0 or h(v) * eager), v)
+				end
 			end
+		end
+		local function relax(v, gv, rv, fromNode)
 			if stamp[v] ~= gen or gv < g[v] then
 				g[v], distances[v], parent[v], stamp[v] = gv, rv, fromNode, gen
-				push(gv + (v == GOAL and 0 or h(v)), v)
+				push(gv + (v == GOAL and 0 or h(v) * eager), v)
 			end
 		end
 		for id, distance in pairs(source) do
@@ -1951,28 +1958,24 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 					found = true
 					break
 				end
+				patience = patience - 1
+				if patience == 0 then
+					hurry()
+				end
 				gu, ru = g[u], distances[u]
 				if target[u] then
 					relax(GOAL, gu + target[u], ru + targetReal[u], u)
 				end
 				nodesOf(st, floor(u / 4096))
-				local adj = adjacent(st, u, roadsOn == true)
-				local ratios = roadsOn and Grid.roadEdges(st, u) or nil
-				local strong = strongRoads and Grid.roadEdges(st, u, true) or nil
-				local falling = falls and falls[u]
+				local adj = adjacent(st, u, true)
+				local ratios = Grid.roadEdges(st, u, roadsOn)
 				for e = 1, #adj, 3 do
 					local v = adj[e]
 					if closed[v] ~= gen and climbNodes(st, u, v) then
 						nodesOf(st, floor(v / 4096))
-						local yards = adj[e + 2] + (adj[e + 1] - adj[e + 2]) * blend
 						local factor = hz and hazard(st, hz, u, v) or 1
-						if ratios then
-							local choice, yardsOnRoad =
-								edgeRoad(ratios, strong, (e + 2) / 3, adj[e + 1], adj[e + 2], blend, offroad)
-							relax(v, gu + choice * factor + (falling and falling[v] or 0), ru + yardsOnRoad, u)
-						else
-							relax(v, gu + yards * factor + (falling and falling[v] or 0), ru + yards, u)
-						end
+						local choice, yards = edgeRoad(ratios, (e + 2) / 3, adj[e + 1], adj[e + 2], blend)
+						relax(v, gu + choice * factor, ru + yards, u)
 					end
 				end
 			end
@@ -2001,6 +2004,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		}
 		st.pathCount = (st.pathCount or 0) + 1
 	end
+	cost = Prefer.unwalled(cost, costOnly)
 	if costOnly then
 		return cost
 	end
@@ -2081,7 +2085,7 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			add(k, nodes[i])
 		end
 	end
-	local R, learned = trees.R, false
+	local R = trees.R
 	for i = #hops, 2, -1 do
 		local a, b = hops[i], hops[i - 1]
 		if a == START and b == GOAL then
@@ -2114,7 +2118,6 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 			local ea, eb = entrance(st, a), entrance(st, b)
 			if ka == kb and search(st, ka, swim, ea, R, eb, nil, nil, roadsOn and Grid.roads(st, ka), hz) then
 				local nodes = trace(R, eb, {})
-				learned = Prefer.learn(st, roadsOn, a, b, ka, nodes) or learned
 				addAll(ka, nodes, #nodes, 1, -1)
 			else -- neighbouring entrances across a cluster border
 				add(ka, ea)
@@ -2123,12 +2126,37 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 	end
 
-	if learned and Prefer.eager(from, to) == 1 and (job.falls or 0) < 12 then
-		job.falls = (job.falls or 0) + 1
-		st.paths[key] = nil
-		return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
+	if ns.Climb then
+		if job then
+			job.kept = job.kept or {}
+		end
+		local before = P.t[#P.t]
+		local clusters, nodes = ns.Climb.Around(st, P, function(k, node)
+			return ((st.val[k] or grid(st, k))[node + 1] == 2 and swim or 1)
+				* (roadsOn and 1 + (offroad - 1) * (1 - Grid.roadNode(st, k, node)) or 1)
+				* (P.factor and P.factor(k, node) or 1)
+		end, roadsOn and function(k, node)
+			return Grid.roadNode(st, k, node) > 0
+		end, job and job.kept or {})
+		if clusters then
+			seen = {}
+			for _, list in pairs(P) do
+				if type(list) == "table" then
+					for i = #list, 1, -1 do
+						list[i] = nil
+					end
+				end
+			end
+			for i = 1, #clusters do
+				add(clusters[i], nodes[i])
+			end
+			cost = cost + max(0, P.t[#P.t] - before)
+		end
+		P.refuses = function(ax, ay, az, bx, by, bz)
+			return ns.Climb.Refuses(st, { x = st.x0 + ax * st.cs, y = st.y0 + ay * st.cs, z = az },
+				{ x = st.x0 + bx * st.cs, y = st.y0 + by * st.cs, z = bz })
+		end
 	end
-	job.falls = nil
 
 	-- Points carry the height of the surface they stand on; the returned cost uses real walking/swimming time, with
 	-- hazards affecting only the route chosen. points.wet is the yards over water, which call for Water Walking.
@@ -2326,21 +2354,84 @@ local function run(map, from, to, waterCost, costOnly, hz, job)
 		end
 		return middleOf(span, mask)
 	end
-	local function dress(walk)
-		local middle = Path.centring ~= false and middleOf(walk, {})
+	-- the next try at the same walk goes over much the same ground
+	local stuck, known = {}, job and job.ground or {}
+	known.lost, known.hazards = {}, hz
+	if job then
+		job.ground = known
+	end
+	local function dress(walk, centring)
+		local plain = walk
+		local middle = centring and middleOf(walk, {})
 		if Path.rounding ~= false then
 			walk = rounded(st, P, walk)
 		end
 		if middle then
 			walk = choose(st, walk, middle, again)
 		end
+		if ns.Climb then
+			if centring then
+				walk = ns.Climb.Middle(st, walk)
+			end
+			walk, stuck = ns.Climb.Mend(st, walk, true, known)
+			if centring then
+				walk = ns.Climb.Middle(st, walk)
+			end
+			if Path.rounding ~= false then
+				walk = rounded(st, P, walk, true)
+			end
+			if #stuck > 0 then -- it may be the rounding, or the middle of a floor that is not one
+				local other, left = ns.Climb.Mend(st, plain, true, known)
+				if #left < #stuck then
+					walk, stuck = other, left
+				end
+			end
+		end
 		walk.wet = wetYards
 		return walk
 	end
-	if job and job.dress then
-		shaped.wet, job.dress[shaped], points = wetYards, dress, shaped
-	else
-		points = dress(shaped)
+	if job and job.bare then -- only looked at, not drawn
+		shaped.wet = wetYards
+		return shaped, cost
+	end
+	points = dress(shaped, false)
+	-- What is centred is mended elsewhere too, so each stretch is judged against the one it replaces. The plain line comes
+	-- first: what mending it takes is then the same with centring and without.
+	if Path.centring ~= false and (middleOf(shaped, {}) or ns.Climb and ns.Climb.Middle(st, points) ~= points) then
+		local plain = stuck
+		local middle = dress(shaped, true)
+		if #stuck == #plain then
+			points, stuck = choose(st, points, middle, function() end), plain
+			if Path.rounding ~= false then
+				points = rounded(st, P, points, true) -- where the two were joined
+				points.wet = wetYards
+			end
+		elseif #stuck < #plain then
+			points = middle
+		else
+			stuck = plain
+		end
+	end
+	-- Where no line could be drawn over the ground, the step the walk takes there is one nobody can take: it is planned
+	-- once more without it. The best walk found is kept.
+	if job and #stuck > 0 then
+		job.same = (job.same or 0) + 1
+		if not job.best or #stuck < job.best.stuck then
+			job.best, job.same, job.vain = { stuck = #stuck, points = points, cost = cost }, 0, {}
+		end
+		local news = false
+		for _, place in ipairs(stuck) do
+			news = ns.Climb.Avoid(st, P, place, job.vain) or news
+		end
+		job.tries = (job.tries or 0) + 1
+		if news and job.tries < 8 and job.same < 3 and (known.spent or 0) < 2.5 * ns.Climb.PLENTY then
+			return Prefer.run(map, from, to, waterCost, costOnly, hz, job)
+		end
+		ns.Climb.Forget(job.vain)
+		points, cost = ns.Climb.Short(st, job.best.points), job.best.cost
+	end
+	if job then
+		job.best, job.tries, job.same, job.vain, job.ground = nil, nil, nil, nil, nil
 	end
 	-- Smoothing only changes drawing: planning and FindMany use the same hazard-selected graph route and real cost.
 	return points, cost
@@ -2492,7 +2583,6 @@ end
 -- Lazy terminal-node connections let nearby targets settle without first searching every faraway endpoint.
 -- One sliced Dijkstra owns the heap swap and frontier locals across endpoint searches
 local function runMany(map, from, targets, waterCost, reverse, job, hz)
-	hz = Unroaded(hz)
 	local costs = job and job.costs or {}
 	local function failed(reason)
 		for i = 1, #targets do
@@ -2527,8 +2617,6 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	end
 	local swim, blend = waterPrice(st, waterCost)
 	local roadsOn = hz and hz.roads and hz.roadFactor ~= 1
-	local offroad = hz and hz.roadFactor or OFFROAD
-	local strongRoads = roadsOn and offroad > OFFROAD
 	local starts, source, sourceReal, _, sourceIn, sourceInReal =
 		connectPoint(st, swim, sk, sc, from, roadsOn, hz, reverse)
 	-- A target's connection to its own cluster, made once: false when it stands on no node.
@@ -2614,17 +2702,39 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 		end
 	end
 	hn = 0
-	-- The most any entrance reached so far was charged over its real yards, for roads and hazards: the frontier's cost
-	-- divided by it bounds the real yards of every target still unsettled.
-	local charged = 1
+	-- The frontier once more, by its real yards. The way to any target still unsettled goes over the frontier, and its
+	-- yards only grow, so the fewest there bound them all, whatever hills and roads made each cost.
+	local yardKeys, yardValues, yardSize = {}, {}, 0
+	local function apart(act, yards, id)
+		local keys, values, size = hk, hv, hn
+		hk, hv, hn = yardKeys, yardValues, yardSize
+		act(yards, id)
+		yardKeys, yardValues, yardSize = hk, hv, hn
+		hk, hv, hn = keys, values, size
+	end
 	local function relax(id, cost, realCost)
 		if not dist[id] or cost < dist[id] then
 			dist[id], real[id] = cost, realCost
-			if cost > realCost * charged and realCost > 0 then
-				charged = cost / realCost
-			end
 			push(cost, id)
+			if job then
+				apart(push, unwalled(realCost, true), id)
+			end
 		end
+	end
+	local function nearer()
+		-- What was reached cheaper since, or gone on from, is not on the frontier. Thousands of those can come up at once:
+		-- the rest is left for the next time, as with them the bound is only lower than it could be.
+		for _ = 1, 50 do
+			if yardSize == 0 then
+				break
+			end
+			local id = yardValues[1]
+			if not closed[id] and unwalled(real[id], true) == yardKeys[1] then
+				break
+			end
+			apart(pop)
+		end
+		job.radius = yardSize > 0 and yardKeys[1] or huge
 	end
 	local function prepare(k)
 		local list = clusters[k]
@@ -2700,13 +2810,13 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 	while hn > 0 and left > 0 do
 		-- Until the popped node's outgoing edges are relaxed, its key still bounds the frontier.
 		if job then
-			job.radius = hk[1] / charged
+			nearer()
 		end
 		u = pop()
 		if not closed[u] then
 			closed[u] = true
 			if u < 0 then
-				costs[-u], left = real[u], left - 1
+				costs[-u], left = unwalled(real[u], true), left - 1
 				if job then
 					job.revision = job.revision + 1
 				end
@@ -2718,37 +2828,22 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 					relax(ends[i], dist[u] + ends[i + 1], real[u] + ends[i + 2])
 				end
 				nodesOf(st, k)
-				local adj = reverse and preceding(st, u, roadsOn == true) or adjacent(st, u, roadsOn == true)
+				local adj = reverse and preceding(st, u, true) or adjacent(st, u, true)
 				-- a reverse search over format 2 walks the edges into u, whose ratios are their sources' outbound ones;
 				-- format 1's symmetric graph keeps the outbound list as it shipped
-				local ratios, strong
-				if roadsOn then
-					if reverse and st.fmt >= 2 then
-						ratios = Grid.roadEdgesIn(st, u)
-						strong = strongRoads and Grid.roadEdgesIn(st, u, true) or nil
-					else
-						ratios = Grid.roadEdges(st, u)
-						strong = strongRoads and Grid.roadEdges(st, u, true) or nil
-					end
-				end
+				local ratios = reverse and st.fmt >= 2 and Grid.roadEdgesIn(st, u, roadsOn) or Grid.roadEdges(st, u, roadsOn)
 				for e = 1, #adj, 3 do
 					local v = adj[e]
 					if not closed[v] and climbNodes(st, reverse and v or u, reverse and u or v) then
-						local yards = adj[e + 2] + (adj[e + 1] - adj[e + 2]) * blend
 						local factor = hz and hazard(st, hz, u, v) or 1
-						if ratios then
-							local choice, yardsOnRoad =
-								edgeRoad(ratios, strong, (e + 2) / 3, adj[e + 1], adj[e + 2], blend, offroad)
-							relax(v, dist[u] + choice * factor, real[u] + yardsOnRoad)
-						else
-							relax(v, dist[u] + yards * factor, real[u] + yards)
-						end
+						local choice, yards = edgeRoad(ratios, (e + 2) / 3, adj[e + 1], adj[e + 2], blend)
+						relax(v, dist[u] + choice * factor, real[u] + yards)
 					end
 				end
 			end
 		end
 		if job then
-			job.radius = hn > 0 and hk[1] / charged or huge
+			nearer()
 		end
 		expanded()
 	end
@@ -2862,22 +2957,40 @@ local function bakeEdges(st, k, road, offroad)
 		end
 	end
 	local flat, head, size = {}, {}, 0
+	local climb = ns.Climb and ns.Climb.Of(st.map, k)
 	local function add(from, v, length, override, free)
 		if steep and not free and not steep(val, z, from, val, z, v, (length or 1) * cs) then
 			return
 		end
 		local i = v + 1
-		local step, wet
+		local step, wet, bare
 		if override then
 			step, wet = override, override
 		else
-			local bare = length * cs
+			bare = length * cs
 			step, wet = bare * (val[i] == 2 and swim or 1), bare
 		end
 		local base = v < N and v or at[i]
 		size = size + 4
 		flat[size - 3], flat[size - 2], flat[size - 1], flat[size] =
-			v, step, wet, 1 + (offroad - 1) * (1 - (road[v] or road[base] or 0))
+			v, step, wet, 1 + (offroad - 1) * (1 - (road and (road[v] or road[base]) or 0))
+		if climb then
+			flat[size] = flat[size] * ns.Climb.Ground(climb, v)
+			if length and bare > 0 then
+				local here = from < N and from or at[from + 1]
+				local dy = base % C - here % C
+				local d = DIRECTION[((base - here - dy) / C + 1) * 3 + dy + 1]
+				if d then
+					flat[size] = flat[size] + ns.Climb.Price(climb, from, v, d) / bare
+				end
+			end
+		end
+		if override then
+			local fall = z[from + 1] - z[i]
+			if fall > FALL and fall < NO_FALL then
+				flat[size] = flat[size] + FALL_PRICE / step
+			end
+		end
 	end
 	local from
 	local function addBase(v, length)
@@ -3014,25 +3127,42 @@ function Path.BakeRoadEdges(map)
 	if not st then
 		return out, strongOut
 	end
-	local function ratioQ(value, limit)
-		return floor((min(max(value, 1), limit) - 1) / (limit - 1) * 63 + 0.5)
+	local most, wall = math.log(Grid.RATIO_MAX), ns.Climb and ns.Climb.WALL or huge
+	local function ratioQ(value)
+		return floor(math.log(min(max(value, 1), Grid.RATIO_MAX)) / most * 55 + 0.5)
 	end
+	local OFF = ratioQ(ROAD_MAX)
 	-- A walk inside the cluster, by its own search tree. An edge that no walk was found for keeps the default.
 	local function insideQ(tree, target, yards, limit)
 		if not (tree and target) or yards == 0 or not reached(tree, target) then
-			return 63, 0
+			return ratioQ(limit), 0
 		end
-		return ratioQ(tree.g[target + 1] / yards, limit), ratioQ(tree.r[target + 1] / yards, limit)
+		local choice, real = tree.g[target + 1], ratioQ(tree.r[target + 1] / yards)
+		if choice >= wall then
+			return 55 + min(8, floor(choice / wall)), real
+		end
+		return ratioQ(choice / yards), real
 	end
-	-- A step across the border, by the paint it lands on.
-	local function crossingQ(coverage, yards, limit)
-		return yards == 0 and 63 or ratioQ(1 + (limit - 1) * (1 - coverage), limit), 0
-	end
-	-- Whether the 1.5 walk repriced at ROAD_MAX is within one quantisation step of the walk chosen there.
-	local function served(choiceQ, realQ, strongQ)
-		local real = 1 + realQ / 63 * (OFFROAD - 1)
-		local choice = 1 + choiceQ / 63 * (OFFROAD - 1)
-		return roadChoice(choice, real, ROAD_MAX, OFFROAD) <= 1 + (strongQ + 1) / 63 * (ROAD_MAX - 1)
+	-- A step across the border, by the paint it lands on and the ground it goes over.
+	local function crossingQ(coverage, yards, limit, u, v, from, to)
+		local ratio = 1 + (limit - 1) * (1 - coverage)
+		if ns.Climb and from and to and yards > 0 then
+			local ku, kv = floor(u / 4096), floor(v / 4096)
+			local here, there = ns.Climb.Of(st.map, ku), ns.Climb.Of(st.map, kv)
+			if there then
+				ratio = ratio * ns.Climb.Ground(there, to)
+			end
+			local C, a, b = st.C, cellOf(st, ku, from), cellOf(st, kv, to)
+			local dx = floor(kv / st.ny) * C + floor(b / C) - floor(ku / st.ny) * C - floor(a / C)
+			local dy = kv % st.ny * C + b % C - ku % st.ny * C - a % C
+			local d = abs(dx) <= 1 and abs(dy) <= 1 and DIRECTION[(dx + 1) * 3 + dy + 1]
+			local price = d and ns.Climb.Price(here, from, to, d, there) or 0
+			if price >= wall then
+				return 56, 0
+			end
+			ratio = ratio + price / yards
+		end
+		return ratioQ(ratio), 0
 	end
 	local function symbol(q)
 		return ALPHABET:sub(q + 1, q + 1)
@@ -3073,8 +3203,9 @@ function Path.BakeRoadEdges(map)
 		if #nodes > 0 then
 			local road = Grid.roads(st, k)
 			local flat, head, flatStrong, headStrong, wet
-			if road then
-				flat, head = bakeEdges(st, k, road, OFFROAD)
+			local climb = ns.Climb and ns.Climb.Of(st.map, k)
+			if road or climb then
+				flat, head = bakeEdges(st, k, road, 1)
 				flatStrong, headStrong = bakeEdges(st, k, road, ROAD_MAX)
 			end
 			local plain, strong = { defaults = 0 }, { defaults = 0 }
@@ -3083,7 +3214,7 @@ function Path.BakeRoadEdges(map)
 				local degree = #adj / 3
 				local uNode = nodeAt(u)
 				local targets, left = {}, 0
-				if road and uNode then
+				if flat and uNode then
 					for e = 1, degree do
 						local v = adj[e * 3 - 2]
 						if floor(v / 4096) == k then
@@ -3121,21 +3252,21 @@ function Path.BakeRoadEdges(map)
 					local otherK = floor(v / 4096)
 					if otherK == k then
 						local target = nodeAt(v)
-						q1, q2 = insideQ(dry, target, c1, OFFROAD)
-						q3, q4 = insideQ(wetTree, target, c2, OFFROAD)
+						q1, q2 = insideQ(dry, target, c1, 1)
+						q3, q4 = insideQ(wetTree, target, c2, 1)
 						s1, s2 = insideQ(dryStrong, target, c1, ROAD_MAX)
 						s3, s4 = insideQ(wetStrong, target, c2, ROAD_MAX)
 					else
 						local other = Grid.roads(st, otherK)
-						local landing = other and nodeAt(v)
-						local coverage = landing and Grid.roadNode(st, otherK, landing) or 0
-						q1, q2 = crossingQ(coverage, c1, OFFROAD)
-						q3, q4 = crossingQ(coverage, c2, OFFROAD)
-						s1, s2 = crossingQ(coverage, c1, ROAD_MAX)
-						s3, s4 = crossingQ(coverage, c2, ROAD_MAX)
+						local landing = (other or ns.Climb) and nodeAt(v)
+						local coverage = other and landing and Grid.roadNode(st, otherK, landing) or 0
+						q1, q2 = crossingQ(coverage, c1, 1, u, v, uNode, landing)
+						q3, q4 = crossingQ(coverage, c2, 1, u, v, uNode, landing)
+						s1, s2 = crossingQ(coverage, c1, ROAD_MAX, u, v, uNode, landing)
+						s3, s4 = crossingQ(coverage, c2, ROAD_MAX, u, v, uNode, landing)
 					end
-					put(plain, q1 == 63 and q2 == 0 and q3 == 63 and q4 == 0, q1, q2, q3, q4)
-					put(strong, served(q1, q2, s1) and served(q3, q4, s3), s1, s2, s3, s4)
+					put(plain, q1 == 0 and q2 == 0 and q3 == 0 and q4 == 0, q1, q2, q3, q4)
+					put(strong, s1 == OFF and s2 == 0 and s3 == OFF and s4 == 0, s1, s2, s3, s4)
 				end
 			end
 			out[k], strongOut[k] = finish(plain), finish(strong)
@@ -3303,14 +3434,21 @@ local function findCoarse(map, from, to, waterCost, hz)
 	return nil, "unreachable"
 end
 
--- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of.
+-- Whether the road walk meets a hostile town or a high zone that the plain walk keeps out of, or any without one.
 local function Strays(hz, road, plain)
 	local function met(points)
-		local at = { from = points[1], to = points[1] }
-		return ns.Hazards and ns.Hazards.Notes(hz, at, points) or {}
+		local notes = {}
+		for first = 1, ns.Hazards and #points - 1 or 0, 8 do -- a few points at a time, as a long walk is many yards to look at
+			local piece = { unpack(points, first, math.min(first + 8, #points)) }
+			for _, note in ipairs(ns.Hazards.Notes(hz, { from = piece[1], to = piece[1] }, piece) or {}) do
+				notes[#notes + 1] = note
+			end
+			slice()
+		end
+		return notes
 	end
 	local allowed = {}
-	for _, note in ipairs(met(plain)) do
+	for _, note in ipairs(plain and met(plain) or {}) do
 		allowed[note] = true
 	end
 	for _, note in ipairs(met(road)) do
@@ -3321,73 +3459,28 @@ local function Strays(hz, road, plain)
 	return false
 end
 
--- Planning milliseconds a road walk may take before the plain one is kept.
-Path.roadCPU = 1500
+-- How many times as long as straight across a walk along the streets of a town may be: there is no rough ground in one to
+-- be kept off.
+local TOWN_STRETCH = 1.6
 
--- search, given up with job.gaveUp set once it has used that much. A search run at once has nothing counting.
-local function Capped(job, search)
-	if not job.cpu then
-		return search()
-	end
-	local limit, co = job.cpu + Path.roadCPU, coroutine.create(search)
-	while true do
-		local ok, points, cost = coroutine.resume(co)
-		if not ok then
-			error(points, 0)
-		end
-		if coroutine.status(co) == "dead" then
-			return points, cost
-		end
-		coroutine.yield()
-		if job.cpu > limit then
-			job.gaveUp = true
-			return nil
-		end
-	end
-end
-
--- The highest drop on a walk, in yards.
-local function Drop(points)
-	local most = 0
-	for i = 2, #points do
-		local a, b = points[i - 1], points[i]
-		local from, to = a.z or a.ground, b.z or b.ground
-		if a.jump and from and to then
-			most = max(most, from - to)
-		end
-	end
-	return most
-end
-
--- The walk to draw while roads are preferred: along them, unless that goes too far round, or somewhere the plain walk
--- does not, or, with its ends near each other, down a drop of 8 yd or more that is higher than the plain walk's (heights
--- are in steps of 2; a hop down a ledge is not worth leaving the street for). Only the walk that is
--- kept is smoothed, so the choice is made on the lines as the search found them.
+-- The walk to draw while roads are preferred: along them, unless that goes somewhere the walk across country does not.
 local function AlongRoads(job)
 	local hz = job.hazards
-	job.dress = {}
-	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
-	if not plain then
-		return plain, plainCost
-	end
+	local road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
+	local long = ns.LongSwimming and ns.LongSwimming()
 	local town = TownOf(job.map, job.from, job.to)
-	local stretch = town and town.stretch or ROAD_STRETCH
-	job.cap = plainCost * stretch
-	local road, cost = Capped(job, function()
-		return run(job.map, job.from, job.to, job.waterCost, false, hz, job)
-	end)
-	job.cap = nil
-	local dress = job.dress
-	job.dress = nil
-	-- with long swims asked for, a road walk does not take the place of a swim
-	local dry = ns.LongSwimming and ns.LongSwimming() and road and (plain.wet or 0) > (road.wet or 0) + 100
-	-- one drop does not take a walk across a zone off its road
-	local drops = road and Prefer.eager(job.from, job.to) == 1 and Drop(road) > max(Drop(plain) + 2, FALL)
-	if road and cost <= plainCost * stretch and not dry and not drops and not Strays(hz, road, plain) then
-		-- priced as the plain walk: a longer line to follow must not make another way of travel look quicker
-		return dress[road](road), plainCost
+	if not road or not long and not town and not Strays(hz, road) then
+		slice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
+		return road, cost
 	end
-	return dress[plain](plain), plainCost
+	job.bare = true
+	local plain, plainCost = run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	job.bare = nil
+	-- with long swims asked for, a road walk does not take the place of a swim
+	if plain and (town and cost > plainCost * (town.stretch or TOWN_STRETCH) or Strays(hz, road, plain) or long and (plain.wet or 0) > (road.wet or 0) + 100) then
+		return run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+	end
+	return road, cost
 end
 
 local function start(job)

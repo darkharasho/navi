@@ -80,8 +80,9 @@ local clock = function()
 	return Path.clock()
 end
 
-local function slice()
-	if not quiet and deadline < huge and clock() > deadline then
+-- early: milliseconds of its share a job wants for what comes next
+local function slice(early)
+	if not quiet and deadline < huge and clock() > deadline - (early or 0) then
 		yield()
 	end
 end
@@ -1312,6 +1313,7 @@ local function indexGraph(s, C)
 end
 
 local GRAPH_DIAGONAL = sqrt(2)
+local ordinals = {} -- which of its entrance's edges each one read last is, where only those into one cluster are
 local function indexedEdges(st, k, s, rows, row, roads, out, wanted)
 	local base = rows[row + 5]
 	local count = roads == false and base or rows[row + 4]
@@ -1350,6 +1352,9 @@ local function indexedEdges(st, k, s, rows, row, roads, out, wanted)
 			walk = floor(distance * cs + 0.5) + walk
 			out[used + 1], out[used + 2], out[used + 3] = destCluster * 4096 + target, walk + swim, walk
 			used = used + 3
+			if wanted then
+				ordinals[used / 3] = e + 1
+			end
 		else
 			-- A reverse build only needs edges into one cluster. The other
 			-- clusters have independent target deltas and need only be skipped.
@@ -1545,7 +1550,8 @@ local function buildInbound(st, k, roads)
 						local source = from * 4096 + row / GRAPH_ROW
 						local out = roads == false and st.baseAdj[source] or st.nadj[source]
 						local count = degree * 3
-						if type(out) ~= "table" then
+						local whole = type(out) == "table"
+						if not whole then
 							out = scratch
 							count = indexedEdges(st, from, s, rows, row, roads, scratch, wanted)
 						end
@@ -1554,10 +1560,11 @@ local function buildInbound(st, k, roads)
 							if floor(target / 4096) == k then
 								local list = into[target]
 								if not list then
-									list = {}
+									list = { ordinals = {} }
 									into[target] = list
 								end
 								local at = #list
+								list.ordinals[at / 3 + 1] = whole and (i + 2) / 3 or ordinals[(i + 2) / 3]
 								list[at + 1], list[at + 2], list[at + 3] = source, out[i + 1], out[i + 2]
 							end
 						end
@@ -1618,7 +1625,7 @@ local function buildInbound(st, k, roads)
 		else
 			st.nadjIn[id] = list
 		end
-		bytes = bytes + 64 + #list * 16
+		bytes = bytes + 128 + #list * 22
 	end
 	charge(st, k, bytes)
 	if roads == false then
@@ -1755,64 +1762,36 @@ local function roadClear(st, ax, ay, bx, by, length, off, routeFieldShare)
 	return field <= span * (off / length) + 1e-9 and field <= off + (span - length) * routeFieldShare + 1e-9
 end
 
--- What an edge without baked ratios reads. A strong edge without them has nothing cheaper than the 1.5 walk.
----@return number|false choice, number|false real
+-- What an edge without baked ratios reads: flat ground, and with roads preferred no road on it.
+---@return number choice, number real
 local function defaultRatios(strong)
-	if strong then
-		return false, false
-	end
-	return OFFROAD, 1
+	return strong and ROAD_MAX or 1, 1
 end
 
--- RoadEdges.lua's edge ratios for cluster k: a default run is "=" and its length in two base64 symbols, any other
--- edge is four symbols (preference and real ratio for walking, then for water walking). A ratio q is
--- 1 + q / 63 * (limit - 1), where limit is the factor the set was baked at.
-local function decodeRoadEdges(st, k, strong)
-	local baked, limit = ns.RoadEdges, OFFROAD
-	if strong then
-		baked, limit = ns.RoadEdgesStrong, ROAD_MAX
-	end
-	local list = baked and baked[st.map]
-	local s = list and list[k + 1]
-	local ratios, e = {}, 0
-	if not s then
-		return ratios
-	end
-	local choice, real = defaultRatios(strong)
-	local pos = 1
-	while pos <= #s do
-		if byte(s, pos) == 61 then -- "="
-			local n = num(s, pos + 1, 2)
-			pos = pos + 3
-			for _ = 1, n do
-				e = e + 1
-				ratios[e * 4 - 3], ratios[e * 4 - 2] = choice, real
-				ratios[e * 4 - 1], ratios[e * 4] = choice, real
-			end
-		else
-			local a, b, c, d = B64[byte(s, pos)], B64[byte(s, pos + 1)], B64[byte(s, pos + 2)], B64[byte(s, pos + 3)]
-			pos = pos + 4
-			e = e + 1
-			ratios[e * 4 - 3] = 1 + a / 63 * (limit - 1)
-			ratios[e * 4 - 2] = 1 + b / 63 * (limit - 1)
-			ratios[e * 4 - 1] = 1 + c / 63 * (limit - 1)
-			ratios[e * 4] = 1 + d / 63 * (limit - 1)
-		end
-	end
-	return ratios
+-- RoadEdges.lua's edge ratios for cluster k, as a string of four symbols an edge, read where they are needed: preference
+-- and real ratio for walking, then for water walking. The preference takes in how steep the ground is (Climb.lua): a
+-- symbol q up to 55 is RATIO_MAX ^ (q / 55), and q over 55 says that the way goes up what nobody can climb, q - 55 times,
+-- and is read as that number below nothing. "=" is what an edge without ratios reads.
+local RATIO_MAX = 32
+local RATIO = {}
+for symbol, q in pairs(B64) do
+	RATIO[symbol] = q > 55 and 55 - q or RATIO_MAX ^ (q / 55)
+end
+local function roadEdgeSymbols(st, k, strong)
+	local baked = strong and ns.RoadEdgesStrong or ns.RoadEdges
+	local s = baked and baked[st.map] and baked[st.map][k + 1]
+	return s and C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib) or ""
 end
 
 -- An entrance's edge ratios, aligned with adjacent(st, id): for edge e, the preference and real ratio with normal
--- swimming, then with water walking. With strong set, the walks chosen at ROAD_MAX, and false for an edge whose 1.5
--- walk serves there too.
-local function roadEdges(st, id, strong)
-	local k = floor(id / 4096)
+-- swimming, then with water walking. With strong set, the walks chosen with roads preferred, else without.
+local function roadRatios(st, k, strong)
 	local cache = strong and st.roadStrong or st.roadEdges
 	local data = cache[k]
 	if not data then
 		nodesOf(st, k)
 		-- Edge offsets come from the degrees: no entrance's edges are decoded to find another's ratios.
-		data = { ratios = decodeRoadEdges(st, k, strong), at = {}, byId = {} }
+		data = { ratios = roadEdgeSymbols(st, k, strong), at = {}, byId = {} }
 		local degree, offset = st.outDeg[k], 0
 		for i = 1, degree and #degree or 0 do
 			data.at[i] = offset
@@ -1820,23 +1799,29 @@ local function roadEdges(st, id, strong)
 		end
 		if degree then
 			cache[k] = data
-			charge(st, k, arrayBytes(#data.ratios) + arrayBytes(#data.at))
+			charge(st, k, #data.ratios + arrayBytes(#data.at))
 		end
 	end
+	return data
+end
+
+local function roadEdges(st, id, strong)
+	local k = floor(id / 4096)
+	local cache, data = strong and st.roadStrong or st.roadEdges, roadRatios(st, k, strong)
 	local cached = data.byId[id]
 	if cached then
 		return cached
 	end
+	ops = ops + 4 -- reading them is the work of several expansions
 	local adj = adjacent(st, id)
 	local base = data.at[id % 4096 + 1] or 0
 	local choice, real = defaultRatios(strong)
 	local r = {}
 	for e = 1, #adj / 3 do
 		local j = (base + e) * 4
-		r[e * 4 - 3] = data.ratios[j - 3] or choice
-		r[e * 4 - 2] = data.ratios[j - 2] or real
-		r[e * 4 - 1] = data.ratios[j - 1] or choice
-		r[e * 4] = data.ratios[j] or real
+		local wet, wetReal, dry, dryReal = byte(data.ratios, j - 3, j)
+		r[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+		r[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
 	end
 	-- Reading the edges may have released the cluster's graph, and these ratios with it.
 	if cache[k] == data then
@@ -1859,8 +1844,22 @@ local function roadEdgesIn(st, id, strong)
 	local into = preceding(st, id)
 	local r = {}
 	local choice, real = defaultRatios(strong)
+	if into.ordinals then
+		-- read once by each search that comes here, so they are not kept
+		ops = ops + 2
+		for e = 1, #into / 3 do
+			local v = into[e * 3 - 2]
+			local from = roadRatios(st, floor(v / 4096), strong)
+			local j = ((from.at[v % 4096 + 1] or 0) + into.ordinals[e]) * 4
+			local wet, wetReal, dry, dryReal = byte(from.ratios, j - 3, j)
+			r[e * 4 - 3], r[e * 4 - 2] = RATIO[wet] or choice, RATIO[wetReal] or real
+			r[e * 4 - 1], r[e * 4] = RATIO[dry] or choice, RATIO[dryReal] or real
+		end
+		return r
+	end
 	for e = 1, #into / 3 do
 		local v = into[e * 3 - 2]
+		slice()
 		local out = adjacent(st, v)
 		local index
 		for i = 1, #out / 3 do
@@ -3016,7 +3015,7 @@ local function smooth(st, P, ends)
 		end
 		return sight(st, P, p, q, water, false, limit, PT[q] - PT[p])
 	end
-	local function clear(a, b)
+	local function sees(a, b)
 		slice() -- a long walk measures many segments; each is one sight, and a sight may already slice to decode
 		local p, q = at[a] or 1, at[b] or n
 		-- No pulled segment spans a drop or a costed dry-walk link; the link's own step joins its consecutive ends unchecked.
@@ -3063,6 +3062,10 @@ local function smooth(st, P, ends)
 			PT[q] - PT[p],
 			P.roadFactor
 		)
+	end
+	-- Nor may it go up what nobody can climb, which the walk goes round.
+	local function clear(a, b)
+		return sees(a, b) and not (P.refuses and P.refuses(X[a], Y[a], PZ[at[a] or 1], X[b], Y[b], PZ[at[b] or n]))
 	end
 	-- Nodes are reached in order, so best[b] already holds the shortest line from every earlier node: a segment that
 	-- cannot shorten it needs no check, and an equal line from an earlier node (fewer points) is never replaced. From
@@ -3403,6 +3406,8 @@ ns.PathGrid = {
 	ZTOL = ZTOL,
 	OFFROAD = OFFROAD,
 	ROAD_MAX = ROAD_MAX,
+	RATIO_MAX = RATIO_MAX,
+	DIRECTION = DIRECTION,
 	FREE = FREE,
 	DX = DX,
 	DY = DY,

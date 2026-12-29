@@ -159,3 +159,12 @@ function Terrain.Floor(map, x, y, near, reach, rough)
 	end
 	if height then return height, true, true end
 end
+
+-- For what looks at many points at once (tools/climbs.lua, Climb.lua): every floor over a block of 32 by 32 points, or
+-- nil, and whether floors may be missing about a point.
+function Terrain.Surfaces(map, row, column)
+	local all = NaviPathData and NaviPathData.floors
+	local data = all and all[map]
+	return data and Chunk(data, map, row, column) or nil
+end
+Terrain.Unknown = Unknown
