@@ -2722,8 +2722,12 @@ local function runMany(map, from, targets, waterCost, reverse, job, hz)
 		end
 	end
 	local function nearer()
-		-- what was reached cheaper since, or gone on from, is not on the frontier
-		while yardSize > 0 do
+		-- What was reached cheaper since, or gone on from, is not on the frontier. Thousands of those can come up at once:
+		-- the rest is left for the next time, as with them the bound is only lower than it could be.
+		for _ = 1, 50 do
+			if yardSize == 0 then
+				break
+			end
 			local id = yardValues[1]
 			if not closed[id] and unwalled(real[id], true) == yardKeys[1] then
 				break

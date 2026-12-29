@@ -1644,8 +1644,12 @@ end
         ("""\tlocal function prepare(k)
 \t\tlocal list""",
          """\tlocal function nearer()
-\t\t-- what was reached cheaper since, or gone on from, is not on the frontier
-\t\twhile yardSize > 0 do
+\t\t-- What was reached cheaper since, or gone on from, is not on the frontier. Thousands of those can come up at once:
+\t\t-- the rest is left for the next time, as with them the bound is only lower than it could be.
+\t\tfor _ = 1, 50 do
+\t\t\tif yardSize == 0 then
+\t\t\t\tbreak
+\t\t\tend
 \t\t\tlocal id = yardValues[1]
 \t\t\tif not closed[id] and unwalled(real[id], true) == yardKeys[1] then
 \t\t\t\tbreak
