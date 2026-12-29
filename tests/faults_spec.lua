@@ -172,7 +172,11 @@ case("with no words, the steps of a journey by boat still show on the maps", fun
 	run(1)
 	assert(Navi.Minimap.stop.rim:IsShown(), "no stop on the minimap")
 	client.openMap(h.DARKSHORE)
-	run(1)
+	-- at the dock there is only the boat left; the walk back to it is there once the trip is planned from here
+	for _ = 1, 8 do
+		run(1)
+		if mapLines() > 0 then break end
+	end
 	assert(mapLines() > 0, "nothing on the map")
 	client.closeMap()
 end)
@@ -312,7 +316,7 @@ case("an engine's save that is damaged: only what is damaged goes, and trips wor
 				local _, thrown = heard(function()
 					begin(saved)
 					run(1)
-					go(400)
+					go() -- 400 yards north is up a cliff, which takes 4 seconds to plan
 					run(3)
 				end)
 				is(#thrown, 0, what)

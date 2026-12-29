@@ -839,7 +839,7 @@ function Climb.Mend(st, line, stand, known)
 			groups[#groups + 1] = last
 		end
 		last.to, last.weight = trouble[1], last.weight + WEIGHT[trouble[2]]
-		last.bad = last.bad or trouble[2] == NO
+		last.bad, last.gap = last.bad or trouble[2] == NO, last.gap or trouble[2] == GAP
 	end
 	for g = #groups, 1, -1 do
 		local group, mended = groups[g], false
@@ -849,7 +849,7 @@ function Climb.Mend(st, line, stand, known)
 			-- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once, and any
 			-- where two wider ones were no better
 			local best, vain = nil, 0
-			for n = 1, group.bad and #REACHES or group.weight > 20 and 3 or 2 do
+			for n = 1, group.bad and #REACHES or group.gap and 4 or group.weight > 20 and 3 or 2 do
 				local reach = REACHES[n]
 				local a = foot(max(0, group.from - reach), false)
 				local b = foot(min(along[#line], group.to + reach), true) or foot(along[#line], false)

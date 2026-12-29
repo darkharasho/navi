@@ -326,7 +326,8 @@ case("a trip near its end has not arrived for dying there, passing it as a ghost
 end)
 
 case("alive again in a fight: no line until it is over, and the usual words", function()
-	for _, spot in ipairs({ { at(-700, 100) }, { at(-1800, 1200) } }) do
+	-- (40 yards on from the second is a rock nobody gets up: a line there ends at the foot of it)
+	for _, spot in ipairs({ { at(-700, 100) }, { at(-1800, 1160) } }) do
 		start()
 		local goal = trip(spot[1], spot[2])
 		die()
