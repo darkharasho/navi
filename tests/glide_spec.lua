@@ -170,6 +170,30 @@ test("falling withheld for a moment in a glide leaves it one", function()
 	assert(w.drawn() > 20 and abs(w.Navi.Line.feet - 98.2) < 1.2)
 end)
 
+test("the floor come down on is held while they walk, and not once they are taken elsewhere", function()
+	for _, how in ipairs({ "walk", "leap", "map", "taxi", "flight", "death" }) do
+		local w = trip()
+		w.buff("Slow Fall")
+		glide(w, 60)
+		w.client.falling = false
+		w.client.step(1)
+		w.buff(nil)
+		local p, Air, fly = w.client.player, w.Navi.Air, IsFlying
+		local function held() return Air.Landed(p.map, p.x, p.y, GetTime()) ~= nil end
+		assert(held(), "nothing is held")
+		for _ = 1, 120 do
+			p.y = p.y - 7 / 60
+			w.client.step(1)
+		end
+		assert(held(), "let go of in a walk")
+		if how == "leap" then p.y = p.y - 12 elseif how == "map" then p.map = 1 elseif how == "taxi" then w.client.taxi = true
+		elseif how == "flight" then IsFlying = function() return true end elseif how == "death" then w.client.dead = true end
+		assert(held() == (how == "walk"), how)
+		IsFlying, w.client.taxi, w.client.dead, p.map = fly, false, false, 0
+		assert(held() == (how == "walk"), how .. ": it is back")
+	end
+end)
+
 test("a glide nobody looks at any more is not one", function()
 	local w = trip()
 	w.buff("Walk on Air")
