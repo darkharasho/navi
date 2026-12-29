@@ -136,6 +136,11 @@ function Camera.Body()
 	return view.pivot * CROWN, view.wide
 end
 
+-- the height the camera turns about, in yards over the feet, and how far down it looks
+function Camera.Pose()
+	return view.pivot, view.pitch
+end
+
 ---------------------------------------------------------------- solving
 -- one marker reading: what it stands on relative to the player's feet, where it was drawn, and what is taken as known
 local seen = { ax = 0, ay = 0, az = 0, sx = 0, sy = 0, yaw = 0, dist = 0, pivot = 0 }
@@ -751,7 +756,7 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 					-- a ghost may be a wisp, or stand otherwise than in life
 					if not body and right and last.right and not pull and setting >= LEARN_ZOOM and zoom.still >= LEARN_STILL
 							-- the height is not the standing one while off the ground
-							and not (Navi.Air and Navi.Air.Falling()) then
+							and not (Navi.Air and (Navi.Air.Falling() or Navi.Air.Aloft())) then
 						seen.yaw = last.facing
 						local p, height = Solve(PitchAndHeight, pitch, seen.pivot, 0.3, 0.5)
 						if p and height > 0 and height < 8 then
