@@ -221,6 +221,93 @@ test("a camera the game swings back behind the player is no wall, the height bei
 	assert(worst < 10, worst .. " px")
 end)
 
+-- The camera swings back by itself and something is behind it, both at once: neither is to be taken for the other
+for _, style in ipairs({ "1", "2", "4" }) do
+	for _, wall in ipairs({ "nothing", "a slope", "a wall closing in" }) do
+		for _, way in ipairs({ "straight", "winding", "winding, the right button pressed and let go" }) do
+			test("camera style " .. style .. ", " .. wall .. " behind, " .. way, function()
+				local w = world()
+				local c = w.client
+				local Setting = GetCVar
+				function GetCVar(name) return name == "cameraSmoothStyle" and style or Setting(name) end
+				c.camera.zoom, c.camera.pitch, c.camera.pivot = 15, 0.233, 1.856 -- taken for 1.8
+				w.Camera.Start()
+				local before, worst, off, turned = nil, 0, 0, 1
+				for i = 1, 1800 do
+					local want = way == "straight" and 0 or 1.2 * sin(i / 72)
+					local held = way:find("pressed") and i % 260 >= 130
+					if held and not c.mouse.right then turned = c.camera.yaw - want end
+					c.mouse.right = held or false
+					c.player.facing = turned + want
+					if held then
+						c.camera.yaw = c.player.facing
+					else
+						c.camera.yaw = c.camera.yaw + (c.player.facing - c.camera.yaw) * (1 - math.exp(-1 / 24))
+					end
+					if wall == "a slope" then c.camera.collision = 12.25 + 3.25 * math.cos(i / 90) end
+					if wall == "a wall closing in" then c.camera.collision = 11.5 + 4 * math.cos(i / 360) end
+					run_along(c, c.player.facing)
+					c.step(1)
+					local now = errors(w)
+					if i > 60 then
+						worst = max(worst, change(now, before))
+						for _, one in ipairs(now) do off = max(off, sqrt(one[1] ^ 2 + one[2] ^ 2)) end
+					end
+					before = now
+				end
+				GetCVar = Setting
+				print(string.format("     at most %.1f px off, the largest step %.1f px", off, worst))
+				-- pressing the button stops the swing at once, which the marker shows a frame later: 10.5 px
+				assert(off < 25 and worst < 12)
+			end)
+		end
+	end
+end
+
+-- a tilt the game changes by itself, though none was looked for, is not something behind for good
+test("a camera that swings back is tilted with no button held: found again", function()
+	local w = world()
+	local c = w.client
+	local Setting = GetCVar
+	function GetCVar(name) return name == "cameraSmoothStyle" and "4" or Setting(name) end
+	c.camera.zoom, c.camera.pitch = 15, 0.3
+	w.Camera.Start()
+	local off = 0
+	for i = 1, 600 do
+		c.camera.pitch = 0.3 + 0.2 * math.min(1, max(0, i - 100) / 60)
+		run_along(c, 1)
+		c.step(1)
+		if i > 200 then off = max(off, miss(w)) end
+	end
+	GetCVar = Setting
+	assert(off < 20, off .. " px")
+end)
+
+-- looking steeply down there may be no better place for the waypoint in sight, so it is not to be sought all the time
+test("looking steeply down with a wall behind, the waypoint is not moved over and over", function()
+	for _, pitch in ipairs({ 0.9, 1, 1.15 }) do
+		for _, wall in ipairs({ 6, 9.5, 11 }) do
+			if pitch < 1.1 or wall > 6 then
+				local w = world()
+				local c = w.client
+				c.camera.zoom, c.camera.pitch, c.mouse.right = 15, 0.4, true
+				w.Camera.Start()
+				local moves = 0
+				for i = 1, 1200 do
+					c.camera.pitch = 0.4 + (pitch - 0.4) * math.min(1, i / 60)
+					if i > 100 then c.camera.collision = max(wall, 15 - (i - 100) / 5) end
+					run_along(c, 1)
+					c.step(1)
+					if i == 300 then moves = c.attempts end
+					assert(i < 100 or w.usable, "lost")
+				end
+				moves = (c.attempts - moves) / 15
+				assert(moves < 4, string.format("%.1f moves a second at %.2f, wall %.1f", moves, pitch, wall))
+			end
+		end
+	end
+end)
+
 ---------------------------------------------------------------- height learning
 -- a minute of play: running, with the right mouse held for four seconds in every six
 local function play(w, seconds, step)

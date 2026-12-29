@@ -23,10 +23,17 @@ local RELEASED = 0.3 -- yards short of the zoom at which it is out again
 local OFF_CENTRE = 2 -- yards to the side the waypoint must be for its marker to show the distance
 local ABREAST = 7 -- yards ahead or behind below which the marker says little about how far down the camera looks
 local NARROW = 3.5 -- yards to the side below which it is moved in time, with something in the way
-local STAY = 6 -- frames a waypoint is left for that at least
+local STAY = 0.1 -- seconds a waypoint is left for that at least
+local STEEP = 0.8 -- looking down more than this, nothing better is in sight: it is left where it is
 local CLEAN = 0.05 -- yards short of the zoom still counted as nothing in the way
 local CREPT, FORGET = 0.12, 0.9 -- yards short in a row, each frame's part of the sum, that are a wall closing in slowly
-local SWINGS = 0.006 -- radians by which a wall must explain the marker better where the game swings the camera round itself
+-- where the game swings the camera round itself: how sure the tilt, the way it looks and the distance are from frame to
+-- frame (radians, radians, yards), and the part of the way back behind the player it may go in one
+local SURE_TILT, SURE_YAW, SURE_FAR, BACK = 0.002, 0.001, 0.4, 0.3
+local SETTLING = 0.02 -- part of the difference in tilt taken up in a frame while nothing is in the way
+local FOLLOWED = 0.53 -- the game brings a tilt back to between 0 and 30 degrees by itself: past them it is not held to
+local STRAYING, STRAYED = 0.97, 0.01 -- how much of the straying from where it could look is kept a frame, and how much is too much
+local SHORT = 0.1 -- yards short of the zoom that are something in the way there
 local STEADY = 0.002 -- radians off the settled pitch within which an unmeasurable distance is let pass
 
 -- Height the camera turns about, in yards above the feet. Gnome and Night Elf are measured, others guessed.
@@ -495,7 +502,7 @@ local function Choose(px, py, transform, yaw)
 		for _, distance in ipairs(distances) do
 			for degrees = -180, 170, 10 do
 				local spot, worth = Try(distance, rad(degrees))
-				if worth and abs(distance * cos(rad(degrees))) < ABREAST then worth = worth - 1 end
+				if worth and view.pitch < STEEP and abs(distance * cos(rad(degrees))) < ABREAST then worth = worth - 1 end
 				if worth and (not most or worth > most) then best, most = spot, worth end
 			end
 		end
@@ -527,7 +534,7 @@ local function Plant(px, py, transform, yaw)
 	local before = known and anchor and not anchor.body and (anchor.before or anchor) or nil
 	if before then before.before = nil end
 	anchor = {
-		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0, before = before, late = LATE, age = 0,
+		x = spot.x, y = spot.y, uiMap = transform.uiMap, wait = SETTLE, bad = 0, before = before, late = LATE,
 		beside = abs((spot.x - px) * cos(yaw) + (spot.y - py) * sin(yaw)) < ABREAST, -- there was no better place
 		nearest = min(NEAREST, spot.distance - 2),
 	}
@@ -617,6 +624,8 @@ local tries = 0 -- places looked at without reading the waypoint
 local settled -- the pitch last seen with nothing in the way
 local kept -- the camera's tilt as last known in this session, never above level: a line in the sky is worse than none
 local crept = 0 -- how far short the distance has been of late, added up
+local strayed = 0 -- how far it was lately made to look from where it could
+local lack -- yards the distance fell short of the zoom at the last look, where the camera swings
 local swings = false -- the game turns the camera back behind the player
 local loose = false -- the left button has turned the camera on its own since it was last known which way that looks
 local source -- what the newest camera came from while the marker is on the corpse: "solved", or why it was not
@@ -626,7 +635,7 @@ local carried = false -- the newest camera is the last one known, carried on
 local edges = {}
 
 local function StartOver()
-	offset, pull, lastPitch, settled, known, crept = 0, nil, nil, nil, false, 0
+	offset, pull, lastPitch, settled, known, crept, lack, strayed = 0, nil, nil, nil, false, 0, nil, 0
 end
 
 local function Forget()
@@ -651,6 +660,63 @@ end
 
 local function OffCentre(yaw) return abs(seen.ax * sin(yaw) - seen.ay * cos(yaw)) end
 
+-- With no button held the camera only swings back behind the player, or is pushed in: the tilt stays. One marker then
+-- tells the way it looks and the distance both. The answers that fit it are a line, along which the likeliest is taken:
+-- the tilt as settled, the way it looks between where it was and the player's back, the distance near the last one.
+-- Returns yaw, pitch, and the distance if pushed in.
+local function Swung(expected)
+	local full = seen.dist
+	local short = lack or pull and full - pull or 0
+	local function At(s)
+		seen.dist = full - s
+		local y, p = SolveAngles(expected, settled)
+		seen.dist = full
+		return y, p
+	end
+	local other = short > 1 and short - 0.5 or short + 0.5
+	local y0, p0 = At(short)
+	local y1, p1 = At(other)
+	if not (y0 and y1) then return end
+	y0, y1 = Wrap(y0 - expected), Wrap(y1 - expected)
+	local dy, dp = (y1 - y0) / (other - short), (p1 - p0) / (other - short)
+	-- it turned along with the player, or stayed as they turned, or came back some of the way
+	local stayed = last.turned and -last.turned or 0
+	local back = -Wrap(expected - last.facing) * BACK
+	local low, high = min(0, stayed, back, stayed + back), max(0, stayed, back, stayed + back)
+	local function Likeliest(far)
+		local wp, wy = 1 / SURE_TILT ^ 2, 1 / SURE_YAW ^ 2
+		local top, bottom = wp * dp * (settled - p0), wp * dp * dp + far
+		local step = bottom > 0 and top / bottom or 0
+		local y = y0 + dy * step
+		if y < low or y > high then
+			step = (top + wy * dy * ((y < low and low or high) - y0)) / (bottom + wy * dy * dy)
+		end
+		return max(-short, min(full - 1 - short, step))
+	end
+	local step = Likeliest(1 / SURE_FAR ^ 2)
+	local y = y0 + dy * step
+	-- it is not where it could have got to: something came in its way at once, or went
+	if abs(p0 + dp * step - settled) > 3 * SURE_TILT or y < low - 3 * SURE_YAW or y > high + 3 * SURE_YAW then
+		step = Likeliest(1e-6)
+	end
+	local yaw, pitch = At(short + step)
+	if not yaw then return end
+	lack = short + step
+	-- The game can tilt it too. Taken for something in the way, that has it look ever further from where it could:
+	-- if at the full distance it looks where it could, it was tilted.
+	y = Wrap(yaw - expected)
+	strayed = strayed * STRAYING + y - max(low, min(high, y))
+	if abs(strayed) > STRAYED then
+		local free, tilt = At(0)
+		if free and abs(Wrap(free - yaw + strayed)) < abs(strayed) / 2 then
+			lack, strayed, settled, yaw, pitch = 0, 0, tilt, free, tilt
+		end
+	end
+	if lack < RELEASED then settled = settled + (pitch - settled) * SETTLING end
+	offset = Wrap(yaw - last.facing)
+	return yaw, pitch, lack > SHORT and full - lack or nil
+end
+
 -- Solve the camera of the previous frame from its marker. Returns yaw and pitch, the distance if pushed in,
 -- and whether the yaw, and the pitch, can be kept as the camera's own.
 local function ReadCamera(left)
@@ -666,6 +732,11 @@ local function ReadCamera(left)
 	-- the left button turns the camera on its own, so then there is nothing to expect; and a corpse is too far off
 	-- to say how near the camera is
 	if not known or left or last.left or anchor.body then return yaw, pitch, nil, true, true end
+	if swings and not last.right and settled and settled >= 0 and settled <= FOLLOWED then
+		local y, p, dist = Swung(expected)
+		if y then return y, p, dist, true, false end
+	end
+	lack, strayed = nil, 0
 
 	-- Something in the way pushes the camera in without changing the zoom setting. Read the marker a second
 	-- way, with the yaw we expect and the distance unknown.
@@ -689,7 +760,7 @@ local function ReadCamera(left)
 	end
 	-- A wall pulls the camera straight in and turning swings it round, and neither changes the pitch: the true
 	-- reading is the one that keeps it. With the right button held the yaw is certain.
-	if not yaw or last.right or abs(p - settled) + (swings and SWINGS or 0) <= abs(pitch - settled) then
+	if not yaw or last.right or abs(p - settled) <= abs(pitch - settled) then
 		-- blind, the distance was only held, and the pitch takes up what it has changed by
 		return Wrap(expected), p, dist, true, not blind
 	end
@@ -770,7 +841,6 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 
 	if anchor and not anchor.body and anchor.uiMap ~= transform.uiMap then anchor = nil end
 	if anchor then
-		anchor.age = (anchor.age or 0) + 1
 		local spot = anchor
 		if anchor.before then
 			anchor.late = anchor.late - 1
@@ -805,7 +875,11 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 					unclear = not keepYaw
 					if keepPitch then settled = pitch end
 					kept = max(0, pitch)
-					if keepYaw and not dist then offset = Wrap(yaw - last.facing) end
+					if last.right then
+						offset = 0 -- held, the camera is behind the player, pushed in or not
+					elseif keepYaw and not dist then
+						offset = Wrap(yaw - last.facing)
+					end
 					local nod = lastPitch and pitch - lastPitch or 0
 					lastPitch = pitch
 					if abs(nod) > 0.2 then nod = 0 end
@@ -872,14 +946,15 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 	end
 	view.x, view.y = px, py
 	view.dist = pull and min(pull, drawn) or drawn
-	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right }
+	last = { x = px, y = py, facing = facing, drawn = drawn, left = left, right = right,
+		turned = last and Wrap(facing - last.facing) }
 	return solved
 end
 
 local function NeedsMove(px, py)
 	if not anchor then return true end
 	local gone = sqrt((anchor.x - px) ^ 2 + (anchor.y - py) ^ 2)
-	if known and not anchor.before and anchor.age > STAY then
+	if known and view.pitch < STEEP and not anchor.before and (lately.moved or 0) > STAY then
 		if pull and OffCentre(view.yaw) < NARROW then return true end
 		if not anchor.beside and abs((anchor.x - px) * cos(view.yaw) + (anchor.y - py) * sin(view.yaw)) < ABREAST then return true end
 	end
@@ -892,7 +967,8 @@ local function Settings()
 	fov = Usable(fov) and tonumber(fov) or 90
 	if not (Usable(w) and Usable(h)) then return end
 	local style = GetCVar("cameraSmoothStyle")
-	swings = Usable(style) and tonumber(style) ~= 0
+	local slopes = GetCVar("cameraTerrainTilt") -- the camera tilting with the ground
+	swings = Usable(style) and tonumber(style) ~= 0 and not (Usable(slopes) and tonumber(slopes) == 1)
 	view.w, view.h = w, h
 	view.focal = h * 0.98156 * tan(rad(27)) / tan(rad(fov * 0.3))
 	return true
