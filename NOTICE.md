@@ -27,23 +27,29 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   that is more than elsewhere (Goldshire, 1.75).
 - A short walk to a flight master or a dock, for which upstream drops the hazards, keeps the road preference.
 - With long swims asked for, a road walk does not replace a plain walk that swims over 100 yd more.
-- The planner is changed (2026-12-27), so that preferring roads does not slow it or change how you travel:
-  - `Routing/Path.lua`: what a walk costs is searched without the road preference, and the search for a walk along
-    roads weights its estimate of the way left by 2.5, unless its ends are under 600 yd apart. A walk along roads is
-    drawn only if it is at most 1.6 times as long as the plain walk and meets no hostile town or high zone that one
-    keeps out of;
-    otherwise the plain walk is drawn. A walk along roads counts as the plain walk's length when ways of travel are
-    compared. Its search is given up after 1.5 s of planning CPU, and the plain walk drawn.
-  - `Journey/JourneyWalks.lua` and `Journey/JourneySearch.lua`: a journey's first route draws a long walk as found
-    without the preference, and redraws it along the road once that walk is found. That search is given up after
-    10 s. A walk given up on is not searched along roads again for the same destination until the engine drops its
-    measured walks, as when roads are switched off and on. A replan or a cancelled journey stops the search, and a
-    replan that keeps the route starts it again, with its 10 s counted afresh.
-- The drawn walk no longer jumps to save a few steps (2026-12-28). What a walk costs the planner is untouched. In
-  `Routing/Path.lua` a drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen. Between ends under
-  600 yd apart the drops along the baked edges count too: an edge found to drop is remembered and the walk searched
-  again, up to 12 times, and a walk along roads that drops 8 yd or more, and further than the plain one, is
-  not taken.
+- With roads preferred, a yard off a road weighs three times one on it when a walk is chosen (2026-12-28). Upstream's
+  setting goes no further than that either, and starts at one and a half times. In `Routing/Path.lua` a walk along roads
+  is drawn unless it meets a hostile town or a high zone that the walk across country keeps out of, or, inside a town, is
+  over 1.6 times as long as straight across and as the plain walk (or as many times as the town's box says). What a walk
+  costs when ways of travel are compared is the length of the walk that is drawn.
+- Walks keep off what a player cannot climb (2026-12-28). `Navi/Climb.lua` is Navi's own and reads `Navi_Maps/Climbs/`
+  (below).
+  - `Routing/Path.lua` and `Routing/PathGrid.lua`: a yard of ground weighs up to 5 times as much the steeper it is, and
+    a step nobody can climb is taken only where there is no other way. Each such step counts 200 yd when ways of
+    travel are compared. `Navi_Maps/RoadEdges.lua` is baked with the same weights, its ratios are written on a scale of
+    their own, and those of one cluster are read as they are needed.
+  - `Routing/Path.lua`: the drawn line is looked at against the true ground and floors. A piece that goes up what
+    nobody can climb is drawn again over the ground beside it; where there is no way beside it either, the walk is
+    planned once more without that step, up to 8 times. A line to a goal on a rock ends at its foot.
+- The search is changed (2026-12-28), so that roads and hills do not slow it more than they must:
+  - `Routing/Path.lua`: a search for one walk heads for the goal more the longer it takes. A search for many tells the
+    fewest yards a walk to each can still have, from the way over its frontier.
+  - `Journey/JourneySearch.lua`: that bound is used for the walks a plan waits for. Single walks are searched beside the
+    shared searches for up to 3 times as long as those have taken, and dropped once their journey can no longer win.
+  - `Routing/Planner.lua`: the search for a ride that is shorter than a long walk gives up after 4,000 arrivals, or
+    1,000 where only a first way is asked for.
+- A drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen (2026-12-28), in `Routing/Path.lua`
+  and in the baked edges, so that a walk does not jump to save a few steps.
 - Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
   into (2026-12-28), in `Routing/Path.lua`: such a step weighs 0.05% more when the way is chosen.
 - A place given without a height may stand on any dry floor at its own spot (2026-12-28), in `Routing/Path.lua`.
@@ -106,5 +112,13 @@ can be stood on. `tools/import_floors.py` works them out from the models and the
 No model, triangle, texture, name or file number is stored, and no file of the game is copied. As with the ground
 heights, the game data this is derived from is the property of Blizzard Entertainment, Inc., it is not covered by Navi's
 licence, and it is included only so that the line can follow the floors of the game it was read from.
+
+## Climbs
+
+`Navi_Maps/Climbs/` holds, for each cell of the walking maps, how steep its ground is in five classes, and which steps
+from one cell to the next a player cannot climb. `tools/import_climbs.py` works it out, with `tools/climbs.lua`, from the
+walking maps, ground heights and floors above and from nothing else. As those are, it is derived from the game data of
+Blizzard Entertainment, Inc. and from Shortest Path Forever's walking maps, and is included only so that the way keeps
+to ground that can be walked in the game it was read from.
 
 No file from Drawcraft is included: its MIT licence says that it does not cover its terrain data.

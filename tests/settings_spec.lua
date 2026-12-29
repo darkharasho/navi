@@ -262,7 +262,7 @@ case("the panel: words, order, tooltips, defaults", function()
 	local p = panel()
 	is(p.TitleText:GetText(), "Navi")
 	local tips = {
-		{ "Prefer roads", "Follow roads where they go your way, even if it's a bit longer.", true },
+		{ "Prefer roads", "Keep to roads, even where cutting across is a good deal shorter.", true },
 		{ "Hide in combat", "Hides the line while you're fighting.", false },
 		{ "Show on minimap", "Shows your route on the minimap too.", true },
 		{ "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", false },

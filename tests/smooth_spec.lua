@@ -176,19 +176,19 @@ local function walkable(map, a, b)
 	return reached == tk and at == to
 end
 
--- rough: what a walk with roads off may turn and weave where it goes round ground too steep to climb. Before it kept off
+-- rough: what a walk with roads off may turn where it goes round ground too steep to climb. Before it kept off
 -- that it went straight up it. Yards of the drawn line up ground steeper than 35 degrees, before and now: north-east of
 -- Auberdine 50 and 2 (15 of them steeper than 50 degrees, now none), Goldshire to Westfall 12 and 3.
 local TRIPS = {
 	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, share = 89 },
 	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, share = 92,
-		rough = { turn = 95, zigzags = 10 } },
+		rough = 80 },
 	-- 61.7 degrees, and what is over 60 comes from one place: near -9745, 638 the road moves 16 yd to its side within 30, and the
 	-- walk takes that as one bend of 38 degrees and one of 31 back. Of two ways along the same road cells the search has
 	-- the one that turns later since the price of swimming changed (58 before), though neither goes near water. Both bends
 	-- are rounded, no joint over 21 degrees. A straighter line would leave the road by more than the 8 yd allowed.
 	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, share = 96, turn = 62,
-		rough = { turn = 66 } },
+		rough = 66 },
 	{ name = "Crossroads to Ratchet", map = 1, from = { -440, -2650 }, to = { -950, -3700 }, share = 100 },
 }
 
@@ -219,8 +219,8 @@ for _, roads in ipairs({ true, false }) do
 			drawn.yards, drawn.turn, drawn.zigzags, arcs, sharp,
 			roads and (", %.0f%% road, %.1f yd off it at most"):format(percent, off) or ""))
 		local rough = not roads and trip.rough
-		expect(drawn.zigzags <= (rough and rough.zigzags or drawn.yards / 200), name .. ": weaves")
-		expect(drawn.turn <= (rough and rough.turn or roads and trip.turn or 60), name .. ": turns too much")
+		expect(drawn.zigzags <= drawn.yards / 200, name .. ": weaves")
+		expect(drawn.turn <= (rough or roads and trip.turn or 60), name .. ": turns too much")
 		expect(drawn.joints == 0, name .. ": " .. drawn.joints .. " joints over 25 degrees")
 		rounds = rounds + arcs
 		expect(broken == 0, name .. ": " .. broken .. " rounded segments cannot be walked")

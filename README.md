@@ -65,7 +65,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 
 | Setting | What it does |
 |---|---|
-| **Prefer roads** | Follows roads where they go your way, even if it's a bit longer |
+| **Prefer roads** | Keeps to roads, even where that is a good deal longer than cutting across; off, it takes the shortest way you can walk |
 | **Line color, opacity, thickness** | Loud or subtle, any color you like |
 | **Hide in combat** | Clears the line off the ground while you fight |
 | **Show on minimap** | Draws your route there too |
@@ -117,6 +117,7 @@ Tests that need the game installed, or a checkout of the original engine, say so
 
 `tools/import_engine.py` brings in the route engine. `tools/import_terrain.py` reads ground heights from your own copy
 of the game, and `tools/import_floors.py` the floors of its buildings, bridges and docks.
+`tools/import_climbs.py` works out from those what nobody can climb, so that the line goes round it.
 
 </details>
 

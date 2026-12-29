@@ -24,6 +24,7 @@ local SAME = 2 -- yards two heights of one storey may be apart
 local LAUNCH = 35 -- yards the start of a steered glide may carry them up
 local LOSE = 12 -- yards down to the terrain that are no step but another storey
 local LEAP = 10 -- yards between two frames that are no walk
+local BESIDE = 5 -- yards from where they came down that they are still beside it
 local NEAR = 30 -- yards the engine follows a floor in one
 local HOP = 0.7 -- seconds into a flight from which a key pressed is the next jump's
 local LEVEL = 0.3 -- yards between take-off and landing of a jump that counts as level
@@ -42,6 +43,7 @@ local spot, former -- where they last stood, and a moment before that
 local top -- the highest they can have begun at
 local landing, landed, floored -- the floor the last fall, or glide the aura told of, came down on, when, and if it is no terrain
 local landingMap, landingX, landingY -- where they were when it was last asked for
+local downX, downY -- where they came down on it
 local rose -- whether a steered glide began with the floors still under them that they stood by: no edge did it
 local told -- whether the aura told of the glide, and not only how long it goes on
 local down -- when the last glide ended
@@ -148,6 +150,7 @@ local function Land(map, x, y, now)
 	end
 	landing, landed, floored = z, now, own
 	landingMap, landingX, landingY = map, x, y
+	downX, downY = x, y
 	if abs(z - from.z) <= SAME and (x - from.x) ^ 2 + (y - from.y) ^ 2 < NEAR ^ 2 then
 		Navi.Engine.Follow() -- the storey they set off from, which it still has
 	else
@@ -165,11 +168,12 @@ local function Drop(map, x, y, now)
 	if not z or abs(z - by) > (sure and SAME or 1) then return end
 	landing, landed, floored = z, now, own
 	landingMap, landingX, landingY = map, x, y
+	downX, downY = x, y
 	Navi.Engine.StandOn({ map = map, x = x, y = y, z = z })
 end
 
 -- the floor a glide or a fall has just come down on, for as long as the way may still lead from where it began, and whether it is
--- more than the terrain; gone once something other than their feet has taken them elsewhere
+-- more than the terrain, and whether they are still beside where they came down; gone once something other than their feet has taken them elsewhere
 function Air.Landed(map, x, y, now)
 	if not landing then return end
 	if now < landed or now - landed >= AFTER or map ~= landingMap or (x - landingX) ^ 2 + (y - landingY) ^ 2 > LEAP ^ 2
@@ -178,7 +182,7 @@ function Air.Landed(map, x, y, now)
 		return
 	end
 	landingX, landingY = x, y
-	return landing, floored
+	return landing, floored, (x - downX) ^ 2 + (y - downY) ^ 2 <= BESIDE ^ 2
 end
 
 -- Whether they went up from where they stood: the floor there is under them still. The feet may have been taken to be on a

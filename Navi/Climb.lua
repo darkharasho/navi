@@ -3,9 +3,10 @@
 -- by tools/import_climbs.py) for the engine to price, and checks and mends the drawn line against the true ground.
 --
 -- A cluster's record: the number of nodes (2 bytes); a byte a node, its cell's steepness class 0-4, or 5 where it is on
--- ground too steep to stand on, which nobody gets to but by falling, and for a cell's first node 8 or 16 more where a line over it has to be looked at (steep ground, a floor); a byte a cell with the
--- directions in which nobody gets to the next cell's first node, and one with those that are steep; then 5 bytes for
--- each other such step: node, direction (8 more where nobody gets there), the node it leads to.
+-- ground too steep to stand on, which nobody gets to but by falling, and for a cell's first node 8 or 16 more where a
+-- line over it has to be looked at (steep ground, a floor); a byte a cell with the directions in which nobody gets to
+-- the next cell's first node, and one with those that are steep; then 5 bytes for each other such step: node, direction
+-- (8 more where nobody gets there), the node it leads to.
 local _, Navi = ...
 
 local ns = NaviPathData.ns
