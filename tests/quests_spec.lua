@@ -735,6 +735,229 @@ for _, focused in ipairs({ true, false }) do
 	end
 end
 
+---------------------------------------------------------------- a quest selected during the player's own trip
+-- the installed Questie's focus button (12.23): it unfocuses the old one, then sets its focus and the super tracking
+local function button(id)
+	local c = h.questie.global.db.char
+	local function unfocus()
+		local f = c.TrackerFocus
+		if not f then return end
+		c.TrackerFocus = nil
+		if C_SuperTrack.GetSuperTrackedQuestID() == f then C_SuperTrack.SetSuperTrackedQuestID(0) end
+	end
+	if c.TrackerFocus == id then
+		unfocus()
+	else
+		unfocus()
+		c.TrackerFocus = id
+		if C_SuperTrack.GetSuperTrackedQuestID() ~= id then C_SuperTrack.SetSuperTrackedQuestID(id) end
+	end
+	run(2)
+end
+
+local function game(id)
+	C_SuperTrack.SetSuperTrackedQuestID(id)
+	run(2)
+end
+
+local function ownTrip(yards)
+	h.Trip.Start({ map = 0, x = h.HOME[1], y = h.HOME[2] + (yards or 300) })
+	run(3)
+	is(headed(), "0 " .. (yards or 300))
+end
+
+local ways = { ["in the game"] = game, ["in Questie"] = function(id)
+	h.questie.global.db.char.TrackerFocus = id
+	run(2)
+end, ["with Questie's button"] = button }
+
+for name, select in pairs(ways) do
+	case("a quest selected " .. name .. " ends the player's own trip at once, and is announced", function()
+		with()
+		follow()
+		ownTrip()
+		local notes = #h.notes
+		select(2)
+		is(headed(), "-500 0")
+		is(h.lastNote(), "Wolves / Wolf slain: 0/10 [quest 5]")
+		is(#h.notes, notes + 1)
+	end)
+end
+
+case("the same quest selected again, off and on, counts", function()
+	for _, select in ipairs({ button, function(id) game(0) game(id) end }) do
+		with()
+		follow()
+		select(1)
+		ownTrip()
+		if select == button then button(1) end
+		select(1)
+		is(headed(), "200 0")
+	end
+end)
+
+case("selected on after nothing counts, the one already followed too", function()
+	with()
+	follow()
+	is(headed(), "200 0")
+	ownTrip()
+	game(1)
+	is(headed(), "200 0")
+end)
+
+case("a quest the camera keeps, selected again in the game, is selected", function()
+	with({ before = function()
+		h.questie.global.db.char.TrackerFocus = 1
+		h.client.quest = 2
+	end })
+	follow()
+	is(headed(), "200 0", "Questie's at login:")
+	game(2)
+	is(headed(), "-500 0")
+	game(1)
+	game(2)
+	ownTrip()
+	game(2)
+	is(headed(), "-500 0", "and during an own trip:")
+end)
+
+case("an own trip started after selecting a quest still wins", function()
+	with()
+	follow()
+	button(2)
+	ownTrip()
+	run(20)
+	is(headed(), "0 300")
+	h.Trip.Start({ map = 0, x = h.HOME[1], y = h.HOME[2] + 400 })
+	run(10)
+	is(headed(), "0 400")
+end)
+
+case("focus let go or gone does not end the own trip", function()
+	for _, how in ipairs({ "unfocused", "handed in", "abandoned" }) do
+		local o = world()
+		o.before = function()
+			h.questie.global.db.char.TrackerFocus = 1
+			h.client.quest = 2
+		end
+		h.start(o)
+		follow()
+		game(0)
+		game(2)
+		ownTrip()
+		if how == "unfocused" then
+			game(0)
+		else
+			h.remove(2)
+			if how == "handed in" then h.event("QUEST_TURNED_IN", 2) end
+		end
+		run(10)
+		is(headed(), "0 300", how .. ":")
+	end
+end)
+
+case("a quest accepted and tracked by the game does not end the own trip", function()
+	for _, order in ipairs({ "tracked first", "event first" }) do
+		with()
+		follow()
+		ownTrip()
+		accept(raid(), order)
+		if not h.client.quest or h.client.quest == 0 then C_SuperTrack.SetSuperTrackedQuestID(0) end
+		run(5)
+		is(headed(), "0 300", order .. ":")
+	end
+end)
+
+case("accepted with no line up, then tracked by the game itself: the own trip stays", function()
+	with()
+	ownTrip()
+	follow()
+	h.client.tracked = false
+	accept(raid())
+	run(5)
+	is(headed(), "0 300")
+end)
+
+case("tracking or watching a quest does not end the own trip", function()
+	with({ watches = { 1 } })
+	follow()
+	ownTrip()
+	h.client.watches = { 1, 2 }
+	h.event("QUEST_WATCH_LIST_CHANGED")
+	run(5)
+	is(headed(), "0 300")
+end)
+
+case("focus restored after a reload, by the game, the kept waypoint or Questie late: the own trip comes back", function()
+	for _, how in ipairs({ "game", "kept", "Questie late" }) do
+		local o = with()
+		follow()
+		if how == "game" then game(2) elseif how == "kept" then game(2) else button(2) end
+		ownTrip()
+		local options = world()
+		options.saved, options.notReady = h.disk(), how == "Questie late"
+		if how ~= "kept" then
+			options.before = function()
+				if how == "game" then h.client.quest = 2 else h.questie.global.db.char.TrackerFocus = 2 end
+			end
+		end
+		h.start(options)
+		run(6)
+		if how == "Questie late" then h.questie.ready() end
+		run(10)
+		is(headed(), "0 300", how .. ":")
+		is(NaviCharDB.followQuests, true)
+	end
+end)
+
+case("in combat the choice is kept and followed after the fight", function()
+	with()
+	follow()
+	ownTrip()
+	h.client.combat = true
+	game(2)
+	run(5)
+	h.client.combat = false
+	h.event("PLAYER_REGEN_ENABLED")
+	run(3)
+	is(headed(), "-500 0")
+end)
+
+case("while the way to your body leads, the quest waits, and is taken up after it", function()
+	with()
+	follow()
+	ownTrip()
+	local goal = h.Trip.Goal()
+	h.Trip.Start({ map = 0, x = h.HOME[1] + 40, y = h.HOME[2], corpse = true })
+	run(2)
+	game(2)
+	run(3)
+	is(h.Trip.Goal().corpse, true)
+	h.Trip.Start(goal) -- alive again: their trip is back
+	run(3)
+	is(headed(), "-500 0")
+end)
+
+case("a session with Questie's button: focus, own trip, focus again, and so on", function()
+	with()
+	follow()
+	button(2)
+	is(headed(), "-500 0")
+	ownTrip()
+	button(1)
+	is(headed(), "200 0")
+	ownTrip(350)
+	button(1) -- off: nothing selected
+	is(headed(), "0 350")
+	button(1)
+	is(headed(), "200 0")
+	ownTrip()
+	button(2)
+	is(headed(), "-500 0")
+	follow(false)
+	is(h.client.quest, 2, "and it is the game's again:")
+end)
+
 ---------------------------------------------------------------- no way there
 local function failing(o, fails)
 	h.start(o)

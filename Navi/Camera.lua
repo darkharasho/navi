@@ -413,12 +413,24 @@ function Camera.DropFocus(quest)
 	if held and held.quest == quest then held.quest = 0 end
 end
 
+-- a quest tracked since we last looked, which may be the one already kept: our marker had taken its place
+local picked
+
+function Camera.Picked()
+	local quest = picked
+	picked = nil
+	return quest
+end
+
 -- note anything the player or another addon has tracked since; says whose the waypoint is now
 local function Note()
 	local quest = Quest()
 	if quest and quest ~= lastSeen.quest then
+		if quest ~= 0 then
+			held.newest = "quest"
+			if lastSeen.quest then picked = quest end -- not what was tracked when we began
+		end
 		held.quest, lastSeen.quest = quest, quest
-		if quest ~= 0 then held.newest = "quest" end
 	end
 	for _, other in ipairs(OTHERS) do
 		local name, id = other.name, other.id
@@ -1053,7 +1065,7 @@ function Camera.Start()
 	if started then return end
 	started = true
 	HideMarker()
-	held, ours, lastSeen = { tracked = false }, nil, {}
+	held, ours, lastSeen, picked = { tracked = false }, nil, {}, nil
 	quests:RegisterEvent("QUEST_TURNED_IN")
 	quests:RegisterEvent("QUEST_REMOVED")
 	Note()
