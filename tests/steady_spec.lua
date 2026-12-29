@@ -1,6 +1,7 @@
 -- The line stays where the ground is while one jumps about on ground of several storeys: Navi whole, on real walks
 -- through Stormwind, where the walking map has the ground 40 yd under the streets as well, and beside them nothing else.
 -- Run with: luajit tests/steady_spec.lua
+jit.off() -- the game's Lua has no compiler, and planning is timed
 local abs, max, min, sqrt = math.abs, math.max, math.min, math.sqrt
 local UP, DOWN = 7.9555, 9.6456 -- the client's jump: yards a second, yards a second squared
 local MOST = 1.5 -- yards the line may be off what it was half a second ago, more than the character moved

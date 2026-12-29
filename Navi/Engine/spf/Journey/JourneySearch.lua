@@ -12,6 +12,7 @@ end
 -- route while the proof runs.
 -- Journey.lua starts, steps and cancels the search and follows what it publishes.
 local PROBE_BUDGET = 60 -- ms before switching from candidate costs to shared endpoint searches
+local PROBE_SHARE = 3 -- times as long as the shared searches that later probes may take
 local REFRESH_EVERY = 60
 -- Timed replans replace the followed route only for a worthwhile gain; endpoint costs stay unchanged between
 -- the infrequent batches, except for Remaining() along the walk you are following.
@@ -929,7 +930,7 @@ local function RefreshCosts(forced, replace)
 			local estimated = cost == nil
 			if estimated then
 				local lower = ns.Path.LowerBound(batch.point.map, batch.point, target)
-				cost = math.max(lower, radius, bakedBound(batch, target))
+				cost = math.max(lower, radius, bakedBound(batch, target), batch.asked and batch.asked[i] or 0)
 			end
 			list[#list + 1] = {
 				from = batch.reverse and target or batch.point,
@@ -1044,6 +1045,28 @@ local function RefreshCosts(forced, replace)
 			Offer()
 		end
 	end
+	-- The walks a plan waits for are bounded by the way over the frontier straight on to them, which is far more than
+	-- its radius where the frontier has only hillsides near you left. batch.asked holds those bounds by target.
+	local function ask(planned)
+		for _, leg in ipairs(planned and planned.pendingWalks or {}) do
+			local batch = leg.from.kind == "start" and startBatch or leg.to.kind == "goal" and goalBatch or nil
+			local target = batch and (batch.reverse and leg.from or leg.to)
+			for i, point in ipairs(batch and batch.targets or {}) do
+				if SamePlace(point, target) then
+					batch.asked = batch.asked or {}
+					batch.asked[i] = batch.asked[i] or 0
+				end
+			end
+		end
+	end
+	local function bounds(batch)
+		local job = batch.job
+		for i, yards in pairs(batch.asked or {}) do
+			if batch.costs[i] == nil and job and job.Bound and not job.done then
+				batch.asked[i] = math.max(yards, job.Bound(i))
+			end
+		end
+	end
 	local consider, request, startLandmarks
 	local ruleOutDirect
 	-- Asks again once a bind point's walks have gone far enough that it cannot beat the plan (LandingPending). One
@@ -1084,6 +1107,8 @@ local function RefreshCosts(forced, replace)
 			return
 		end
 		slices, lastRevision = 0, revision
+		bounds(startBatch)
+		bounds(goalBatch)
 		startCosts, goalCosts = walks(startBatch), walks(goalBatch)
 		local goalError = goalBatch.reason
 		-- Why an endpoint has no walk at all, a failed search first. A missing map is not one: its walks are estimated.
@@ -1113,6 +1138,7 @@ local function RefreshCosts(forced, replace)
 			and not goalBatch.reason
 			and not (bound and (preview.charged or preview.arrive) >= bound)
 		local planned = previewed and preview or best()
+		ask(planned)
 		preview = nil
 		if stale() then
 			return
@@ -1240,7 +1266,12 @@ local function RefreshCosts(forced, replace)
 			active(goalBatch, false)
 			return
 		end
-		if #probes > 0 and probeCPU < PROBE_BUDGET then
+		-- Roads and hills send a shared search over half a continent for one place the plan waits for, which a walk
+		-- searched on its own heads for: the probes may take PROBE_SHARE times as long as those have.
+		local shared = (startBatch.job and startBatch.job.cpu or 0) + (goalBatch.job and goalBatch.job.cpu or 0)
+		-- What the plans between them take counts with them: past a goal behind walls each leaves the next a wider choice.
+		local later = probeCPU + (search.plans or 0) + job.cpu < PROBE_BUDGET + PROBE_SHARE * shared
+		if #probes > 0 and (probeCPU < PROBE_BUDGET or later) then
 			offerFeasible(offerable, lead or planned)
 			if stale() then
 				return
@@ -1255,7 +1286,7 @@ local function RefreshCosts(forced, replace)
 				and not reachedAny(goalBatch)
 			-- A reverse frontier may prove the direct walk impossible before its forward probe does.
 			active(goalBatch, direct)
-			local left = #probes
+			local left, beside = #probes, {}
 			for _, probe in ipairs(probes) do
 				local leg, batch = probe.leg, probe.batch
 				if ns.Path.LowerBound(leg.from.map, leg.from, leg.to) >= LANDMARK_PROBE then
@@ -1278,6 +1309,28 @@ local function RefreshCosts(forced, replace)
 					end
 					probeCPU = probeCPU + finished.cpu
 					left = left - 1
+					local over = cost == nil and batch.probes and batch.probes[probe.index] == false
+					if cost and bound and leg.yards then
+						-- time it would have waited for a ride is not lost by walking longer
+						local late = (cost - leg.yards) / lastRunSpeed * 1000
+						for _, later in ipairs(planned.legs) do
+							late = late - (later.wait or 0)
+						end
+						over = (planned.charged or planned.arrive) + late >= bound
+					end
+					if left > 0 and over then
+						-- a journey with a walk nobody can take, or that takes longer than one that is known, needs no other
+						-- walk of it measured
+						left = 0
+						for other, stop in pairs(beside) do
+							if other ~= finished then
+								ns.Path.Cancel(other)
+								probeJobs[other] = nil
+								probeCPU = probeCPU + other.cpu
+								stop()
+							end
+						end
+					end
 					if left == 0 then
 						request(true)
 					end
@@ -1286,6 +1339,9 @@ local function RefreshCosts(forced, replace)
 				pendingProbes[batch][probe.index] = true
 				local probeJob = ns.Path.FindCost(leg.from.map, leg.from, leg.to, answer, waterCost, hazards)
 				probeJobs[probeJob], probeJob.onError = true, Search.JobFailed
+				beside[probeJob] = function()
+					pendingProbes[batch][probe.index] = nil
+				end
 				if direct then
 					ruleOutDirect = function()
 						ns.Path.Cancel(probeJob)
@@ -1456,6 +1512,7 @@ local function RefreshCosts(forced, replace)
 		end
 		if not stale() then
 			startLandmarks()
+			search.plans = (search.plans or 0) + job.cpu
 		end
 		considering = nil
 	end
