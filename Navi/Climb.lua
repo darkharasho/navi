@@ -189,6 +189,7 @@ local ridges, ridgesKept = {}, 0
 local function Ridge(map, x, y, h)
 	local known = ridges[x]
 	if known and known[1] == map and known[2] == y and known[3] == h then return known[4] end
+	if Terrain.Flat(map, x, y, h) then return false end
 	if ridgesKept >= 4096 then ridges, ridgesKept = {}, 0 end
 	if not known then ridgesKept = ridgesKept + 1 end
 	local narrow = Narrow(map, x, y, h)
@@ -838,39 +839,42 @@ function Climb.Middle(st, line)
 end
 
 -- a way pulled straight where that is as easy
-local function Pulled(st, way, rails)
-	-- whether there is a rail, by the point of the grid nearest: one straight after another crosses the same ground
-	local function Rail(x, y, h)
-		local i, j = floor(x / FINE), floor(y / FINE)
-		local row, id = Row(rails, i), j * 64 + floor(h / 3) % 64
-		local rail = row[id]
-		if rail == nil then
-			rail = Ridge(st.map, (i + 0.5) * FINE, (j + 0.5) * FINE, h)
-			row[id] = rail
+local function Pulled(st, way)
+	local out, i, map = { way[1] }, 1, st.map
+	-- whether it is as easy straight on from one point to another; the first look leaves out rails, which take longest
+	local function Clear(a, b, rails)
+		local long = sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		local n, f = math.ceil(long / LOOK), a.z
+		for s = 1, n do
+			local x, y = a.x + (b.x - a.x) * s / n, a.y + (b.y - a.y) * s / n
+			local h, no, steep, own = Foot(map, x, y, f, long / n, 2)
+			if not h or no or steep or h < f - 1.6 or h - f > 1.25 * long / n + 0.35 or not rails and not Walkable(st, x, y, h, false)
+				or rails and own and Ridge(map, x, y, h) then
+				return false
+			end
+			f = h
+			if s % 8 == 0 then pause() end
 		end
-		return rail
+		return abs(f - b.z) <= 1
 	end
-	local out, i = { way[1] }, 1
 	while i < #way do
-		local j, misses, far = i + 1, 0, i + 1
+		local j, misses, clear = i + 1, 0, {}
 		while j < #way and misses < 3 and j - i < 40 do
 			j = j + 1
-			local a, b, clear = way[i], way[j], true
-			local long = sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
-			local n, f = math.ceil(long / LOOK), a.z
-			for s = 1, n do
-				local x, y = a.x + (b.x - a.x) * s / n, a.y + (b.y - a.y) * s / n
-				local h, no, steep, own = Foot(st.map, x, y, f, long / n, 2)
-				if not h or no or steep or h < f - 1.6 or h - f > 1.25 * long / n + 0.35 or not Walkable(st, x, y, h, false)
-					or own and Rail(x, y, h) then
-					clear = false
-					break
-				end
-				f = h
-				if s % 8 == 0 then pause() end
-			end
+			if Clear(way[i], way[j], false) then clear[#clear + 1], misses = j, 0 else misses = misses + 1 end
 			pause()
-			if clear and abs(f - b.z) <= 1 then far, misses = j, 0 else misses = misses + 1 end
+		end
+		local far = clear[#clear] or i + 1
+		if #clear > 0 and not Clear(way[i], way[far], true) then
+			-- along a rail: one after the other, to where three in a row go over it
+			local last, n = far, 1
+			far, j, misses = i + 1, i + 1, 0
+			while j < last - 1 and misses < 3 do
+				j = j + 1
+				while clear[n] < j do n = n + 1 end
+				if clear[n] == j and Clear(way[i], way[j], true) then far, misses = j, 0 else misses = misses + 1 end
+				pause()
+			end
 		end
 		out[#out + 1] = way[far]
 		i = far
@@ -1041,7 +1045,7 @@ function Climb.Mend(st, line, stand, known, about)
 						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
 							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi, MANY[n])
 						if way then
-							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way, known.rails))
+							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
 							weight = Weigh((Climb.Check(st, way)))
 						end
 						Keep(known, way, weight)

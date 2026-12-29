@@ -1524,7 +1524,19 @@ local function AlongRoads(job)
 \tlocal road, cost = run(job.map, job.from, job.to, job.waterCost, false, hz, job)
 \tlocal long = ns.LongSwimming and ns.LongSwimming()
 \tlocal town = TownOf(job.map, job.from, job.to)
-\tif not road or not long and not town and not Strays(hz, road) then
+\tlocal direct = sqrt((job.from.x - job.to.x) ^ 2 + (job.from.y - job.to.y) ^ 2)
+\tif not road then
+\t\treturn road, cost
+\telseif not long and not Strays(hz, road) then
+\t\tlocal plainCost
+\t\tlocal stretch = town and (town.stretch or TOWN_STRETCH)
+\t\tif stretch and cost > direct * stretch then
+\t\t\t-- how long the other walk is does not take the walk itself
+\t\t\tplainCost = run(job.map, job.from, job.to, job.waterCost, true, Unroaded(hz), job)
+\t\tend
+\t\tif plainCost and cost > plainCost * stretch then
+\t\t\treturn run(job.map, job.from, job.to, job.waterCost, false, Unroaded(hz), job)
+\t\tend
 \t\tslice(2) -- what is asked about a long walk as it is handed over takes a while, and all of it in one frame
 \t\treturn road, cost
 \tend
