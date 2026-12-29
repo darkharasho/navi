@@ -31,7 +31,7 @@ local CREPT, FORGET = 0.12, 0.9 -- yards short in a row, each frame's part of th
 -- frame (radians, radians, yards), and the part of the way back behind the player it may go in one
 local SURE_TILT, SURE_YAW, SURE_FAR, BACK = 0.002, 0.001, 0.4, 0.3
 local SETTLING = 0.02 -- part of the difference in tilt taken up in a frame while nothing is in the way
-local FOLLOWED = 0.53 -- the game brings a tilt back to between 0 and 30 degrees by itself: past them it is not held to
+local FOLLOWED = 23 -- degrees down to which the game brings a steeper tilt back by itself, unless set otherwise
 local STRAYING, STRAYED = 0.97, 0.01 -- how much of the straying from where it could look is kept a frame, and how much is too much
 local SHORT = 0.1 -- yards short of the zoom that are something in the way there
 local STEADY = 0.002 -- radians off the settled pitch within which an unmeasurable distance is let pass
@@ -627,6 +627,7 @@ local crept = 0 -- how far short the distance has been of late, added up
 local strayed = 0 -- how far it was lately made to look from where it could
 local lack -- yards the distance fell short of the zoom at the last look, where the camera swings
 local swings = false -- the game turns the camera back behind the player
+local holds = 0 -- the steepest tilt the game then leaves as it is
 local loose = false -- the left button has turned the camera on its own since it was last known which way that looks
 local source -- what the newest camera came from while the marker is on the corpse: "solved", or why it was not
 local slipYaw, slipPitch = 0, 0 -- what is left of the last jump between two such cameras
@@ -732,7 +733,7 @@ local function ReadCamera(left)
 	-- the left button turns the camera on its own, so then there is nothing to expect; and a corpse is too far off
 	-- to say how near the camera is
 	if not known or left or last.left or anchor.body then return yaw, pitch, nil, true, true end
-	if swings and not last.right and settled and settled >= 0 and settled <= FOLLOWED then
+	if swings and not last.right and settled and settled >= 0 and settled <= holds then
 		local y, p, dist = Swung(expected)
 		if y then return y, p, dist, true, false end
 	end
@@ -969,6 +970,13 @@ local function Settings()
 	local style = GetCVar("cameraSmoothStyle")
 	local slopes = GetCVar("cameraTerrainTilt") -- the camera tilting with the ground
 	swings = Usable(style) and tonumber(style) ~= 0 and not (Usable(slopes) and tonumber(slopes) == 1)
+	if swings then
+		local limit = GetCVar("cameraPitchSmoothMax")
+		limit = Usable(limit) and tonumber(limit)
+		if not (limit and limit > 0 and limit < 90) then limit = FOLLOWED end
+		-- it comes to rest right at the limit; style 1 only turns the camera; steeper than STEEP it cannot be read so
+		holds = tonumber(style) == 1 and STEEP or min(STEEP, rad(limit + 0.5))
+	end
 	view.w, view.h = w, h
 	view.focal = h * 0.98156 * tan(rad(27)) / tan(rad(fov * 0.3))
 	return true

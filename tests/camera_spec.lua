@@ -264,6 +264,49 @@ for _, style in ipairs({ "1", "2", "4" }) do
 	end
 end
 
+-- Let go of while looking down further than the game leaves it, the camera is brought back up to its limit by the game
+-- (style 4), or stays (style 1): the first is no wall, and the second no reason to miss one
+for _, case in ipairs({ { style = "4", limit = "23", to = 23 }, { style = "4", limit = "10", to = 10 }, { style = "1", limit = "23" } }) do
+	for _, wall in ipairs({ "a slope", "a wall" }) do
+		test("camera style " .. case.style .. ", limit " .. case.limit .. ", let go of at 35 degrees, " .. wall .. " behind", function()
+			local w = world()
+			local c = w.client
+			local Setting = GetCVar
+			local set = { cameraSmoothStyle = case.style, cameraPitchSmoothMax = case.limit }
+			function GetCVar(name) return set[name] or Setting(name) end
+			c.camera.zoom, c.camera.pitch, c.camera.pivot = 15, 0.233, 1.856 -- taken for 1.8
+			w.Camera.Start()
+			local all, far = 0, 0
+			for i = 1, 3600 do
+				local since = i % 600
+				c.mouse.right = since < 120
+				if since < 60 then
+					c.camera.pitch = c.camera.pitch + (math.rad(35) - c.camera.pitch) * 0.1
+				elseif since >= 120 and case.to then
+					c.camera.pitch = c.camera.pitch + (math.rad(case.to) - c.camera.pitch) * 0.03
+				end
+				c.player.facing = 1 + (case.to and 0 or 0.5 * sin(i / 90))
+				if c.mouse.right then
+					c.camera.yaw = c.player.facing
+				else
+					c.camera.yaw = c.camera.yaw + (c.player.facing - c.camera.yaw) * (1 - math.exp(-1 / 24))
+				end
+				c.camera.collision = wall == "a slope" and 12.25 + 3.25 * math.cos(i / 90) or 11 + 5 * math.cos(i / 50)
+				run_along(c, c.player.facing)
+				c.step(1)
+				if i > 120 then
+					all = all + 1
+					if miss(w) > 20 then far = far + 1 end
+				end
+			end
+			GetCVar = Setting
+			print(string.format("     %.1f%% of frames over 20 px off", 100 * far / all))
+			-- while the game brings it back a wall is read as before the tilt was ever held to: 8.6 and 12.9% then
+			assert(far / all < 0.13)
+		end)
+	end
+end
+
 -- a tilt the game changes by itself, though none was looked for, is not something behind for good
 test("a camera that swings back is tilted with no button held: found again", function()
 	local w = world()
