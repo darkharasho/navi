@@ -6,8 +6,9 @@ local AFTER = 60 -- frames from landing to when the feet must be right
 
 -- Walks off the ledge. Returns how far the feet are off a second after landing, how far it was down, and the frames of
 -- the fall in which the line was taken for a glide. With an aura on them the character comes down no faster than speed,
--- after being carried up by launch.
-return function(map, x, y, z, dx, dy, aura, speed, launch)
+-- after being carried up by launch. With taxi one takes them back to the top a third of a second after landing, and it is a
+-- second after that.
+return function(map, x, y, z, dx, dy, aura, speed, launch, taxi)
 	local client = dofile("tests/client.lua")
 	-- the engine searches for so long a frame: by a clock of its own, a busy computer does not make the new way late
 	local clock = 0
@@ -55,6 +56,12 @@ return function(map, x, y, z, dx, dy, aura, speed, launch)
 		client.falling = from ~= nil and frames > 1
 		client.step(1)
 		if Navi.Air.Aloft() then glided = glided + 1 end
+		if taxi and landed and i - landed == 20 then
+			client.taxi = true
+			client.step(120)
+			client.taxi, p.x, p.y, height, landed, taxi = false, x, y, z, i, nil
+			dx, dy = 0, 0
+		end
 		if landed and i - landed == AFTER then return (Navi.Line.feet or 999) - height, z - height, glided end
 	end
 	error("never came down")

@@ -37,6 +37,11 @@ local GLIDES = {
 		{ 0, -422.08, -1478.58, 91.51, 0.187, 0.982 }, { 0, -439.86, -1469.1, 93.04, 0.75, 0.661 },
 		{ 0, -440.69, -1467.76, 93, 0.884, 0.468 }, { 1, 1521.13, -4376.71, 18.39, -0.877, 0.481 },
 		{ 1, 2671.62, -314.03, 107.76, 0.947, 0.322 } },
+	{ name = "Walk on Air off an edge, the feet taken to be below it", aura = "Walk on Air", speed = 4,
+		{ 0, 1634.38, 238.36, -49.95, -0.443, 0.897 }, { 1, 1675.88, -4431.25, 25.04, 0.361, -0.933 } },
+	{ name = "a taxi back up right after", aura = "Slow Fall", speed = 7, taxi = true,
+		{ 0, -8773.87, 420.43, 103.9, -0.597, 0.802 }, { 0, -8601.14, 1178.33, 22.1, 0.511, 0.859 },
+		{ 0, -8510.62, 1192.2, 17.2, 0.939, 0.345 } },
 }
 
 local failures = 0
@@ -44,7 +49,7 @@ for _, glide in ipairs(GLIDES) do
 	local wrong = {}
 	for _, at in ipairs(glide) do
 		local map, x, y, z, dx, dy = unpack(at)
-		local ok, off, down, glided = pcall(fall, map, x, y, z, dx, dy, glide.aura, glide.speed, glide.launch)
+		local ok, off, down, glided = pcall(fall, map, x, y, z, dx, dy, glide.aura, glide.speed, glide.launch, glide.taxi)
 		if not (ok and abs(off) < 1 and glided > 0) then
 			wrong[#wrong + 1] = ok and string.format("map %d (%.0f, %.0f), %.0f yd down: feet %.1f yd off, a glide for %d frames",
 				map, x, y, down, off, glided) or string.format("map %d (%.0f, %.0f): %s", map, x, y, off)

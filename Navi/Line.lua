@@ -604,7 +604,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
 	-- come down from a glide, they are on the floor found there, and the line may still be up where it began
 	local down, floored
-	if Air and not falling then down, floored = Air.Landed(now) end
+	if Air and not falling then down, floored = Air.Landed(map, x, y, now) end
 	if down then
 		if not going then feetFloor, feetOwn, feetGap, moved = down, floored, 0, 0 end
 		if line and abs(line - down) > FLOOR then line, by, on, deck = nil, nil, false, false end
