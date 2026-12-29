@@ -407,6 +407,12 @@ local function Retime(planned)
 	end
 end
 
+-- Whether a walk could not be found. Where there is no walking map, as by the Deeprun Tram, that is no fault of the plan,
+-- and the walk is as long as it was planned; but one planned before its map was loaded is to be planned again.
+local function Broken(leg)
+	return leg.walkError and (leg.walkError ~= "nodata" or ns.Path.HasData(leg.from.map))
+end
+
 -- Compare against this route's own measured legs, at the same departure time as the challenger.
 -- Reusing an earlier arrival would make the first offered route unfairly hard to replace.
 local function EstimateKept(now)
@@ -455,7 +461,7 @@ local function EstimateKept(now)
 			end
 		end
 		local yards = leg.yards or duration / 1000 * lastRunSpeed
-		if leg.walkError then
+		if Broken(leg) then
 			return nil
 		end
 		if leg.mode == "walk" then
@@ -562,8 +568,105 @@ local function Rough(planned)
 	return rough
 end
 
+-- A route that takes the place of the one you walk leaves the line as it is from you to HOLD yards on, and goes over
+-- to its own where the two next meet, if it runs beside the old one within BESIDE yards until there.
+local HOLD, BESIDE, MEET, FURTHEST = 40, 8, 1, 120
+
+---@return SPFWalkPoint
+local function Between(a, b, t)
+	local az, bz = a.z or a.ground, b.z or b.ground
+	return {
+		map = a.map,
+		x = a.x + (b.x - a.x) * t,
+		y = a.y + (b.y - a.y) * t,
+		z = az and bz and az + (bz - az) * t or az or bz,
+		depth = a.depth and b.depth,
+	}
+end
+
+---@param planned SPFPlan
+local function HoldLine(planned)
+	local was, leg, here = followed and followed.legs[progress.index], planned.legs[1], Here()
+	if not (here and was and leg and was.mode == "walk" and leg.mode == "walk" and was.measured and leg.measured) then
+		return
+	end
+	local old, new = was.walkPoints, leg.walkPoints
+	if old == new then
+		return
+	end
+	local found, along = ns.OnWalk(old, here)
+	if not found then
+		return
+	end
+	-- as much of the new line as can matter, as each look goes over all of it
+	local head, long = { new[1] }, 0
+	for i = 2, #new do
+		local a, b = new[i - 1], new[i]
+		head[i], long = b, long + math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		if long > 2 * FURTHEST then
+			break
+		end
+	end
+	local a, gone, last = Between(old[found - 1], old[found], along), 0, math.huge
+	local line = { a }
+	for i = found, #old do
+		local b = old[i]
+		if old[i - 1].jump then -- which is not cut in two
+			return
+		end
+		local yards = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		local steps = math.max(1, math.ceil(yards / 4))
+		for step = 1, steps do
+			local p = Between(a, b, step / steps)
+			local at, _, left, _, gap = ns.OnWalk(head, p, BESIDE)
+			if not at or left > last + 1 then
+				return
+			end
+			gone, last = gone + yards / steps, left
+			if gap <= MEET and (gone >= HOLD or i == #old and step == steps) then
+				if new[at - 1].jump then
+					return
+				end
+				line[#line + 1] = p
+				for j = at, #new do
+					line[#line + 1] = new[j]
+				end
+				for key, value in pairs(new) do
+					if type(key) ~= "number" then
+						line[key] = value
+					end
+				end
+				local entry = Walks.Measured(leg)
+				if entry then
+					entry.points = line
+				end
+				leg.walkPoints = line
+				return
+			end
+			if gone > FURTHEST then
+				return
+			end
+		end
+		line[#line + 1], a = b, b
+	end
+end
+
+-- Whether a plan that has to replace the route leads the same way as the walk you are on, for no fewer yards worth it.
+---@param planned SPFPlan
+local function SameWalk(planned, here)
+	local was, leg = followed.legs[progress.index], planned.legs[1]
+	if not (here and was and leg and was.mode == "walk" and leg.mode == "walk" and was.measured and leg.yards) then
+		return false
+	end
+	local left = Remaining(was, here, was.walkCost or was.yards)
+	return left ~= nil and left - leg.yards <= math.max(30, 0.1 * left)
+end
+
 ---@param planned SPFPlan?
 local function Commit(planned)
+	if planned and followed and followed ~= planned then
+		HoldLine(planned)
+	end
 	-- The route it replaces is never followed again: its later walks stop staging (#1641).
 	if followed and followed ~= planned then
 		Walks.Drop(followed)
@@ -641,7 +744,7 @@ FinishSearch = function()
 		and (overWalk or uncast and gain > 0 or Worthwhile(gain, estimate.arrive - planned.now))
 	local valid = true
 	for _, leg in ipairs(planned and planned.legs or {}) do
-		if leg.walkError then
+		if Broken(leg) then
 			valid = false
 		end
 	end
@@ -657,6 +760,11 @@ FinishSearch = function()
 	end
 	if search.replace then
 		keep = false
+	end
+	-- A zone's border crossed or a floor made sure of has the walk searched again, but only a changed setting moves the
+	-- line under you.
+	if same and not search.setting and SameWalk(planned, Here()) then
+		keep = true
 	end
 	if not keep and followed and (UnitOnTaxi("player") or search.replace and planned == followed) then
 		-- Boarding can happen while the candidate is planning or its walks are being drawn.
@@ -794,10 +902,13 @@ end
 -- One search owns the callbacks' shared revision, preview and probe budget across resumes.
 ---@param forced boolean?
 ---@param replace boolean? the followed route is no longer valid
-local function RefreshCosts(forced, replace)
+---@param setting boolean? the travel policy changed
+local function RefreshCosts(forced, replace, setting)
 	CancelPaths()
 	pairProbes = {}
+	setting = setting or search and search.setting
 	search = { initial = not followed, forced = forced, replace = replace or (search and search.replace) }
+	search.setting = setting
 	local here = Here()
 	if here and goal then
 		-- The start could be on a street or under it: plan from both, and again once the floor settles.
@@ -1828,7 +1939,7 @@ local function Poll(changed, replace)
 		-- A setting, your level or a zone you stand in or land in changed what to avoid, from where you stand now.
 		local costsChanged = Avoid()
 		if changed or costsChanged then
-			RefreshCosts(true, replace)
+			RefreshCosts(true, replace, changed)
 			return true
 		end
 	end

@@ -91,13 +91,15 @@ local function walked(trip, preferRoads)
 	return table.concat(ways, ", then "), yards
 end
 
+-- least: yards that are walked, up to the first ride where there is one, for a trip that stalls compares nothing
 local TRIPS = {
 	-- from Ironforge the Hearthstone does save a minute and a half of a walk by road; from here it saves nothing, on no way
-	{ name = "to Thorium Point, Hearthstone at Kharanos", from = { -5560, -540 }, to = THORIUM, hearth = true, yards = 3000 },
+	{ name = "to Thorium Point, Hearthstone at Kharanos", from = { -5560, -540 }, to = THORIUM, hearth = true, yards = 3000,
+		least = 2900 },
 	{ name = "to Menethil, flights known", from = { -5050, -780 }, to = { -3750, -830 }, hearth = true, taxi = { 6, 7 },
-		yards = 3000 },
+		yards = 3000, least = 450 },
 	{ name = "to Menethil, by the tram and the boats", from = { -5050, -780 }, to = { -3750, -830 }, hearth = true,
-		yards = 3000 },
+		yards = 3000, least = 600 },
 }
 
 local failures = 0
@@ -105,9 +107,9 @@ for _, trip in ipairs(TRIPS) do
 	local plain = walked(trip, false)
 	local road, yards = walked(trip, true)
 	print(string.format("walked: %s: %s (%.0f yd walked)", trip.name, road, yards))
-	if road ~= plain or yards == 0 then -- none walked is none to compare
+	if road ~= plain or yards < trip.least then
 		failures = failures + 1
-		print("FAIL " .. trip.name .. ": " .. road .. "; with roads off: " .. plain)
+		print("FAIL " .. trip.name .. ": " .. road .. "; with roads off: " .. plain .. "; " .. yards .. " yd walked")
 	end
 end
 check(failures == 0, failures .. " journeys travelled another way for preferring roads")

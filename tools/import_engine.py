@@ -161,6 +161,173 @@ local PROBE_SHARE = 3 -- times as long as the shared searches that later probes 
 \t\tend
 \t\tconsidering = nil
 """),
+        ("""-- Compare against this route's own measured legs, at the same departure time as the challenger.
+-- Reusing an earlier arrival would make the first offered route unfairly hard to replace.
+local function EstimateKept(now)
+""",
+         """-- Whether a walk could not be found. Where there is no walking map, as by the Deeprun Tram, that is no fault of the plan,
+-- and the walk is as long as it was planned; but one planned before its map was loaded is to be planned again.
+local function Broken(leg)
+\treturn leg.walkError and (leg.walkError ~= "nodata" or ns.Path.HasData(leg.from.map))
+end
+
+-- Compare against this route's own measured legs, at the same departure time as the challenger.
+-- Reusing an earlier arrival would make the first offered route unfairly hard to replace.
+local function EstimateKept(now)
+"""),
+        ("""\t\tif leg.walkError then
+\t\t\treturn nil
+\t\tend
+""",
+         """\t\tif Broken(leg) then
+\t\t\treturn nil
+\t\tend
+"""),
+        ("""\t\tif leg.walkError then
+\t\t\tvalid = false
+\t\tend
+""",
+         """\t\tif Broken(leg) then
+\t\t\tvalid = false
+\t\tend
+"""),
+        ("""---@param planned SPFPlan?
+local function Commit(planned)
+""",
+         """-- A route that takes the place of the one you walk leaves the line as it is from you to HOLD yards on, and goes over
+-- to its own where the two next meet, if it runs beside the old one within BESIDE yards until there.
+local HOLD, BESIDE, MEET, FURTHEST = 40, 8, 1, 120
+
+---@return SPFWalkPoint
+local function Between(a, b, t)
+\tlocal az, bz = a.z or a.ground, b.z or b.ground
+\treturn {
+\t\tmap = a.map,
+\t\tx = a.x + (b.x - a.x) * t,
+\t\ty = a.y + (b.y - a.y) * t,
+\t\tz = az and bz and az + (bz - az) * t or az or bz,
+\t\tdepth = a.depth and b.depth,
+\t}
+end
+
+---@param planned SPFPlan
+local function HoldLine(planned)
+\tlocal was, leg, here = followed and followed.legs[progress.index], planned.legs[1], Here()
+\tif not (here and was and leg and was.mode == "walk" and leg.mode == "walk" and was.measured and leg.measured) then
+\t\treturn
+\tend
+\tlocal old, new = was.walkPoints, leg.walkPoints
+\tif old == new then
+\t\treturn
+\tend
+\tlocal found, along = ns.OnWalk(old, here)
+\tif not found then
+\t\treturn
+\tend
+\t-- as much of the new line as can matter, as each look goes over all of it
+\tlocal head, long = { new[1] }, 0
+\tfor i = 2, #new do
+\t\tlocal a, b = new[i - 1], new[i]
+\t\thead[i], long = b, long + math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+\t\tif long > 2 * FURTHEST then
+\t\t\tbreak
+\t\tend
+\tend
+\tlocal a, gone, last = Between(old[found - 1], old[found], along), 0, math.huge
+\tlocal line = { a }
+\tfor i = found, #old do
+\t\tlocal b = old[i]
+\t\tif old[i - 1].jump then -- which is not cut in two
+\t\t\treturn
+\t\tend
+\t\tlocal yards = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+\t\tlocal steps = math.max(1, math.ceil(yards / 4))
+\t\tfor step = 1, steps do
+\t\t\tlocal p = Between(a, b, step / steps)
+\t\t\tlocal at, _, left, _, gap = ns.OnWalk(head, p, BESIDE)
+\t\t\tif not at or left > last + 1 then
+\t\t\t\treturn
+\t\t\tend
+\t\t\tgone, last = gone + yards / steps, left
+\t\t\tif gap <= MEET and (gone >= HOLD or i == #old and step == steps) then
+\t\t\t\tif new[at - 1].jump then
+\t\t\t\t\treturn
+\t\t\t\tend
+\t\t\t\tline[#line + 1] = p
+\t\t\t\tfor j = at, #new do
+\t\t\t\t\tline[#line + 1] = new[j]
+\t\t\t\tend
+\t\t\t\tfor key, value in pairs(new) do
+\t\t\t\t\tif type(key) ~= "number" then
+\t\t\t\t\t\tline[key] = value
+\t\t\t\t\tend
+\t\t\t\tend
+\t\t\t\tlocal entry = Walks.Measured(leg)
+\t\t\t\tif entry then
+\t\t\t\t\tentry.points = line
+\t\t\t\tend
+\t\t\t\tleg.walkPoints = line
+\t\t\t\treturn
+\t\t\tend
+\t\t\tif gone > FURTHEST then
+\t\t\t\treturn
+\t\t\tend
+\t\tend
+\t\tline[#line + 1], a = b, b
+\tend
+end
+
+-- Whether a plan that has to replace the route leads the same way as the walk you are on, for no fewer yards worth it.
+---@param planned SPFPlan
+local function SameWalk(planned, here)
+\tlocal was, leg = followed.legs[progress.index], planned.legs[1]
+\tif not (here and was and leg and was.mode == "walk" and leg.mode == "walk" and was.measured and leg.yards) then
+\t\treturn false
+\tend
+\tlocal left = Remaining(was, here, was.walkCost or was.yards)
+\treturn left ~= nil and left - leg.yards <= math.max(30, 0.1 * left)
+end
+
+---@param planned SPFPlan?
+local function Commit(planned)
+\tif planned and followed and followed ~= planned then
+\t\tHoldLine(planned)
+\tend
+"""),
+        ("""\tif search.replace then
+\t\tkeep = false
+\tend
+\tif not keep and followed and (Uni""",
+         """\tif search.replace then
+\t\tkeep = false
+\tend
+\t-- A zone's border crossed or a floor made sure of has the walk searched again, but only a changed setting moves the
+\t-- line under you.
+\tif same and not search.setting and SameWalk(planned, Here()) then
+\t\tkeep = true
+\tend
+\tif not keep and followed and (Uni"""),
+        ("""---@param replace boolean? the followed route is no longer valid
+local function RefreshCosts(forced, replace)
+\tCancelPaths()
+\tpairProbes = {}
+\tsearch = { initial = not followed, forced = forced, replace = replace or (search and search.replace) }
+""",
+         """---@param replace boolean? the followed route is no longer valid
+---@param setting boolean? the travel policy changed
+local function RefreshCosts(forced, replace, setting)
+\tCancelPaths()
+\tpairProbes = {}
+\tsetting = setting or search and search.setting
+\tsearch = { initial = not followed, forced = forced, replace = replace or (search and search.replace) }
+\tsearch.setting = setting
+"""),
+        ("""\t\t\tRefreshCosts(true, replace)
+\t\t\treturn true
+""",
+         """\t\t\tRefreshCosts(true, replace, changed)
+\t\t\treturn true
+"""),
     ),
     "Routing/Planner.lua": (
         ("""local LONG_WALK, RIDE_MARGIN = 600000, 1.1

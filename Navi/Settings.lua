@@ -245,7 +245,7 @@ local function Build()
 	panel.TitleText:SetText("Navi")
 	Restore()
 
-	Checkbox("preferRoads", "Prefer roads", "Follow roads where they go your way, even if it's a bit longer.", -32)
+	Checkbox("preferRoads", "Prefer roads", "Keep to roads, even where cutting across is a good deal shorter.", -32)
 	Swatch(-64)
 	Slider("opacity", "Opacity", -112)
 	Slider("thickness", "Thickness", -156)

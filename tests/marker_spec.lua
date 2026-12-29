@@ -455,13 +455,22 @@ case("waiting on a pier: the sign keeps its place after a reload, and after step
 		local apart = off(dock, dock.z, dock.z)
 		assert(apart < 8, what .. ": " .. apart .. " px off")
 	end
+	-- at a run, as nobody leaps 15 yards: that there and back again is what being carried by a boat looks like
+	local function offAndBack()
+		client.player.speed = RUN
+		for step = RUN / 60, 30, RUN / 60 do
+			place(dock.map, dock.x, dock.y + math.min(step, 30 - step))
+			run(1 / 60)
+			assert(snap().state ~= "riding", "taken for aboard on foot")
+		end
+		client.player.speed = 0
+	end
 	there("walked there")
 	reload()
 	routed()
 	run(3)
 	there("after a reload")
-	place(dock.map, dock.x, dock.y + 15)
-	run(2)
+	offAndBack()
 	there("off and back")
 	-- after a crash, or a pick made on the pier: nothing knows which floor you are on
 	start()
@@ -470,8 +479,7 @@ case("waiting on a pier: the sign keeps its place after a reload, and after step
 	run(3)
 	is(snap().state, "waiting")
 	there("picked on the pier")
-	place(dock.map, dock.x, dock.y + 15)
-	run(2)
+	offAndBack()
 	there("picked there, off and back")
 end)
 
