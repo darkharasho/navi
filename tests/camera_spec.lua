@@ -266,9 +266,15 @@ end
 
 -- Let go of while looking down further than the game leaves it, the camera is brought back up to its limit by the game
 -- (style 4), or stays (style 1): the first is no wall, and the second no reason to miss one
-for _, case in ipairs({ { style = "4", limit = "23", to = 23 }, { style = "4", limit = "10", to = 10 }, { style = "1", limit = "23" } }) do
+for _, case in ipairs({
+	{ style = "4", limit = "23", to = 23, way = "straight", ["a slope"] = 0.02, ["a wall"] = 0.1 },
+	{ style = "4", limit = "10", to = 10, way = "straight", ["a slope"] = 0.02, ["a wall"] = 0.13 },
+	-- turning only once the tilt is at rest, right at the limit it is to be held to: with one a degree lower these fail
+	{ style = "4", limit = "23", to = 23, way = "then turning with the keys", ["a slope"] = 0.02, ["a wall"] = 0.13 },
+	{ style = "1", limit = "23", way = "winding", ["a slope"] = 0.02, ["a wall"] = 0.02 },
+}) do
 	for _, wall in ipairs({ "a slope", "a wall" }) do
-		test("camera style " .. case.style .. ", limit " .. case.limit .. ", let go of at 35 degrees, " .. wall .. " behind", function()
+		test(string.format("camera style %s, limit %s, let go of at 35 degrees, %s, %s behind", case.style, case.limit, case.way, wall), function()
 			local w = world()
 			local c = w.client
 			local Setting = GetCVar
@@ -276,7 +282,7 @@ for _, case in ipairs({ { style = "4", limit = "23", to = 23 }, { style = "4", l
 			function GetCVar(name) return set[name] or Setting(name) end
 			c.camera.zoom, c.camera.pitch, c.camera.pivot = 15, 0.233, 1.856 -- taken for 1.8
 			w.Camera.Start()
-			local all, far = 0, 0
+			local all, far, turned = 0, 0, 1
 			for i = 1, 3600 do
 				local since = i % 600
 				c.mouse.right = since < 120
@@ -285,7 +291,11 @@ for _, case in ipairs({ { style = "4", limit = "23", to = 23 }, { style = "4", l
 				elseif since >= 120 and case.to then
 					c.camera.pitch = c.camera.pitch + (math.rad(case.to) - c.camera.pitch) * 0.03
 				end
-				c.player.facing = 1 + (case.to and 0 or 0.5 * sin(i / 90))
+				-- the keys turn 180 degrees a second: half a second one way, a second and a half on, then the other way
+				if case.way == "then turning with the keys" and since >= 300 and i % 120 < 30 then
+					turned = turned + (i % 240 < 120 and 1 or -1) * math.pi / 60
+				end
+				c.player.facing = turned + (case.way == "winding" and 0.5 * sin(i / 90) or 0)
 				if c.mouse.right then
 					c.camera.yaw = c.player.facing
 				else
@@ -302,7 +312,7 @@ for _, case in ipairs({ { style = "4", limit = "23", to = 23 }, { style = "4", l
 			GetCVar = Setting
 			print(string.format("     %.1f%% of frames over 20 px off", 100 * far / all))
 			-- while the game brings it back a wall is read as before the tilt was ever held to: 8.6 and 12.9% then
-			assert(far / all < 0.13)
+			assert(far / all < case[wall])
 		end)
 	end
 end
