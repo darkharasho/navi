@@ -202,6 +202,31 @@ local function questie(places, options)
 		},
 		db = { char = { TrackedQuests = {}, AutoUntrackedQuests = {} }, profile = {} },
 	}
+	-- as 12.23's _RestoreSavedFocus and FocusQuest (Modules/Tracker): the saved focus is applied by telling the game, if it
+	-- tracks something else; a quest whose data is not there yet is waited for until the deadline, then unfocused
+	function q.restore(canWait)
+		local char = q.global.db.char
+		local id = char.TrackerFocus
+		if not id then return true end
+		if entries[id] then
+			if C_SuperTrack.GetSuperTrackedQuestID() ~= id then C_SuperTrack.SetSuperTrackedQuestID(id) end
+			return true
+		end
+		if canWait then return false end
+		char.TrackerFocus = nil
+		if C_SuperTrack.GetSuperTrackedQuestID() == id then C_SuperTrack.SetSuperTrackedQuestID(0) end
+		return true
+	end
+	-- the "follow super tracking" option: Questie's focus copies the game's super tracked quest
+	if options.follows then
+		q.global.db.profile.trackerFollowSuperTracking = true
+		local frame = CreateFrame("Frame")
+		frame:RegisterEvent("SUPER_TRACKING_CHANGED")
+		frame:SetScript("OnEvent", function()
+			local id = C_SuperTrack.GetSuperTrackedQuestID()
+			if canaccessvalue(id) then q.global.db.char.TrackerFocus = id ~= 0 and id or nil end
+		end)
+	end
 	function q.ready()
 		q.global.API.isReady = true
 		for _, fn in ipairs(ready) do fn() end
