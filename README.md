@@ -65,7 +65,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 
 | Setting | What it does |
 |---|---|
-| **Prefer roads** | Follows roads where they go your way, even if it's a bit longer |
+| **Prefer roads** | Keeps to roads, even where that is a good deal longer than cutting across; off, it takes the shortest way you can walk |
 | **Line color, opacity, thickness** | Loud or subtle, any color you like |
 | **Hide in combat** | Clears the line off the ground while you fight |
 | **Show on minimap** | Draws your route there too |
