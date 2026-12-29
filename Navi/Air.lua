@@ -40,7 +40,7 @@ local felt -- whether the client has said they fall since they got it
 local aloft, aloftAt -- whether they glide, and when that was last looked at
 local spot, former -- where they last stood, and a moment before that
 local top -- the highest they can have begun at
-local landing, landed, floored -- the floor the last glide the aura told of came down on, when, and if it is no terrain
+local landing, landed, floored -- the floor the last fall, or glide the aura told of, came down on, when, and if it is no terrain
 local landingMap, landingX, landingY -- where they were when it was last asked for
 local rose -- whether a steered glide began with the floors still under them that they stood by: no edge did it
 local told -- whether the aura told of the glide, and not only how long it goes on
@@ -155,7 +155,20 @@ local function Land(map, x, y, now)
 	end
 end
 
--- the floor a glide has just come down on, for as long as the way may still lead from where it began, and whether it is
+-- A fall is over: how long it took says how far down, and the engine is told the floor there. By the walking map alone it may
+-- be on more than one storey, and a line that is still up at the edge would keep the feet up there.
+local function Drop(map, x, y, now)
+	if not (began and deep) or aura or Air.Carried() then return end
+	local t = now - began
+	local by = base + up * t - DOWN * t * t
+	local z, sure, own = Navi.Terrain.Floor(map, x, y, by, SAME)
+	if not z or abs(z - by) > (sure and SAME or 1) then return end
+	landing, landed, floored = z, now, own
+	landingMap, landingX, landingY = map, x, y
+	Navi.Engine.StandOn({ map = map, x = x, y = y, z = z })
+end
+
+-- the floor a glide or a fall has just come down on, for as long as the way may still lead from where it began, and whether it is
 -- more than the terrain; gone once something other than their feet has taken them elsewhere
 function Air.Landed(map, x, y, now)
 	if not landing then return end
@@ -204,6 +217,7 @@ function Air.Gliding(map, x, y, now)
 		Air.Reset()
 		if told then Land(map, x, y, now) else Navi.Engine.Follow() end
 	end
+	if not (aloft or was or Air.Falling()) then Drop(map, x, y, now) end
 	if not Air.Falling() then rose = nil end
 	if not (aloft or Air.Falling()) then Stand(map, x, y, now) end
 	return aloft

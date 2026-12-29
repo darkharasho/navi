@@ -289,6 +289,9 @@ case("a character's save that is damaged: no error, and trips work", function()
 		local _, thrown = heard(function()
 			begin(saved)
 			run(4)
+			for _ = 1, 4 do
+				if quads() == 0 then run(1) end -- 400 yards north is up a cliff, and the way round takes longer to find
+			end
 		end)
 		is(#thrown, 0)
 		is(h.errors()[1], nil)

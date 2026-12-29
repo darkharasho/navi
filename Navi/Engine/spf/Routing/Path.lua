@@ -714,19 +714,6 @@ local function surfaces(st, k, node, point)
 			end
 		end
 		nodes = taken
-		-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one.
-		local open = ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
-		if open then
-			local near = {}
-			for _, n in ipairs(nodes) do
-				if abs(z[n + 1] - open) <= 4 then
-					near[#near + 1] = n
-				end
-			end
-			if #near > 0 then
-				nodes = near
-			end
-		end
 		local band = point.band
 		if band and ns.Band then
 			local inside = {}
@@ -748,7 +735,7 @@ end
 -- the cheapest: a street beside or over a canal is not walked from the canal bed. The player's measured height band
 -- (Band.lua) narrows those surfaces to the ones they can be standing on; a band that fits none of them is no
 -- measurement and every surface stays, exactly as a point with no band. Returns each surface's connection, the
--- entrance costs merged by minimum and, per entrance, the surface it came from. inbound returns the costs into the
+-- entrance costs merged by minimum (a surface the point is hardly on, ELSEWHERE dearer) and, per entrance, the surface it came from. inbound returns the costs into the
 -- point instead, which is what a goal needs, in the fifth to seventh places, and leaves the outbound ones empty: each
 -- caller walks a point one way, and on format 2 the other way is a second grid search. The surfaces themselves are
 -- returned too: a walk drawn or searched to a point ends on them, never on wherever the outbound rescue moved it.
@@ -774,12 +761,23 @@ local function connector(st, swim, k, node, point, roadsOn, hz)
 	return choice, real
 end
 
+local ELSEWHERE = 5000
 local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
 	local nodes = surfaces(st, k, node, point)
+	-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one: the
+	-- way goes there only where there is none to the right one.
+	local open = not point.z and #nodes > 1 and ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
+	local aside = {}
+	for _, n in ipairs(open and nodes or {}) do
+		aside[n] = math.abs(st.z[k][n + 1] - open) > 4
+	end
 	local ends, merged, mergedReal, via = {}, {}, {}, {}
 	for _, start in ipairs(nodes) do
 		local n, edges, reals, tree = connect(st, swim, k, start, roadsOn, hz, inbound)
 		local ownOffset, ownRealOffset = connector(st, swim, k, start, point, roadsOn, hz)
+		if aside[start] then
+			ownOffset = ownOffset + ELSEWHERE
+		end
 		-- A rescued walk starts or ends on the replacement surface itself. The old point has no walking connector
 		-- to that surface.
 		local offset, realOffset = 0, 0

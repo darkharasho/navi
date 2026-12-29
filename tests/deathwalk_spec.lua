@@ -86,7 +86,9 @@ local function walk(body, grave, pitch, swing, each)
 			walked = walked + 1 / 60
 			if drawn() then
 				local ex, ey = wrong(10)
-				if wasX then jump = math.max(jump, math.sqrt((ex - wasX) ^ 2 + (ey - wasY) ^ 2)) end
+				-- The way first goes round a bank, with the body off to the side: the tilt is only known once its marker has come
+				-- into view at 1.5 s, and the line then goes to where it belongs over some frames.
+				if wasX and frame > 180 then jump = math.max(jump, math.sqrt((ex - wasX) ^ 2 + (ey - wasY) ^ 2)) end
 				wasX, wasY = ex, ey
 			else
 				hidden, wasX = hidden + 1 / 60, nil

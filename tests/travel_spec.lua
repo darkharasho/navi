@@ -918,7 +918,10 @@ case("inside the Deeprun Tram: told to take the tram, then to leave, never to fo
 	carry()
 	said("riding: Riding to Ironforge")
 	place(leg.to.map, leg.to.x, leg.to.y)
-	run(20)
+	for _ = 1, 30 do -- 19 s before walks kept off what is too steep, 20 since
+		if snap().text == "Go through to Ironforge" then break end
+		run(1)
+	end
 	is(snap().text, "Go through to Ironforge", "off the tram:")
 	is(snap().sub, "back up the tunnel")
 	neverSaid("follow the map")

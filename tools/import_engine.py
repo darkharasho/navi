@@ -1909,24 +1909,28 @@ local function roadChoice(choice, real, factor, basis)
 end
 """,
          """"""),
-        ("""\t\tnodes = taken
-\t\tlocal band = point.band
+        ("""-- entrance costs merged by minimum and, per entrance,""",
+         """-- entrance costs merged by minimum (a surface the point is hardly on, ELSEWHERE dearer) and, per entrance,"""),
+        ("""local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
+\tlocal nodes = surfaces(st, k, node, point)
 """,
-         """\t\tnodes = taken
-\t\t-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one.
-\t\tlocal open = ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
-\t\tif open then
-\t\t\tlocal near = {}
-\t\t\tfor _, n in ipairs(nodes) do
-\t\t\t\tif abs(z[n + 1] - open) <= 4 then
-\t\t\t\t\tnear[#near + 1] = n
-\t\t\t\tend
-\t\t\tend
-\t\t\tif #near > 0 then
-\t\t\t\tnodes = near
-\t\t\tend
+         """local ELSEWHERE = 5000
+local function connectPoint(st, swim, k, node, point, roadsOn, hz, inbound)
+\tlocal nodes = surfaces(st, k, node, point)
+\t-- In the open there is one height to stand at, and what is another in the walking map is up a face or down one: the
+\t-- way goes there only where there is none to the right one.
+\tlocal open = not point.z and #nodes > 1 and ns.Climb and ns.Climb.Open(st.map, point.x, point.y)
+\tlocal aside = {}
+\tfor _, n in ipairs(open and nodes or {}) do
+\t\taside[n] = math.abs(st.z[k][n + 1] - open) > 4
+\tend
+"""),
+        ("""\t\tlocal ownOffset, ownRealOffset = connector(st, swim, k, start, point, roadsOn, hz)
+""",
+         """\t\tlocal ownOffset, ownRealOffset = connector(st, swim, k, start, point, roadsOn, hz)
+\t\tif aside[start] then
+\t\t\townOffset = ownOffset + ELSEWHERE
 \t\tend
-\t\tlocal band = point.band
 """),
     ),
     # A long road walk can take seconds longer to find than a plain one. The first route shows the plain walk, and is

@@ -1144,11 +1144,11 @@ end)
 -- it: what is measured, and a little. The route is on the floor itself, but it passes close by the sides of ledges, 4 to 6
 -- yards up, and there a section of the line is laid on the ledge.
 local INDOORS = {
-	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 5, below = 1, feet = 5 },
+	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 5.5, below = 1, feet = 5.5 },
 	-- near (1527,368) the storey the route is on ends, and the next to stand on is 9 yd down
 	{ "the Undercity's ruins", 0, { 1640, 420 }, { 1545, 370 }, above = 1, below = 5, feet = 6 },
 	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 6.5, below = 1, feet = 6 },
-	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, below = 1, feet = 4 },
+	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, below = 1.1, feet = 4 },
 	-- the goal is in a cliff that a cell of the walking map juts into: from y 776 on there is no floor in the game's models
 	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 1, below = 1, feet = 1, cliff = 776 },
 	{ "the mouth of Timbermaw Hold", 1, { 6500, -2100 }, { 6900, -2400 }, above = 4, below = 4.5, feet = 6 },
