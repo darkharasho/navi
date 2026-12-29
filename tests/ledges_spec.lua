@@ -51,18 +51,12 @@ local LEDGES = {
 		{ -970.04, -3782.94, 5.6, 0.888, -0.459 }, { -987.15, -3798.62, 5.01, -0.91, 0.415 }, { -977.43, -3799.33, 5.7, 0.883, 0.469 } },
 }
 
--- Two the new routes brought: the walking map's height is evened out with the cells beside it, up at the edge, and the feet
--- are 4 and 5 yd up until the player moves on. Keeping them on the floor they fell to cures both and holds them there on a
--- hillside, which is worse. To be mended; no other may join them.
-local KNOWN = { ["Darnassus 10029"] = 4.5, ["Durnholde -440"] = 5.2 }
-
 local steps, right, wrong = 0, 0, {}
 for _, place in ipairs(LEDGES) do
 	for _, at in ipairs(place) do
 		steps = steps + 1
 		local ok, off, down, glided = pcall(fall, place.map, unpack(at))
-		local known = KNOWN[string.format("%s %.0f", place.name, at[1])]
-		if ok and abs(off) < (known or 1) and glided == 0 then
+		if ok and abs(off) < 1 and glided == 0 then
 			right = right + 1
 		else
 			wrong[#wrong + 1] = ok and string.format("%s (%.0f, %.0f), %.0f yd down: feet %.1f yd off, a glide for %d frames",
@@ -70,9 +64,64 @@ for _, place in ipairs(LEDGES) do
 		end
 	end
 end
-if #wrong > 0 then
+local failed = #wrong > 0
+if failed then
 	print(string.format("FAIL only %d of %d steps off a ledge are falls, and right a second after landing\n     %s", right, steps,
 		table.concat(wrong, "\n     ")))
-	os.exit(1)
+else
+	print("ok   all " .. steps .. " steps off a ledge are falls, and right a second after landing")
 end
-print("ok   all " .. steps .. " steps off a ledge are falls, and right a second after landing, but for the two known")
+
+-- A jump on the way down a hillside by Astranaar comes down as a fall does: the feet then go on down with the ground, and
+-- are not kept at the height they landed at.
+local function hillside()
+	local client = dofile("tests/client.lua")
+	local clock = 0
+	function debugprofilestop()
+		clock = clock + 0.02
+		return clock
+	end
+	local Navi = client.login()
+	local ns, p, height = NaviPathData.ns, client.player, Navi.Terrain.Height
+	client.useZones(ns.Zones)
+	Navi.Engine.LoadMaps()
+	local dx, dy = 0.866, -0.5
+	p.map, p.x, p.y, p.speed, p.facing = 1, 2733, 31, 0, math.atan2(dy, dx)
+	client.camera.pitch, client.camera.zoom, client.camera.pivot = 0.35, 12, 1.8
+	client.mouse.right = true
+	local top = height(1, p.x, p.y)
+	ns.charDB.floor = { map = 1, x = p.x, y = p.y, z = top, nav = ns.NavVersion and ns.NavVersion() }
+	client.step(60)
+	Navi.Trip.Start({ map = 1, x = p.x + dx * 200, y = p.y + dy * 200 })
+	for i = 1, 2400 do
+		client.step(1)
+		if i > 180 and not Navi.Engine.Status() then break end
+	end
+	client.step(60)
+	local z, from, frames, worst = top, nil, 0, 0
+	p.speed = 7
+	for i = 1, 300 do
+		p.x, p.y = p.x + dx * 7 / 60, p.y + dy * 7 / 60
+		local ground = height(1, p.x, p.y)
+		if i == 20 then
+			JumpOrAscendStart()
+			from, frames = z, 0
+		end
+		if from then
+			frames = frames + 1
+			local t = frames / 60
+			z = from + 7.9555 * t - 9.6456 * t * t
+			if z <= ground and frames > 6 then z, from = ground, nil end
+		else
+			z = ground
+		end
+		client.falling = from ~= nil and frames > 1
+		client.step(1)
+		if i > 120 then worst = math.max(worst, abs(Navi.Line.feet - z)) end
+	end
+	assert(top - z > 15, "that was no way down: " .. top - z)
+	assert(worst < 2.5, string.format("%.1f yd off the ground", worst))
+end
+local ok, err = pcall(hillside)
+print(ok and "ok   after a jump down a hillside the feet go on down it" or "FAIL after a jump down a hillside: " .. tostring(err))
+os.exit(ok and not failed and 0 or 1)
