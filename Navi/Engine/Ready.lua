@@ -357,6 +357,20 @@ function Engine.Floors(map, x, y)
 	return floors, pending or false, wet
 end
 
+-- Whether the walking map's floor at this height is water; nil where it has none there, or is still being decoded.
+function Engine.OnWater(map, x, y, height)
+	local st = ns.PathGrid and ns.PathGrid.State(map)
+	if not st then return nil end
+	local k, cell = Cell(map, st, math.floor((x - st.x0) / st.cs), math.floor((y - st.y0) / st.cs))
+	local layer = 0
+	while k do
+		local node = ns.PathGrid.surface(st, k, cell, layer)
+		if node and math.abs(st.z[k][node + 1] - height) < 1 then return st.val[k][node + 1] == WATER end
+		layer = layer + 1
+		if not node and layer > 1 then return nil end
+	end
+end
+
 -- Follows the floor you are on, which a trip under way does by itself.
 function Engine.Follow()
 	local map, x, y = Engine.Position()
