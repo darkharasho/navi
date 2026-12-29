@@ -963,33 +963,35 @@ local function Keep(known, way, weight)
 	known.asking.way, known.asking.weight, known.asking = way and Copied(way), weight, nil
 end
 
+local PER = math.floor(4 / LOOK) -- of the points looked at, each of which the straight gets its height from
 local EXTRA = 2 -- yards more of steep ground that a straight may take for it
 local TOOTH = 2 -- yards a point may be beside the straight that takes its place
 -- A way up steep ground goes a yard left and a yard right by turns, as every one of those steps is less steep than the
 -- straight between them. Nobody walks so: the straight is taken wherever it stays that near, can be climbed and is
 -- hardly steeper.
 local function Untoothed(st, way)
-	local map, out, i = st.map, { way[1] }, 1
-	-- how many yards of the straight from a to b are steep, or nothing where it cannot be walked
+	local map, out, i, changed = st.map, { way[1] }, 1, nil
+	-- how many yards of the straight from a to b are steep, or nothing where it cannot be walked; and points for its heights
 	local function Climbed(a, b)
 		local dx, dy = b.x - a.x, b.y - a.y
 		local long = sqrt(dx * dx + dy * dy)
-		local n, f, steeps = max(1, math.ceil(long / LOOK)), a.z, 0
+		local n, f, steeps, points = max(1, math.ceil(long / LOOK)), a.z, 0, {}
 		for s = 1, n do
 			local x, y = a.x + dx * s / n, a.y + dy * s / n
 			local h, no, steep, own = Foot(map, x, y, f, long / n, 2)
-			if not h or no or h < f - 1.6 or abs(h - a.z - (b.z - a.z) * s / n) > 2 or not Walkable(st, x, y, h, false)
+			if not h or no or h < f - 1.6 or not Walkable(st, x, y, h, false)
 				or own then -- on floors a way goes down the middle
 				return
 			end
 			if steep or f - h > STEEP * long / n then steeps = steeps + long / n end
 			f = h
+			if s < n and s % PER == 0 then points[#points + 1] = { map = map, x = x, y = y, z = h } end
 			if s % 8 == 0 then pause() end
 		end
-		return abs(f - b.z) <= 1 and steeps or nil
+		if abs(f - b.z) <= 1 then return steeps, points end
 	end
 	while i < #way do
-		local far, a, corners, misses, before = i + 1, way[i], 0, 0, Climbed(way[i], way[i + 1]) or 0
+		local far, a, corners, misses, before, between = i + 1, way[i], 0, 0, Climbed(way[i], way[i + 1]) or 0, nil
 		for j = i + 2, #way do
 			local b, near = way[j], true
 			local dx, dy = b.x - a.x, b.y - a.y
@@ -1002,15 +1004,18 @@ local function Untoothed(st, way)
 			local p, q, o = way[j - 1], way[j], way[j - 2]
 			if (p.x - o.x) * (q.y - p.y) - (p.y - o.y) * (q.x - p.x) ~= 0 then corners = corners + 1 end
 			before = before + (Climbed(p, q) or 0)
-			local steeps = near and corners > 1 and Climbed(a, b)
-			if steeps and steeps <= before + EXTRA then far, misses = j, 0 else misses = misses + 1 end
+			local steeps, points
+			if near and corners > 1 then steeps, points = Climbed(a, b) end
+			if steeps and steeps <= before + EXTRA then far, misses, between = j, 0, points else misses = misses + 1 end
 			if misses > 5 then break end
 			pause()
 		end
+		changed = changed or between
+		for _, point in ipairs(between or {}) do out[#out + 1] = point end
 		out[#out + 1] = way[far]
 		i = far
 	end
-	return #out < #way and Eased(st, out, true) or way
+	return changed and Eased(st, out, true) or way
 end
 
 local SHORT = 40 -- yards a line may end before a goal nobody gets up to
