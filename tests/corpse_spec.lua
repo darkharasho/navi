@@ -975,6 +975,38 @@ case("upstairs, walked to from outside: the height is kept, and the ghost's line
 	clean()
 end)
 
+case("upstairs with a trip that leads elsewhere: no wrong height is kept", function()
+	local function set(x, y, z)
+		start()
+		h.place(OUTSIDE[1], OUTSIDE[2])
+		Trip.Start({ map = 0, x = x, y = y, z = z, label = "there" })
+		until_(20, function() return snap().path and #snap().path > 1 end, "a way there")
+	end
+	set(TOWER[1], TOWER[2], 158)
+	local way = {}
+	for i, p in ipairs(snap().path) do way[i] = { x = p.x, y = p.y, z = p.z } end
+	set(OUTSIDE[1] + 200, OUTSIDE[2] + 200)
+	local sure = false
+	for i = 2, #way do
+		local a, b = way[i - 1], way[i]
+		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / 0.5))
+		for k = 1, n do
+			h.place(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)
+			local yaw = math.atan2(b.y - a.y, b.x - a.x)
+			client.player.facing, client.camera.yaw, client.camera.pitch = yaw, yaw, 0.3
+			client.step(4)
+			sure = sure or Navi.Line.sure
+		end
+	end
+	assert(sure, "outside the floor is known")
+	run(0.3)
+	client.die()
+	run(0.2)
+	local real = way[#way].z
+	assert(not died() or math.abs(died().z - real) < 1, "kept " .. tostring(died() and died().z) .. " of " .. real)
+	clean()
+end)
+
 case("a line begun where floors lie one over another: which is yours is a guess, and no height is kept", function()
 	for _, spot in ipairs({ KEEP, TOWER, BRIDGE }) do
 		start()
