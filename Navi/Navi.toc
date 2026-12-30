@@ -97,5 +97,6 @@ Coords.lua
 Caves.lua
 QuestSources.lua
 Quests.lua
+Preview.lua
 Settings.lua
 Button.lua

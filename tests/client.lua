@@ -376,9 +376,12 @@ function Region:CreateFontString(_, _, font)
 	return s
 end
 
+function Region:SetClipsChildren(on) self.clips = on end
+
 local Line = setmetatable({}, { __index = Region })
 Line.__index = Line
 function Line:SetThickness(t) self.thickness = t end
+function Line:SetDrawLayer(layer, sub) self.layer, self.sublevel = layer, sub end
 function Line:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function Line:SetStartPoint(point, relative, x, y) self.from = { point, relative, x, y } end
 function Line:SetEndPoint(point, relative, x, y) self.to = { point, relative, x, y } end
