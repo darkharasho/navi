@@ -10,6 +10,7 @@ local NEAR, AWAY = 30, 80 -- yards from a spawn where the line goes, and beyond 
 local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
 local STOREY, LEFT = 10, 25 -- yards in height from a spot in a cave where it is reached, and beyond which it is left
 local READ, STEPPED = 2, 6 -- seconds a line waits for the walking map where you stand; yards after which it is asked again
+local OVER = 150 -- yards from a spot in a cave within which you may be on the hill over it
 local ABOVE = 4 -- levels over the player's that a quest may be and still be picked
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
@@ -191,6 +192,7 @@ end
 local function Save()
 	if type(NaviCharDB) ~= "table" then return end
 	NaviCharDB.quest = current and { quest = current.quest, key = current.key, there = current.there or nil,
+		stood = current.stood or nil,
 		map = mine and mine.map, x = mine and mine.x, y = mine and mine.y } or nil
 end
 
@@ -309,8 +311,9 @@ local function There(near, d, map, x, y)
 	if d > reach then return false end
 	if not near.z then return true end
 	local feet = Engine.Feet(map, x, y)
-	if feet and math.abs(feet - near.z) <= (current.there and LEFT or STOREY) then return true end
-	if not (feet or Outdoors()) then return true end
+	if feet and math.abs(feet - near.z) <= (current.there and LEFT or STOREY) then return true, true end
+	-- once there on its storey, not knowing the storey does not end it
+	if not feet and (current.stood or not Outdoors()) then return true, true end
 	local _, open = Sources.Nearest(current.places, map, x, y, nil, true)
 	return open and open <= reach or false
 end
@@ -319,7 +322,9 @@ end
 -- cheapest, the cave's floor under your feet: the line would be over at once. In the open air you are on the ground,
 -- so it is told that before a trip to a spot in a cave. False while the walking map there is still being read.
 local function Grounded(followed, place, map, x, y)
-	if not place.z or Trip.Active() or Engine.Feet(map, x, y) or not Outdoors() then return true end
+	if not place.z or followed.stood or Trip.Active() or Engine.Feet(map, x, y) or not Outdoors() then return true end
+	-- farther off you are where the engine takes you to be: on a bridge, say, not on the ground under it
+	if place.map ~= map or (place.x - x) ^ 2 + (place.y - y) ^ 2 > OVER ^ 2 then return true end
 	local ground = Terrain.Height(map, x, y)
 	if not ground then return true end
 	local asked = followed.grounding
@@ -377,7 +382,10 @@ local function Drive()
 	local map, x, y = Engine.Position()
 	if not map or Unable() or Trip.Snapshot().state == "riding" then return end
 	local near, d = Sources.Nearest(current.places, map, x, y)
-	if d and There(near, d, map, x, y) then
+	local there, stood
+	if d then there, stood = There(near, d, map, x, y) end
+	current.stood = stood
+	if there then
 		if current.fresh then Announce() end
 		current.there = true
 		if current.once then beside = { key = current.quest .. ":" .. current.key, places = current.places } end
@@ -508,8 +516,12 @@ end
 local function Settle(goal, pause, map, x, y)
 	if not (goal and goal.groups) then return end
 	local near = Aim(goal.places, Failures(goal.quest, goal), map, x, y)
-	goal.later = near and Caves.Open(near) or nil
-	if not goal.later then Caves.Settle(goal.groups, pause, true) end
+	-- nor where the goal may turn out to be a cave's, whose spots outside are then not gone to at all
+	goal.later = near and Caves.Open(near) and not Caves.MayHold(goal.groups, pause) or nil
+	if not goal.later then
+		Caves.Settle(goal.groups, pause, true)
+		goal.places = Caves.Held(goal.places, goal.groups, pause)
+	end
 end
 
 local function Search(pause)
@@ -556,6 +568,8 @@ local function Search(pause)
 		choice = Keep(current, byID[current.quest], scan, pause)
 	end
 	if not waiting then choice = choice or Pick(log, focus or taken, scan, pause, map, x, y) end
+	local same = current and choice and choice.quest == current.quest and choice.key == current.key
+	if same then choice.there, choice.stood = current.there, current.stood end
 	if not waiting then
 		-- finding the nearest of thousands of spots takes a good part of a frame: each time in one of its own
 		pause()
@@ -572,11 +586,7 @@ local function Search(pause)
 	if waiting then choice = nil end -- the wait may have begun while this was being looked for
 	if not on or suspended then return end
 	if choice ~= current then
-		if current and choice and choice.quest == current.quest and choice.key == current.key then
-			choice.there = current.there
-		elseif choice then
-			choice.fresh = true
-		end
+		if choice and not same then choice.fresh = true end
 		current = choice
 	end
 	if current then
@@ -766,7 +776,8 @@ function Quests.SetOn(wanted)
 	if waiting then said = PICK end -- said when the wait began
 	-- a trip to the quest that ended may still come back: it is known for the mode's own by what was saved, and let go
 	if not waiting and saved and saved.quest and saved.key then
-		current = { quest = saved.quest, key = saved.key, there = saved.there, places = {}, aimed = saved.x ~= nil }
+		current = { quest = saved.quest, key = saved.key, there = saved.there, stood = saved.stood, places = {},
+			aimed = saved.x ~= nil }
 	end
 	-- the walking maps tell the caves from the hills over them, and every trip needs them: loaded now, at the switch or
 	-- the loading screen, and not in the middle of a search

@@ -472,51 +472,51 @@ local function onHill(x, y, before)
 	run(4)
 end
 
--- the champions outside the mouth are spots of the quest too, and passing one is being there: left out, so that the
--- walk goes on to those in the cave
-local spots -- those in the cave
-local function caveOnly()
-	local real = h.Navi.QuestSources.Goals
-	h.Navi.QuestSources.Goals = function(quest, scan, pause)
-		local goals = real(quest, scan, pause)
-		for _, goal in ipairs(goals) do
-			h.Navi.Caves.Settle(goal.groups, pause)
-			local inside = {}
-			for _, group in ipairs(goal.groups) do
-				for _, place in ipairs(group) do
-					if place.z then inside[#inside + 1] = place end
-				end
-			end
-			goal.places, spots = inside, inside
-		end
-		return goals
+local groups -- the places of the goal last settled
+local function watchSettling()
+	local real = h.Navi.Caves.Settle
+	h.Navi.Caves.Settle = function(settled, ...)
+		groups = settled
+		return real(settled, ...)
 	end
+end
+
+-- a spot of the quest in the cave is here: on the way through, another champion's may be the first that is reached
+local function atSpot(what)
+	local p = h.client.player
+	local floor = assert(h.Navi.Engine.Feet(0, p.x, p.y), what .. ": floor unknown where the line ended")
+	for _, group in ipairs(groups) do
+		for _, spot in ipairs(group) do
+			if spot.z and (spot.x - p.x) ^ 2 + (spot.y - p.y) ^ 2 <= 30 ^ 2 and math.abs(floor - spot.z) <= 10 then return end
+		end
+	end
+	error(("%s: the line ended on floor %.0f with no spot of the quest there, at %s"):format(what, floor, percent(p)))
+end
+
+-- follows the line until it ends: by the mouth, and at a spot in the cave
+local function walkIn(what)
+	local mouth = false
+	local there = walk(500, function()
+		local p = h.client.player
+		mouth = mouth or math.abs(p.x - MOUTH[1]) < 18 and math.abs(p.y - MOUTH[2]) < 18
+		return not h.Trip.Active()
+	end)
+	assert(there, what .. ": never there")
+	assert(mouth, what .. ": the line ended before the mouth, at " .. percent(h.client.player))
+	assert(h.client.indoors, what .. ": the line ended outside, at " .. percent(h.client.player))
+	atSpot(what)
 end
 
 case("Blackrock Bounty, from the hill over the cave: the line leads round by the mouth and in", function()
 	for _, from in ipairs(HILL) do
-		onHill(from[1], from[2], caveOnly)
+		onHill(from[1], from[2], watchSettling)
 		local goal = assert(h.Trip.Goal(), "no trip on the hill: " .. tostring(h.lastNote()))
 		assert(goal.z, "not led to the cave")
 		run(10)
 		assert(h.Trip.Active(), "the line ended on the hill")
 		assert(byMouth(h.Trip.Snapshot().path), "the line does not go by the mouth")
-		local mouth = false
-		local there = walk(400, function()
-			local p = h.client.player
-			mouth = mouth or math.abs(p.x - MOUTH[1]) < 18 and math.abs(p.y - MOUTH[2]) < 18
-			return not h.Trip.Active()
-		end)
-		assert(there, "never there")
-		assert(mouth, "the line ended before the mouth, at " .. percent(h.client.player))
+		walkIn("from the hill")
 		local p = h.client.player
-		assert(h.client.indoors, "the line ended outside, at " .. percent(p))
-		local floor = assert(h.Navi.Engine.Feet(0, p.x, p.y), "floor unknown where the line ended")
-		local at = false -- on the way through the cave, another champion's spot may be the first that is reached
-		for _, spot in ipairs(spots) do
-			at = at or (spot.x - p.x) ^ 2 + (spot.y - p.y) ^ 2 <= 30 ^ 2 and math.abs(floor - spot.z) <= 10
-		end
-		assert(at, ("the line ended on floor %.0f with no spot of the quest there"):format(floor))
 
 		-- there: fighting about the spot, to the edge and back, brings no line
 		local starts, real = 0, h.Trip.Start
@@ -533,6 +533,80 @@ case("Blackrock Bounty, from the hill over the cave: the line leads round by the
 		is(starts, 0, "trips started while there:")
 		is(h.Trip.Active(), false)
 	end
+end)
+
+case("Blackrock Bounty, from Lakeshire: the champions outside the mouth are passed, and the way in is shown", function()
+	bounty()
+	watchSettling()
+	follow()
+	run(4)
+	assert(h.Trip.Goal() and h.Trip.Goal().z, "not led to the cave")
+	walkIn("from Lakeshire")
+end)
+
+case("nearest to a champion outside the mouth: led into the cave from the start, and the line does not change", function()
+	bounty()
+	local started = trips()
+	h.place(-8640, -2390)
+	h.client.indoors = false
+	follow()
+	run(30)
+	assert(started[1], "no trip")
+	assert(started[1].z, "led to the champion outside first")
+	is(#started, 1, "trips:")
+end)
+
+case("begun on Lakeshire's bridge: the line starts on the bridge, not on the ground under it", function()
+	bounty()
+	h.place(-9340, -2271)
+	h.client.indoors = false
+	follow()
+	run(5)
+	local path = assert(h.Trip.Snapshot().path, "no line")
+	assert(path[1].z and path[1].z > 68, "the line starts at " .. tostring(path[1].z))
+end)
+
+case("walking on into a cave the client calls outdoors: no line back to the hilltop", function()
+	bounty()
+	follow()
+	run(4)
+	local way = assert(h.Trip.Snapshot().path, "no line")
+	local points = {}
+	for i = 2, #way do
+		local a, b = way[i - 1], way[i]
+		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / 3.5))
+		for k = 1, n do
+			points[#points + 1] = { x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n,
+				z = (a.z or 0) + ((b.z or 0) - (a.z or 0)) * k / n }
+		end
+	end
+	local seen = way
+	local function step(q)
+		h.place(q.x, q.y)
+		run(0.25)
+		local path, ground = h.Trip.Snapshot().path, h.Navi.Terrain.Height(0, q.x, q.y)
+		if path and path ~= seen then
+			seen = path
+			local under = ground and q.z < ground - 8
+			assert(not (under and path[1].z and path[1].z > q.z + 12),
+				("a line from %.0f, over a player on floor %.0f at %s"):format(path[1].z, q.z, percent(q)))
+		end
+	end
+	for _, q in ipairs(points) do step(q) end
+	for _ = 1, 2 do
+		for i = #points, #points - 40, -1 do step(points[i]) end
+		for i = #points - 40, #points do step(points[i]) end
+	end
+end)
+
+case("\"there\" saved on the hilltop by the version before: a line all the same", function()
+	bounty()
+	NaviCharDB.quest = { quest = 128, key = 1, there = true }
+	h.place(HILL[1][1], HILL[1][2])
+	h.client.indoors = false
+	follow()
+	run(5)
+	assert(h.Trip.Active() and h.Trip.Goal().z, "no line into the cave")
 end)
 
 case("logged in inside the cave by the spot, its floor unknown: no line out to the mouth and back", function()

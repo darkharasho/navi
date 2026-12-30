@@ -20,12 +20,14 @@ local LIVES = 0.4 -- of all a monster's spots over floors, below which it roams 
 local SLICE = 0.4 -- ms of decoding the walking maps in a frame
 local WAITED = 2 -- the same while a line waits for it: within what the engine itself takes to search for a way
 local WATER = 2 -- the walking map's value for swimming
+local MOSTLY = 0.8 -- of a goal's spots in a cave, at which those outside it are left out
 
 local Caves = {}
 Navi.Caves = Caves
 
 local judged = {} -- by a monster's spots, their floors
 local looked = {} -- by place key: false with no floor deep under it, else whether the top is walked and the floors below
+local grounds = {} -- by place key, the ground over a floor deep under it, or false
 
 -- the ground over a floor deep under this spot, if there is one
 local function Deep(map, x, y)
@@ -35,6 +37,15 @@ local function Deep(map, x, y)
 		local floor = Terrain.Floor(map, x + off[1], y + off[2], ground - DEEP, 0)
 		if floor and floor <= ground - DEEP then return ground end
 	end
+end
+
+local function Ground(place)
+	local key = Navi.QuestSources.Key(place)
+	if grounds[key] == nil then
+		if not Terrain.Has(place.map) then return end
+		grounds[key] = Deep(place.map, place.x, place.y) or false
+	end
+	return grounds[key] or nil
 end
 
 -- the cells at and beside a spot, the spot's own first
@@ -209,7 +220,7 @@ local function Judge(spots, pause)
 end
 
 -- what was found out is kept only while quests are followed
-function Caves.Forget() judged, looked = {}, {} end
+function Caves.Forget() judged, looked, grounds = {}, {}, {} end
 
 -- what was seen at a spot, for the specs and sweeps
 function Caves.Looked(key) return looked[key] end
@@ -218,7 +229,46 @@ function Caves.Looked(key) return looked[key] end
 function Caves.Open(place)
 	local seen = looked[Navi.QuestSources.Key(place)]
 	if seen ~= nil then return seen == false end
-	return not (Engine.LoadMaps() and Terrain.Has(place.map) and Deep(place.map, place.x, place.y))
+	return not (Engine.LoadMaps() and Ground(place))
+end
+
+-- whether so many of a goal's spots have a floor deep under them that it may turn out to be a cave's (MOSTLY). Known
+-- without reading the walking maps.
+function Caves.MayHold(groups, pause)
+	local all = 0
+	for _, spots in ipairs(groups) do all = all + #spots end
+	local open = 0
+	for _, spots in ipairs(groups) do
+		for _, place in ipairs(spots) do
+			if Caves.Open(place) then open = open + 1 end
+			if all - open < MOSTLY * all then return false end
+			pause()
+		end
+	end
+	return all > 0
+end
+
+-- The places to go to once they are settled: where most of a goal's spots are in a cave, those outside it are left
+-- out, or the line is over at them, short of the way in. A dungeon's way in is no spot, and stays.
+function Caves.Held(places, groups, pause)
+	local outside, all, count = {}, 0, 0
+	for _, spots in ipairs(groups) do
+		for _, place in ipairs(spots) do
+			all = all + 1
+			if place.z then count = count + 1 else outside[place] = true end
+			pause()
+		end
+	end
+	if count == all or count < MOSTLY * all then return places end
+	local held = {}
+	-- (a goal kept from an earlier look may have a plain list, left by this)
+	for _, cell in ipairs(places.cells or { places }) do
+		for _, place in ipairs(cell) do
+			if not outside[place] then held[#held + 1] = place end
+			pause()
+		end
+	end
+	return held
 end
 
 -- Gives the places that are in a cave their floor. `groups` holds the places of each monster or object apart. `waited`:
@@ -230,7 +280,7 @@ function Caves.Settle(groups, pause, waited)
 		for _, place in ipairs(spots) do
 			local key = Navi.QuestSources.Key(place)
 			if looked[key] == nil then
-				local ground = Terrain.Has(place.map) and Deep(place.map, place.x, place.y)
+				local ground = Ground(place)
 				if ground then
 					wanted[place.map] = wanted[place.map] or {}
 					table.insert(wanted[place.map], { key = key, x = place.x, y = place.y, ground = ground })
