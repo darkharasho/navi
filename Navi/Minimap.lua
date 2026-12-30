@@ -12,10 +12,10 @@ local abs, max, min, sqrt, sin, cos = math.abs, math.max, math.min, math.sqrt, m
 local THICK, EDGE = 2.5, 4.5 -- the line, and the dark edge under it
 local DOT, RIM = 6, 9
 local ARROW = 7 -- radius left clear round the player's arrow
--- Across the cover. The game's pin is a diamond whose corners are 9.6 from its middle in an icon 32 across; the cover is
--- solid to 31/64 of its own width. Should the game draw its icons smaller, this can be made less by as much.
-local COVER = 21
-local COVER_EDGE = 2 -- of the dot, dark like the line's
+-- Across the cover. In a screenshot of the owner's the game's pin, a diamond, is 10 to 11 from corner to corner on a
+-- face 198 across; the cover is solid to 31/64 of its own width.
+local COVER = 12
+local COVER_EDGE = 1 -- of the dot, dark like the line's
 local EVERY = 1 / 30 -- seconds between redraws at most
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local FAIRY = "Interface\\AddOns\\Navi\\Media\\FairyPin"

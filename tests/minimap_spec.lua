@@ -664,7 +664,7 @@ case("Navi or a dot in the line's colour, changed at once", function()
 	shown(true, "not Navi again")
 end)
 
--- The client's icon (waypoint-mappin-minimap-tracked, 32 across) is a diamond whose corners are 9.6 from its middle.
+-- In the owner's screenshot the corners of the diamond the client draws are at most 5.5 from its middle.
 case("both looks are opaque over the whole of the client's diamond, and grow with the icon scale", function()
 	local function solid(texture)
 		local file = assert(io.open(texture.file:gsub("\\", "/"):gsub("^Interface/AddOns/", "") .. ".tga", "rb"))
@@ -684,7 +684,7 @@ case("both looks are opaque over the whole of the client's diamond, and grow wit
 		Minimap:SetIconScale(k)
 		for _, texture in ipairs({ Small.cover.fairy, Small.cover.rim }) do
 			local reach = solid(texture) / k
-			assert(reach >= 9.7 and reach <= 11, texture.file .. " is solid to " .. reach .. " at " .. k)
+			assert(reach >= 5.6 and reach <= 6.4, texture.file .. " is solid to " .. reach .. " at " .. k)
 		end
 	end
 	client.step(1)
