@@ -199,7 +199,8 @@ local function dims()
 end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
-	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating" }
+	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating",
+	minimapPin = "navi" }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -249,6 +250,32 @@ case("Top message: four names, one chosen, saved, and Reset puts it back", funct
 	is(Settings.Get("topMessage"), "floating")
 end)
 
+case("Minimap pin: Navi or a dot, one chosen, beside Show on minimap, and Reset puts Navi back", function()
+	session()
+	local function chosen()
+		return (style("Navi"):GetChecked() and "Navi" or "") .. (style("Dot"):GetChecked() and "Dot" or "")
+	end
+	is(chosen(), "Navi")
+	is(style("Navi").point[5], style("Dot").point[5], "on two rows:")
+	assert(style("Navi").point[4] < style("Dot").point[4], "Navi is not first")
+	local label
+	for _, s in ipairs(panel().strings) do
+		if s:GetText() == "Minimap pin" then label = s end
+	end
+	assert(label, "no heading")
+	for _, name in ipairs({ "Dot", "Dot", "Navi", "Dot" }) do
+		style(name):SetChecked(not style(name):GetChecked())
+		click(style(name))
+		is(chosen(), name)
+		is(NaviDB.settings.minimapPin, name:lower())
+	end
+	Settings.Set("minimapPin", "fairy")
+	is(Settings.Get("minimapPin"), "dot", "nonsense was taken:")
+	is(Settings.Get("topMessage"), "floating")
+	click(control("Button", "Reset"))
+	is(chosen(), "Navi")
+end)
+
 case("a first session has the defaults, and builds no panel until asked", function()
 	session()
 	defaults()
@@ -279,7 +306,7 @@ case("the panel: words, order, tooltips, defaults", function()
 	is(table.concat({ opacity.low, opacity.high, opacity.value, thickness.low, thickness.high, thickness.value }, " "),
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
-		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"),
+		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"), style("Navi"),
 		control("CheckButton", "Friend of Fishes"), control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
 		control("Button", "Reset") }
 	for i, c in ipairs(order) do
@@ -335,8 +362,9 @@ case("every setting is saved through a reload", function()
 	Settings.Set("thickness", 200)
 	Settings.Set("hideInCombat", true)
 	Settings.Set("minimap", false)
+	Settings.Set("minimapPin", "dot")
 	Settings.Set("friendOfFishes", true)
-	is(table.concat(heard, " "), "preferRoads lineColor opacity thickness hideInCombat minimap friendOfFishes")
+	is(table.concat(heard, " "), "preferRoads lineColor opacity thickness hideInCombat minimap minimapPin friendOfFishes")
 	is(NaviDB.preferRoads, false)
 	is(NaviDB.settings.preferRoads, nil, "one record of roads")
 	session(NaviDB, true)
@@ -348,6 +376,8 @@ case("every setting is saved through a reload", function()
 	near(Line.thickness, 2)
 	is(Settings.Get("friendOfFishes"), true)
 	is(Settings.Get("minimap"), false)
+	is(Settings.Get("minimapPin"), "dot")
+	is(style("Dot"):GetChecked(), true)
 	is(control("CheckButton", "Show on minimap"):GetChecked(), false)
 	assert(NaviPathData.ns.PlanContext.SwimCost() < 3, "swim price")
 	is(Camera.overlay:GetAlpha(), 0, "reloaded in a fight")
@@ -357,7 +387,7 @@ end)
 
 case("damaged saves fall back to the defaults", function()
 	for _, settings in ipairs({ "nonsense", 7, {}, { lineColor = { 1, "x", 0 }, opacity = 5, thickness = 0 / 0,
-		hideInCombat = "yes", friendOfFishes = 1, minimap = 0 }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
+		hideInCombat = "yes", friendOfFishes = 1, minimap = 0, minimapPin = 1 }, { minimapPin = "plaque" }, { minimapPin = false }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
 		session({ settings = settings, preferRoads = "no", button = "x", panel = { "x" } })
 		defaults()
 		near(Line.BLUE[2], 0.65)

@@ -12,14 +12,16 @@ local DEFAULTS = {
 	thickness = 100, -- percent
 	hideInCombat = false,
 	minimap = true,
+	minimapPin = "navi",
 	friendOfFishes = false,
 	topMessage = "floating",
 	wayToBody = true,
 	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
 local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
+local PINS = { navi = "Navi", dot = "Dot", order = { "navi", "dot" } }
 local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
-	"friendOfFishes", "followQuests", "wayToBody", "topMessage" }
+	"minimapPin", "friendOfFishes", "followQuests", "wayToBody", "topMessage" }
 
 local Settings = {}
 Navi.Settings = Settings
@@ -35,9 +37,8 @@ local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessval
 local function Valid(key, value)
 	local range = RANGES[key]
 	if range then return type(value) == "number" and value >= range[1] and value <= range[2] end
-	if key == "topMessage" then
-		return type(value) == "string" and value ~= "order" and Navi.Styles[value] ~= nil
-	end
+	local styles = key == "topMessage" and Navi.Styles or key == "minimapPin" and PINS
+	if styles then return type(value) == "string" and value ~= "order" and styles[value] ~= nil end
 	if key ~= "lineColor" then return type(value) == "boolean" end
 	if type(value) ~= "table" then return false end
 	for i = 1, 3 do
@@ -80,6 +81,7 @@ local APPLY = {
 	thickness = function() Line.thickness = Settings.Get("thickness") / 100 end,
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
+	minimapPin = function() end, -- read as the pin is covered, in every frame
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
 	wayToBody = function() Navi.Corpse.SetOn(Settings.Get("wayToBody")) end,
 	topMessage = function() return Navi.Prompt.SetStyle(Settings.Get("topMessage")) end,
@@ -197,19 +199,32 @@ local function Slider(key, words, y)
 end
 
 -- one button of each style, the chosen one marked
+local function Choice(key, order)
+	local buttons = {}
+	for i, style in ipairs(order) do
+		buttons[i] = CreateFrame("CheckButton", nil, panel, "UIRadioButtonTemplate")
+		buttons[i]:SetScript("OnClick", function() Settings.Set(key, style) end)
+	end
+	controls[key] = function()
+		local chosen = Settings.Get(key)
+		for i, style in ipairs(order) do buttons[i]:SetChecked(style == chosen) end
+	end
+	return buttons
+end
+
 local function Styles(y)
 	Label(panel, "Top message", "TOPLEFT", 20, y)
-	local buttons = {}
-	for i, style in ipairs(Navi.Styles.order) do
-		local button = CreateFrame("CheckButton", nil, panel, "UIRadioButtonTemplate")
+	for i, button in ipairs(Choice("topMessage", Navi.Styles.order)) do
 		button:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y - 20 * i)
-		button.text:SetText(Navi.Styles[style].name)
-		button:SetScript("OnClick", function() Settings.Set("topMessage", style) end)
-		buttons[style] = button
+		button.text:SetText(Navi.Styles[Navi.Styles.order[i]].name)
 	end
-	controls.topMessage = function()
-		local chosen = Settings.Get("topMessage")
-		for style, button in pairs(buttons) do button:SetChecked(style == chosen) end
+end
+
+local function Pins(y)
+	Label(panel, "Minimap pin", "TOPLEFT", 20, y)
+	for i, button in ipairs(Choice("minimapPin", PINS.order)) do
+		button:SetPoint("TOPLEFT", panel, "TOPLEFT", 56 + 56 * i, y + 2)
+		button.text:SetText(PINS[PINS.order[i]])
 	end
 end
 
@@ -234,7 +249,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 480)
+	panel:SetSize(240, 508)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -251,14 +266,15 @@ local function Build()
 	Slider("thickness", "Thickness", -156)
 	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
 	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
-	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -242)
-	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -270)
-	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -298)
-	Styles(-330)
+	Pins(-246)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -270)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -298)
+	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -326)
+	Styles(-358)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -440)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -468)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

@@ -1,5 +1,6 @@
 -- The route on the minimap: the walk ahead as a line, a dot where it ends and one at the next stop. Drawn on a frame
 -- of our own over the minimap, so the game's blips and arrow cannot be drawn above it; a gap is left for the arrow.
+-- Also what covers the camera's pin, which the game draws there and gives no say over.
 local _, Navi = ...
 
 local Engine, Trip, Camera, Line = Navi.Engine, Navi.Trip, Navi.Camera, Navi.Line
@@ -11,8 +12,14 @@ local abs, max, min, sqrt, sin, cos = math.abs, math.max, math.min, math.sqrt, m
 local THICK, EDGE = 2.5, 4.5 -- the line, and the dark edge under it
 local DOT, RIM = 6, 9
 local ARROW = 7 -- radius left clear round the player's arrow
+-- Across the cover. The game's pin is a diamond whose corners are 9.6 from its middle in an icon 32 across; the cover is
+-- solid to 31/64 of its own width. Should the game draw its icons smaller, this can be made less by as much.
+local COVER = 21
+local COVER_EDGE = 2 -- of the dot, dark like the line's
 local EVERY = 1 / 30 -- seconds between redraws at most
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local FAIRY = "Interface\\AddOns\\Navi\\Media\\FairyPin"
+local DISC = "Interface\\AddOns\\Navi\\Media\\Disc"
 local DRAWN = { walking = true, waiting = true, planning = true }
 
 local Small = {}
@@ -49,6 +56,29 @@ local function Dot()
 end
 local goalDot, stopDot = Dot(), Dot()
 Small.goal, Small.stop = goalDot, stopDot
+
+local cover = {
+	fairy = frame:CreateTexture(nil, "OVERLAY", nil, 3),
+	rim = frame:CreateTexture(nil, "OVERLAY", nil, 3),
+	middle = frame:CreateTexture(nil, "OVERLAY", nil, 4),
+}
+Small.cover = cover
+for name, texture in pairs(cover) do
+	texture:SetTexture(name == "fairy" and FAIRY or DISC)
+	texture:Hide()
+end
+cover.rim:SetVertexColor(0, 0, 0, 1)
+
+local function SizeCover(k)
+	cover.fairy:SetSize(COVER * k, COVER * k)
+	cover.rim:SetSize(COVER * k, COVER * k)
+	cover.middle:SetSize((COVER - 2 * COVER_EDGE) * k, (COVER - 2 * COVER_EDGE) * k)
+end
+SizeCover(1)
+-- the player's icon scale in Edit Mode, which is set at login and can't be asked for
+hooksecurefunc(Minimap, "SetIconScale", function(_, k)
+	if Usable(k) and type(k) == "number" and k > 0 then SizeCover(k) end
+end)
 
 local function HideDot(dot)
 	dot.rim:Hide()
@@ -209,17 +239,17 @@ local function Walk(path, map, at, reach)
 	end
 end
 
+-- whether a place is on the face and at least pad from its edge
+local function Inside(right, up, pad)
+	local w, h = halfW - pad, halfH - pad
+	if square then return abs(right) <= w and abs(up) <= h end
+	return (right / w) ^ 2 + (up / h) ^ 2 <= 1
+end
+
 local function Mark(dot, map, on, x, y)
 	if on == map then
 		local right, up = Place(x, y)
-		local w, h = halfW - RIM / 2, halfH - RIM / 2
-		local inside
-		if square then
-			inside = abs(right) <= w and abs(up) <= h
-		else
-			inside = (right / w) ^ 2 + (up / h) ^ 2 <= 1
-		end
-		if inside then
+		if Inside(right, up, RIM / 2) then
 			local blue = Line.BLUE
 			dot.middle:SetVertexColor(blue[1], blue[2], blue[3], 1)
 			dot.rim:SetPoint("CENTER", frame, "CENTER", right, up)
@@ -246,20 +276,30 @@ local function Stop()
 	end
 end
 
-local function Draw()
-	local s = Trip.Snapshot()
-	if not DRAWN[s.state] then return Clear() end
+-- Takes in what the minimap shows now, for Place and Inside. Returns the player's continent and place, the turn, the
+-- view's radius, the face's size and whether it is square; nothing while any of it is withheld.
+local function Look()
 	local map, x, y = Camera.Player()
 	local radius, width, height = C_Minimap.GetViewRadius(), Minimap:GetWidth(), Minimap:GetHeight()
 	local facing = 0
 	if GetCVar("rotateMinimap") == "1" then facing = GetPlayerFacing() end
 	if not (x and Usable(map) and Usable(radius) and Usable(width) and Usable(height) and Usable(facing))
 		or radius <= 0 or width <= 2 * RIM or height <= 2 * RIM then
-		return Clear()
+		return
 	end
-	local shape = GetMinimapShape and GetMinimapShape() == "SQUARE" or false
+	px, py, turnCos, turnSin = x, y, cos(facing), sin(facing)
+	square = GetMinimapShape and GetMinimapShape() == "SQUARE" or false
+	halfW, halfH = width / 2, height / 2
+	scale.x, scale.y = halfW / radius, halfH / radius
+	return map, x, y, facing, radius, width, height, square
+end
+
+local function Draw()
+	local s = Trip.Snapshot()
+	if not DRAWN[s.state] then return Clear() end
+	local map, x, y, facing, radius, width, height, shape = Look()
+	if not map then return Clear() end
 	if s.path and s.path ~= measured then Measure(s.path) end
-	px, py = x, y
 	local at = s.path and (Line.At(x, y, GetTime(), s.revision) or NearestPlace(s.path, map)) or 0
 	local goal, stop = s.goal, s.state ~= "planning" and Stop() or nil
 	local stopMap, stopX, stopY = stop and stop.map, stop and stop.x, stop and stop.y
@@ -276,10 +316,6 @@ local function Draw()
 	drawn.path, drawn.goal, drawn.stopMap, drawn.stopX, drawn.stopY = s.path, goal, stopMap, stopX, stopY
 	drawn.r, drawn.g, drawn.b = r, g, b
 
-	turnCos, turnSin, square = cos(facing), sin(facing), shape
-	halfW, halfH = width / 2, height / 2
-	scale.x, scale.y = halfW / radius, halfH / radius
-
 	used = 0
 	if s.path then
 		-- a square face shows further into its corners than the view's radius
@@ -289,6 +325,34 @@ local function Draw()
 	shown = used
 	Mark(goalDot, map, goal.map, goal.x, goal.y)
 	Mark(stopDot, map, stopMap, stopX, stopY)
+end
+
+function Small.Uncover()
+	for _, texture in pairs(cover) do texture:Hide() end
+end
+
+local spot = {} -- the pin covered last, and where it is in the world
+
+-- Lays the cover over the camera's pin, or takes it away where there is none on the face. To be called in every frame
+-- once the camera is done: the pin hops, and would show.
+function Small.Cover()
+	local uiMap, x, y = Camera.Pin()
+	local map = uiMap and Look()
+	if not map then return Small.Uncover() end
+	if not spot.map or uiMap ~= spot.uiMap or x ~= spot.mx or y ~= spot.my then
+		spot.map = nil
+		spot.map, spot.x, spot.y = Engine.MapPoint(uiMap, x, y)
+		spot.uiMap, spot.mx, spot.my = uiMap, x, y
+	end
+	if spot.map ~= map then return Small.Uncover() end
+	local right, up = Place(spot.x, spot.y)
+	if not Inside(right, up, 0) then return Small.Uncover() end
+	local dot, blue = Navi.Settings.Get("minimapPin") == "dot", Line.BLUE
+	cover.middle:SetVertexColor(blue[1], blue[2], blue[3], 1)
+	for name, texture in pairs(cover) do
+		texture:SetPoint("CENTER", frame, "CENTER", right, up)
+		texture:SetShown((name ~= "fairy") == dot)
+	end
 end
 
 local broken -- the goal of a trip whose drawing here went wrong

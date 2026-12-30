@@ -122,6 +122,8 @@ local function Try(label, fn, ...)
 	if not ok then pcall(Record, label .. ": " .. tostring(problem)) end
 end
 
+local Pin = Navi.Extra("minimap", Navi.Minimap.Uncover)
+
 -- takes everything down and gives the waypoint back; each step runs whatever became of the others
 local function Stop(result)
 	Done(result)
@@ -130,6 +132,7 @@ local function Stop(result)
 	Try("line", Line.SetPath)
 	Try("marker", Marker.Hide)
 	Try("camera", Camera.Stop)
+	Pin(Navi.Minimap.Cover)
 	Try("text", Prompt.Unflash, CANNOT)
 	CopyEngineErrors()
 end
@@ -254,6 +257,8 @@ local function Frame(_, dt)
 	local off
 	ok, off = pcall(DrawLine, s, usable)
 	if not ok then return Navi.Fail("line", off) end
+	-- after the camera, which may have moved the pin in this frame
+	Pin(Navi.Minimap.Cover)
 	local problem
 	ok, problem = pcall(Keep, s, dt, off, usable, debugprofilestop() - start)
 	if not ok then Navi.Fail("trip", problem) end
@@ -289,6 +294,7 @@ local function Pause()
 	Line.SetPath()
 	Sign(Marker.Hide)
 	Camera.Stop()
+	Pin(Navi.Minimap.Cover)
 end
 
 local function Resume()
