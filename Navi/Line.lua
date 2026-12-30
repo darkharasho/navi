@@ -1186,7 +1186,7 @@ function Line.Draw(x, y, feet, now, hidden)
 			Ribbon(first, part, standing, now)
 			if sure.was and abs(standing - sure.was) > 3 then Line.sure = false end
 			Line.fedMap, Line.fedX, Line.fedY = map, x, y
-			if not (Line.sure or sure.adrift or feetUp) and now >= sure.looked then
+			if Navi.Corpse and not (Line.sure or sure.adrift or feetUp) and now >= sure.looked then
 				sure.looked = now + 0.5
 				local ran, one = sure.look(Navi.Corpse.OneFloor, map, x, y, standing)
 				Line.sure = ran and one or false
