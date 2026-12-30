@@ -341,7 +341,7 @@ end
 -- reached on its own storey only. Where the storey is not known, being under a roof has to do, as it does for the
 -- engine's own arrival.
 local function There(near, d, map, x, y)
-	local reach = current.there and (current.places[AREA] and ABOUT or AWAY) or NEAR
+	local reach = current.there and (current.places[AREA] and not near.z and ABOUT or AWAY) or NEAR
 	if d > reach then
 		-- among spots in a cave only by those in the open, and by all of them where its storey is the player's
 		local below = near.z and not current.stood
