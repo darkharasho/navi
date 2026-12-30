@@ -107,7 +107,9 @@ local function Surfaces(st, gx, gy)
 	end
 	local node = at[-(lc + 1)]
 	while node and at[node + 1] == lc do
-		out[#out + 1] = { k = k, node = node, z = z[node + 1], gx = gx, gy = gy }
+		if val[node + 1] ~= 0 then
+			out[#out + 1] = { k = k, node = node, z = z[node + 1], gx = gx, gy = gy }
+		end
 		node = node + 1
 	end
 	return out

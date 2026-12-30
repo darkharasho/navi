@@ -122,6 +122,7 @@ end
 local used, defined, guideUsed, guideDefined = {}, {}, {}, {}
 engine[#engine + 1] = "Navi_Maps/RoadEdges.lua" -- loads onto the engine's table with the maps
 engine[#engine + 1] = "Navi/Climb.lua" -- puts itself on the engine's table, which prices and mends by it
+engine[#engine + 1] = "Navi/Buried.lua" -- and so does this, which takes the buried ground out of what it decodes
 for _, path in ipairs(engine) do
 	local code = read(path):gsub("%-%-[^\n]*", "")
 	for name in code:gmatch("%f[%w_]ns%.([%a_][%w_]*)") do used[name] = path end

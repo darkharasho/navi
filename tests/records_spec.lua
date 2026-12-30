@@ -17,7 +17,7 @@ end
 -- off the ledge in the cave the record is from, 17 yd down, and off others
 test("the jump key pressed in a fall is no jump: the feet are down with the character", function()
 	local wrong = {}
-	for _, at in ipairs({ { 1, 6777, -697.45, 89.3, 1, 0 }, { 0, -8889.85, 604.54, 95.3, -1, 0.009 }, { 0, -8601.14, 1178.33, 22.1, 0.511, 0.859 },
+	for _, at in ipairs({ { 1, 6777, -697.45, 89.3, 1, 0 }, { 0, 1634.38, 238.36, -49.95, -0.443, 0.897 }, { 0, -8601.14, 1178.33, 22.1, 0.511, 0.859 },
 		{ 1, 6363.5, 561.85, 17.5, 0.982, 0.187 } }) do
 		for _, keys in ipairs({ { [10] = true }, { [16] = true, [36] = true }, { [14] = true, [28] = true, [42] = true, [56] = true } }) do
 			local map, x, y, z, dx, dy = unpack(at)

@@ -12,3 +12,4 @@ RoadEdges.lua
 Terrain\Terrain.xml
 Floors\Floors.xml
 Climbs\Climbs.xml
+Buried.lua

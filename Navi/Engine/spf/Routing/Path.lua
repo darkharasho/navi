@@ -346,7 +346,8 @@ local function search(st, k, swim, source, tree, goal, targets, left, roads, hz,
 		local i = v + 1
 		local previous = stamp[i] == gen and g[i]
 		-- Every edge adds a nonnegative cost. This also rejects most back edges before testing their terrain.
-		if previous and previous <= gu then
+		-- What has no value is buried ground.
+		if previous and previous <= gu or val[i] == 0 then
 			return
 		end
 		-- Forward walks u -> v; a reverse tree walks the stored edge the other way, v -> u, into the source. A step
@@ -677,7 +678,9 @@ local function surfaces(st, k, node, point)
 						end
 						local n = at[-(c + 1)]
 						while n and at[n + 1] == c do
-							candidates[#candidates + 1] = { n = n, r = r, wet = val[n + 1] == 2 }
+							if val[n + 1] ~= 0 then
+								candidates[#candidates + 1] = { n = n, r = r, wet = val[n + 1] == 2 }
+							end
 							n = n + 1
 						end
 					end

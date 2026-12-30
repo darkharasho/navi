@@ -296,6 +296,7 @@ case("the tram: the way in, then the platform", function()
 	-- a map of the tunnel, without which the camera has nowhere to stand
 	client.maps[9000] = { continent = 369, north = 500, west = 3000, size = 4000 }
 	place(369, passage.to.x, passage.to.y)
+	client.fire("PLAYER_ENTERING_WORLD")
 	local platform
 	until_(60, function()
 		for _, l in ipairs(Engine.Plan() and Engine.Plan().legs or {}) do
@@ -305,7 +306,8 @@ case("the tram: the way in, then the platform", function()
 	end, "the platform")
 	place(369, platform.x + 15, platform.y)
 	face(platform, 0)
-	run(2)
+	-- the trip is planned anew every 5 s
+	until_(6, function() return words():find("^Tram") end, "the platform's sign")
 	is(words(), "Tram to Ironforge | ")
 	is(Marker.icon.atlas, "poi-door-arrow-down")
 end)

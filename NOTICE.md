@@ -60,6 +60,9 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   into (2026-12-28), in `Routing/Path.lua`: such a step weighs 0.05% more when the way is chosen.
 - A place given without a height may stand on any dry floor at its own spot (2026-12-28), in `Routing/Path.lua`.
   Upstream leaves out a floor within 10 yd of another there.
+- Nobody is put on the ground a city is built over (2026-12-29). `Navi/Buried.lua` is Navi's own and takes that ground
+  out of a walking map as it is decoded, by `Navi_Maps/Buried.lua` (below). `Routing/PathGrid.lua`, `Routing/Path.lua` and
+  `Routing/Floor.lua` skip what was taken out, and find a street over it that upstream has as a second floor.
 - The drawn walk is changed (2026-12-28), so that it runs smoothly. Costs, and so how you travel, are untouched.
   - `Routing/PathGrid.lua`: with roads preferred, the string pull no longer weighs how much of a straight segment is
     painted road. It draws the segment if every road point of the walk that it skips lies within 8 yd of it, 6 in a town.
@@ -126,5 +129,11 @@ from one cell to the next a player cannot climb. `tools/import_climbs.py` works 
 walking maps, ground heights and floors above and from nothing else. As those are, it is derived from the game data of
 Blizzard Entertainment, Inc. and from Shortest Path Forever's walking maps, and is included only so that the way keeps
 to ground that can be walked in the game it was read from.
+
+## Buried ground
+
+`Navi_Maps/Buried.lua` says which places of the walking maps are on the ground that Stormwind and Stratholme are built
+over, where nobody can be. `tools/buried.lua` works it out from the walking maps,
+ground heights, floors and climbs above and from nothing else, and what is said of those holds for it too.
 
 No file from Drawcraft is included: its MIT licence says that it does not cover its terrain data.
