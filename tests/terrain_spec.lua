@@ -275,6 +275,7 @@ local function synthetic()
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	return client.ns.Line, client.ns.Camera
 end
@@ -359,6 +360,7 @@ end)
 local function scene(height, points, feet)
 	local T = hills(height)
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local Line, Camera = client.ns.Line, client.ns.Camera
 	Camera.Body = function() return 0, 0 end
@@ -475,6 +477,7 @@ local function made(terrain, floor)
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local seen = {}
 	client.ns.Camera.View = function(x, _, z)
@@ -799,6 +802,7 @@ for _, case in ipairs({ { 5, 0.3 }, { 6, 0.6 }, { 7, 1 }, { 6, 0 } }) do
 		client.load("Navi/Camera.lua")
 		client.ns.Camera.Body = function() return 0, 0 end
 		client.load("Navi/Extras.lua")
+		client.load("Navi/Sweep.lua")
 		client.load("Navi/Line.lua")
 		local line, seen = client.ns.Line, {}
 		client.ns.Camera.View = function(x, y, z)
@@ -927,6 +931,7 @@ for _, late in ipairs({ 0.3, 3, 10 }) do
 		client.load("Navi/Camera.lua")
 		client.ns.Camera.Body = function() return 0, 0 end
 		client.load("Navi/Extras.lua")
+		client.load("Navi/Sweep.lua")
 		client.load("Navi/Line.lua")
 		local line, seen = client.ns.Line, {}
 		client.ns.Camera.View = function(x, _, z)
@@ -1115,6 +1120,7 @@ test("in a cave under a hill the line and feet stay on the cave's floor", functi
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local line, seen = client.ns.Line, {}
 	client.ns.Camera.View = function(x, _, z)
@@ -1147,8 +1153,7 @@ local INDOORS = {
 	{ "the Undercity", 0, { 1600, 240 }, { 1640, 420 }, above = 5.5, below = 1, feet = 5.5 },
 	-- near (1527,368) the storey the route is on ends, and the next to stand on is 9 yd down
 	{ "the Undercity's ruins", 0, { 1640, 420 }, { 1545, 370 }, above = 1, below = 5, feet = 6 },
-	-- (the bend at the near end crosses the steep bank by the tunnel, 1.3 yd under it for a moment)
-	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 6.5, below = 1.6, feet = 6 },
+	{ "Timbermaw Hold's tunnel", 1, { 6800, -2200 }, { 7200, -2350 }, above = 6.5, below = 1, feet = 6 },
 	{ "Talondeep", 1, { 2000, -200 }, { 1300, 100 }, above = 4, below = 1.1, feet = 4 },
 	-- the goal is in a cliff that a cell of the walking map juts into: from y 776 on there is no floor in the game's models
 	{ "the Stonetalon end of Talondeep", 1, { 1100, 660 }, { 1000, 790 }, above = 1, below = 1, feet = 1, cliff = 776 },

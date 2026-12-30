@@ -10,6 +10,8 @@ local DEFAULTS = {
 	lineColor = { Line.BLUE[1], Line.BLUE[2], Line.BLUE[3] },
 	opacity = 100, -- percent
 	thickness = 100, -- percent
+	curve = 36, -- yards
+	softness = 8, -- yards
 	hideInCombat = false,
 	minimap = true,
 	minimapPin = "navi",
@@ -18,9 +20,10 @@ local DEFAULTS = {
 	wayToBody = true,
 	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
-local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
+local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 }, curve = { 4, 80, 2 }, softness = { 0, 20, 1 } } -- lowest, highest, step
+local UNITS = { curve = " yd", softness = " yd" }
 local PINS = { navi = "Navi", dot = "Dot", order = { "navi", "dot" } }
-local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
+local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "curve", "softness", "hideInCombat", "minimap",
 	"minimapPin", "friendOfFishes", "followQuests", "wayToBody", "topMessage" }
 
 local Settings = {}
@@ -79,6 +82,8 @@ local APPLY = {
 	lineColor = Colour,
 	opacity = function() Line.opacity = Settings.Get("opacity") / 100 end,
 	thickness = function() Line.thickness = Settings.Get("thickness") / 100 end,
+	curve = function() Navi.Sweep.Length(Settings.Get("curve")) end,
+	softness = function() Navi.Sweep.Softness(Settings.Get("softness")) end,
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
 	minimapPin = function() end, -- read as the pin is covered, in every frame
@@ -194,7 +199,7 @@ local function Slider(key, words, y)
 		showing = true
 		slider:SetValue(value)
 		showing = false
-		amount:SetText(value .. "%")
+		amount:SetText(value .. (UNITS[key] or "%"))
 	end
 end
 
@@ -249,7 +254,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 508)
+	panel:SetSize(240, 596)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -264,17 +269,19 @@ local function Build()
 	Swatch(-64)
 	Slider("opacity", "Opacity", -112)
 	Slider("thickness", "Thickness", -156)
-	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
-	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
-	Pins(-246)
-	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -270)
-	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -298)
-	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -326)
-	Styles(-358)
+	Slider("curve", "Curve from you", -200)
+	Slider("softness", "Corner softness", -244)
+	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -274)
+	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -302)
+	Pins(-334)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -358)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -386)
+	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -414)
+	Styles(-446)
 
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -468)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -556)
 	reset:SetText("Reset")
 	reset:SetScript("OnClick", function()
 		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end

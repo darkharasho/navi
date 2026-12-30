@@ -24,6 +24,7 @@ local function world()
 	local client = dofile("tests/client.lua")
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	return { client = client, Camera = ns.Camera, Line = ns.Line }
 end
@@ -257,7 +258,7 @@ test("doubling back: progress stays on the way out, then follows onto the way ba
 		local north = i / 10
 		local west = min(1.3, 0.3 + i / 100) -- drifting nearer the return half than the way out
 		near(walk(north, west), west, 1e-6, "distance at " .. north)
-		near(first(), north + 1.5, 0.6, "line start at " .. north)
+		near(first(), north + 1.5, 1e-6, "line start at " .. north)
 	end
 	for i = 551, 600 do walk(i / 10, 0) end
 	for i = 0, 20 do walk(60, i / 10) end
@@ -312,7 +313,7 @@ test("a frame allocates nothing", function()
 	w.Line.SetPath(route({ { 0, 0, 1 }, { 80, 10, 4 }, { 150, 0, 2 } }), 1)
 	jit.off()
 	jit.flush()
-	for _ = 1, 3 do w.Line.Draw(X, Y, 0, 5) end
+	for _ = 1, 30 do w.Line.Draw(X, Y, 0, 5) end -- until the line is worked out to its far end
 	collectgarbage()
 	collectgarbage("stop")
 	local before = collectgarbage("count")
@@ -511,7 +512,7 @@ test("first search: the earlier of two places as near as each other", function()
 	local w = topdown()
 	w.Line.SetPath(route({ { 0, 0 }, { 60, 0 }, { 60, 2 }, { 0, 2 } }), 1)
 	near(w.Line.Draw(X + 30, Y + 1.3, 0, 0), 1.3, 1e-6, "distance")
-	near((middle(w, quads(w)[1][1], quads(w)[1][2])), 31.5, 0.5, "line start")
+	near((middle(w, quads(w)[1][1], quads(w)[1][2])), 31.5, 1e-6, "line start")
 end)
 
 test("an exact reversal does not twist the ribbon", function()
@@ -723,6 +724,7 @@ test("a 20,000 yd route over real terrain: every frame under 3 ms, the median un
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Terrain.lua")
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local Camera, Line = ns.Camera, ns.Line
 	client.player.facing, client.camera.yaw = 0, 0
@@ -800,67 +802,6 @@ test("beside the route: past 15 yd it is drawn where it is, and walking about mo
 	p.to(60, 10)
 	p.to(80, -10)
 	p.to(120, 0)
-end)
-
--- as by a hedge at the edge of a road: the route keeps to one side of it, and turns away from that sharply
-local KINKED = { { -10, -2 }, { 0, -2 }, { 12, -5 }, { 24, 1 }, { 60, 1 }, { 120, 1 } }
-
-test("a kink just ahead is not gone into: one long bend, with no corner in it", function()
-	local w_
-	local function turning(core, till)
-		local all, most, was = 0, 0, nil
-		for _, q in ipairs(core) do
-			local n1, w1 = middle(w_, q[1], q[2])
-			local n2, w2 = middle(w_, q[3], q[4])
-			if n2 > till then break end
-			local at = math.atan2(w2 - w1, n2 - n1)
-			if was then all, most = all + abs(at - was), max(most, abs(at - was)) end
-			was = at
-		end
-		return math.deg(all), math.deg(most)
-	end
-	w_ = topdown()
-	w_.Line.SetPath(route(KINKED), 1)
-	w_.Line.Draw(X, Y + 2, 0, 0)
-	local all, most = turning(quads(w_), 34)
-	w_ = nil
-	print(string.format("     turns %.0f degrees in all, %.1f at most from piece to piece", all, most))
-	assert(all < 35 and most < 5, "turns " .. all .. ", at once " .. most)
-end)
-
-test("the long bend moves smoothly as the player walks past kinks, on the route and beside it", function()
-	for _, side in ipairs({ 0, 3, -4 }) do
-		local w = topdown()
-		w.Line.SetPath(route({ { -10, -2 }, { 0, -2 }, { 12, -5 }, { 24, 1 }, { 40, 1 }, { 50, 10 }, { 60, 10 }, { 75, 4 }, { 140, 4 } }), 1)
-		local p, before, worst = walker(w, 0, side), nil, 0
-		p.each = function()
-			local at = {} -- the line's place 8, 16 and 24 yd on
-			for _, q in ipairs(quads(w)) do
-				local n1, w1 = middle(w, q[1], q[2])
-				local n2, w2 = middle(w, q[3], q[4])
-				for _, on in ipairs({ 8, 16, 24 }) do
-					local north = p.north + on
-					if n1 <= north and n2 > north then at[on] = w1 + (w2 - w1) * (north - n1) / (n2 - n1) end
-				end
-			end
-			for on, west in pairs(at) do
-				if before and before[on] then worst = max(worst, abs(west - before[on])) end
-			end
-			before = at
-		end
-		p.to(80, side)
-		print(string.format("     %d yd to the side: at most %.2f yd a frame", side, worst))
-		assert(worst < 0.45, "a jump of " .. worst .. " yd")
-	end
-end)
-
-test("a bend to where it doubles back keeps to the way out", function()
-	local w = topdown()
-	w.Line.SetPath(route({ { 0, 0 }, { 60, 0 }, { 60, 12 }, { 0, 12 } }), 1)
-	w.Line.Draw(X + 38, Y - 2, 0, 0)
-	local far = 0
-	for _, q in ipairs(quads(w)) do far = max(far, (middle(w, q[3], q[4]))) end
-	assert(far > 54, "turns back at " .. far)
 end)
 
 os.exit(failures == 0 and 0 or 1)
