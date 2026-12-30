@@ -21,7 +21,7 @@ USE
 KNOWN
 - Very long trips can take some seconds to work out; the message at the top says so meanwhile.
 - The line can now and then jump, or sit on the wrong level in a city with several.
-- In towns the line can cut through the corner of a building. Walk round it; the way itself is right.
+- In towns the line keeps mostly clear of walls, but can still touch one. Walk round it; the way itself is right.
 - It has mostly been played as Alliance. Horde trips are only tested by simulation: tell us how they go.
 
 IF SOMETHING LOOKS WRONG
