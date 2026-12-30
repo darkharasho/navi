@@ -609,6 +609,50 @@ case("\"there\" saved on the hilltop by the version before: a line all the same"
 	assert(h.Trip.Active() and h.Trip.Goal().z, "no line into the cave")
 end)
 
+case("Skull Rock: the spots just outside the cave are left out, a camp farther off is kept", function()
+	start(827, "Skull Rock", false, { 1, 1500, -4400 })
+	local goal = h.Navi.QuestSources.Goals(h.client.quests[1], {}, function() end)[1]
+	local settling = coroutine.create(function() h.Navi.Caves.Settle(goal.groups, function() end) end)
+	while coroutine.status(settling) ~= "dead" do assert(coroutine.resume(settling)) end
+	local places = h.Navi.Caves.Held(goal.places, goal.groups, function() end)
+	local held = {}
+	for _, list in ipairs(places.cells or { places }) do
+		for _, place in ipairs(list) do held[place] = true end
+	end
+	local near, far, camp = 0, 0, nil
+	for _, group in ipairs(goal.groups) do
+		for _, spot in ipairs(group) do
+			if spot.z then
+				assert(held[spot], "a spot in the cave is left out")
+			else
+				local beside = false
+				for _, others in ipairs(goal.groups) do
+					for _, other in ipairs(others) do
+						beside = beside or other.z and other.map == spot.map
+							and (other.x - spot.x) ^ 2 + (other.y - spot.y) ^ 2 <= 150 ^ 2
+					end
+				end
+				if beside then near = near + 1 else far, camp = far + 1, camp or spot end
+				assert(not held[spot] == not not beside,
+					("%s: a spot %s the cave at %.0f %.0f"):format(beside and "kept" or "left out",
+						beside and "beside" or "far from", spot.x, spot.y))
+			end
+		end
+	end
+	print(("     %d spots beside the cave left out, %d farther off kept"):format(near, far))
+	assert(near > 0 and far > 0, "the case checks nothing")
+
+	-- standing by that camp: led to it at once, and the line stays when the rest has been found out
+	start(827, "Skull Rock", false, { 1, camp.x + 45, camp.y })
+	local started = trips()
+	h.client.indoors = false
+	follow()
+	run(30)
+	assert(started[1], "no trip")
+	assert((started[1].x - camp.x) ^ 2 + (started[1].y - camp.y) ^ 2 <= 80 ^ 2, "led away from the camp")
+	is(#started, 1, "trips:")
+end)
+
 case("logged in inside the cave by the spot, its floor unknown: no line out to the mouth and back", function()
 	bounty()
 	local m = h.client.maps[REDRIDGE]

@@ -21,6 +21,7 @@ local SLICE = 0.4 -- ms of decoding the walking maps in a frame
 local WAITED = 2 -- the same while a line waits for it: within what the engine itself takes to search for a way
 local WATER = 2 -- the walking map's value for swimming
 local MOSTLY = 0.8 -- of a goal's spots in a cave, at which those outside it are left out
+local BESIDE = 150 -- yards from a spot in the cave within which they are; farther off is a camp of its own
 
 local Caves = {}
 Navi.Caves = Caves
@@ -248,18 +249,45 @@ function Caves.MayHold(groups, pause)
 	return all > 0
 end
 
--- The places to go to once they are settled: where most of a goal's spots are in a cave, those outside it are left
--- out, or the line is over at them, short of the way in. A dungeon's way in is no spot, and stays.
-function Caves.Held(places, groups, pause)
-	local outside, all, count = {}, 0, 0
+-- Whether settling could leave out the open spot `near`, which a line to it must then wait for: a spot with a floor
+-- deep under it is beside it, and so many have one that the goal may turn out to be a cave's.
+function Caves.MayDrop(near, groups, pause)
 	for _, spots in ipairs(groups) do
 		for _, place in ipairs(spots) do
-			all = all + 1
-			if place.z then count = count + 1 else outside[place] = true end
+			if place.map == near.map and (place.x - near.x) ^ 2 + (place.y - near.y) ^ 2 <= BESIDE ^ 2
+				and not Caves.Open(place) then
+				return Caves.MayHold(groups, pause)
+			end
 			pause()
 		end
 	end
-	if count == all or count < MOSTLY * all then return places end
+	return false
+end
+
+local function Beside(spot, spots)
+	for _, other in ipairs(spots) do
+		if other.map == spot.map and (other.x - spot.x) ^ 2 + (other.y - spot.y) ^ 2 <= BESIDE ^ 2 then return true end
+	end
+	return false
+end
+
+-- The places to go to once they are settled: where most of a goal's spots are in a cave, those just outside it are
+-- left out, or the line is over at them, short of the way in. A dungeon's way in is no spot, and stays.
+function Caves.Held(places, groups, pause)
+	local rest, inside, all = {}, {}, 0
+	for _, spots in ipairs(groups) do
+		for _, place in ipairs(spots) do
+			all = all + 1
+			if place.z then inside[#inside + 1] = place else rest[#rest + 1] = place end
+			pause()
+		end
+	end
+	if #rest == 0 or #inside < MOSTLY * all then return places end
+	local outside = {}
+	for _, place in ipairs(rest) do
+		if Beside(place, inside) then outside[place] = true end
+		pause()
+	end
 	local held = {}
 	-- (a goal kept from an earlier look may have a plain list, left by this)
 	for _, cell in ipairs(places.cells or { places }) do

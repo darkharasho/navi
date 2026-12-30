@@ -516,8 +516,8 @@ end
 local function Settle(goal, pause, map, x, y)
 	if not (goal and goal.groups) then return end
 	local near = Aim(goal.places, Failures(goal.quest, goal), map, x, y)
-	-- nor where the goal may turn out to be a cave's, whose spots outside are then not gone to at all
-	goal.later = near and Caves.Open(near) and not Caves.MayHold(goal.groups, pause) or nil
+	-- nor where it may be one just outside a cave, which is then not gone to at all
+	goal.later = near and Caves.Open(near) and not Caves.MayDrop(near, goal.groups, pause) or nil
 	if not goal.later then
 		Caves.Settle(goal.groups, pause, true)
 		goal.places = Caves.Held(goal.places, goal.groups, pause)
@@ -666,6 +666,7 @@ local function Step()
 		local goal = current
 		Run(function(pause)
 			Caves.Settle(goal.groups, pause)
+			goal.places = Caves.Held(goal.places, goal.groups, pause) -- the spot the line goes to stays
 			goal.later = nil
 		end)
 		C_Timer.After(0, Step) -- not in the frame that has just made the trip
