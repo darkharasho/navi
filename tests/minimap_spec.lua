@@ -498,6 +498,228 @@ case("redrawn at most 30 times a second, and not at all when nothing moved", fun
 	assert(draws >= 25 and draws <= 30, "redrawn " .. draws .. " times in a second")
 end)
 
+---------------------------------------------------------------- the cover over Navi's own pin
+-- where the client draws the waypoint it has, by its own maps
+local function pin()
+	local point = client.waypoint
+	local _, at = C_Map.GetWorldPosFromMapPos(point.uiMapID, CreateVector2D(point.position.x, point.position.y))
+	return place(at:GetXY())
+end
+
+local function covering()
+	local seen
+	for _, texture in ipairs({ Small.cover.fairy, Small.cover.rim, Small.cover.middle }) do
+		if texture:IsShown() then
+			local at = texture.point
+			assert(at[1] == "CENTER" and at[2] == Small.frame and at[3] == "CENTER", "not anchored to our frame")
+			assert(not seen or seen[1] == at[4] and seen[2] == at[5], "the dot is apart from its rim")
+			seen = { at[4], at[5] }
+		end
+	end
+	return seen
+end
+
+local function covered(what)
+	assert(client.waypoint, what .. ": there is no pin")
+	local at, x, y = covering(), pin()
+	assert(at, what .. ": the pin shows")
+	assert(abs(at[1] - x) < 0.01 and abs(at[2] - y) < 0.01,
+		("%s: cover at %.2f, %.2f and pin at %.2f, %.2f"):format(what, at[1], at[2], x, y))
+end
+
+local AHEAD = { { 0, 0 }, { 500, 0 } }
+
+case("the pin is under the cover at every zoom, turned and not, round and square, any size", function()
+	go({ walk(AHEAD) })
+	for _, shape in ipairs({ "ROUND", "SQUARE" }) do
+		for _, turned in ipairs({ false, true }) do
+			for _, facing in ipairs({ 0, 1, 2.5, 4.4 }) do
+				for _, radius in ipairs({ 50, 66, 120, 233, 466 }) do
+					client.minimapShape, client.rotateMinimap, client.viewRadius = shape, turned, radius
+					client.player.facing = facing
+					Minimap:SetSize(radius == 66 and 198 or 140, radius == 66 and 198 or 140)
+					client.step(1)
+					covered(("%s %s facing %.1f radius %d"):format(shape, tostring(turned), facing, radius))
+				end
+			end
+		end
+	end
+end)
+
+case("in the frame the pin hops the cover hops too, running and turning", function()
+	client.rotateMinimap = true
+	go({ walk(AHEAD) })
+	local hops, was = 0, client.waypoint
+	for i = 1, 600 do
+		client.player.x, client.player.facing = client.player.x + 7 / 60, 0.8 * sin(i / 90)
+		client.camera.yaw = client.player.facing
+		client.step(1)
+		if client.waypoint ~= was then hops, was = hops + 1, client.waypoint end
+		covered("frame " .. i)
+	end
+	assert(hops >= 4, "only " .. hops .. " hops")
+end)
+
+case("the cover is there with the route off the minimap, above the lines and dots, and no mouse goes to it", function()
+	Navi.Settings.Set("minimap", false)
+	go({ walk(AHEAD) })
+	assert(#lines() == 0 and not Small.frame:GetScript("OnUpdate"), "the route is drawn")
+	covered("route off")
+	Navi.Settings.Set("minimap", true)
+	run(0.1)
+	covered("route on")
+	assert(Small.frame:GetFrameLevel() == Minimap:GetFrameLevel() + 1, "not under the buttons")
+	for _, texture in ipairs({ Small.cover.fairy, Small.cover.rim, Small.cover.middle }) do
+		assert(texture.parent == Small.frame and texture.layer == "OVERLAY", "not over the lines")
+		assert(texture.sublevel > Small.goal.middle.sublevel, "not over the dots")
+	end
+	assert(not Small.frame.mouse, "it takes the mouse")
+end)
+
+case("never over the player's waypoint, and gone with the pin", function()
+	local function bare(what) assert(not covering(), what .. ": the cover is still there") end
+	bare("no trip")
+	go({ walk(AHEAD) })
+	covered("trip")
+	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(client.waypoint.uiMapID, 0.31, 0.32))
+	Small.Cover()
+	bare("the player's, just set")
+	client.step(1)
+	if not Navi.Camera.Owns() then bare("the player's") end
+	run(2)
+	if Navi.Camera.Owns() then covered("taken over") else bare("the player's") end
+	Trip.Cancel()
+	bare("cancelled")
+	client.step(1)
+	bare("after it")
+	go({ walk(AHEAD) })
+	covered("again")
+	client.instance = true
+	run(1.5)
+	bare("in a dungeon")
+	client.instance = false
+	run(1.5)
+	covered("out of it")
+	Navi.Camera.Stop()
+	client.step(1)
+	bare("the camera let go of it")
+end)
+
+case("nothing over a pin off the face or on another continent", function()
+	go({ walk(AHEAD) })
+	local x, y = pin()
+	local yards = sqrt(x * x + y * y) / 70 * client.viewRadius
+	client.viewRadius = yards * 1.02
+	client.step(1)
+	covered("just inside")
+	client.viewRadius = yards * 0.98
+	client.step(1)
+	assert(not covering(), "over the edge")
+	client.viewRadius = 100
+	client.step(1)
+	covered("zoomed out")
+	local MapPoint = Engine.MapPoint
+	Engine.MapPoint = function(...)
+		local map, wx, wy = MapPoint(...)
+		return map and map + 1, wx, wy
+	end
+	local was = client.waypoint
+	client.player.x = X + 60
+	run(2)
+	assert(client.waypoint ~= was, "the pin has not moved")
+	assert(not covering(), "from another continent")
+end)
+
+case("withheld values take the cover away without an error, and it returns", function()
+	client.rotateMinimap = true
+	go({ walk(AHEAD) })
+	for _, kind in ipairs({ "position", "facing", "radius", "waypoint" }) do
+		client.secret(kind)
+		client.step(1)
+		assert(not covering(), kind .. ": still there")
+		client.secret(false)
+		run(0.5)
+		covered("after " .. kind)
+	end
+end)
+
+case("Navi or a dot in the line's colour, changed at once", function()
+	go({ walk(AHEAD) })
+	local cover = Small.cover
+	local function shown(fairy, what)
+		assert(cover.fairy:IsShown() == fairy and cover.rim:IsShown() ~= fairy and cover.middle:IsShown() ~= fairy, what)
+	end
+	shown(true, "not Navi")
+	assert(cover.fairy.file:match("FairyPin$"), "not the fairy")
+	Navi.Settings.Set("minimapPin", "dot")
+	client.step(1)
+	shown(false, "not a dot")
+	covered("dot")
+	Navi.Settings.Set("lineColor", { 1, 0.4, 0.2 })
+	client.step(1)
+	assert(cover.middle.color[1] == 1 and cover.middle.color[2] == 0.4 and cover.middle.color[3] == 0.2, "not its colour")
+	assert(cover.middle:GetWidth() < cover.rim:GetWidth() and cover.rim.color[4] == 1, "no solid edge")
+	Navi.Settings.Set("minimapPin", "navi")
+	client.step(1)
+	shown(true, "not Navi again")
+end)
+
+-- The client's icon (waypoint-mappin-minimap-tracked, 32 across) is a diamond whose corners are 9.6 from its middle.
+case("both looks are opaque over the whole of the client's diamond, and grow with the icon scale", function()
+	local function solid(texture)
+		local file = assert(io.open(texture.file:gsub("\\", "/"):gsub("^Interface/AddOns/", "") .. ".tga", "rb"))
+		local data = file:read("*a")
+		file:close()
+		local size = data:byte(13) + data:byte(14) * 256
+		local least = math.huge
+		for i = 0, size * size - 1 do
+			local a = data:byte(18 + i * 4 + 4)
+			local x, y = i % size - (size - 1) / 2, math.floor(i / size) - (size - 1) / 2
+			if a < 250 then least = min(least, sqrt(x * x + y * y)) end
+		end
+		return least / size * texture:GetWidth()
+	end
+	go({ walk(AHEAD) })
+	for _, k in ipairs({ 1, 0.5, 2 }) do
+		Minimap:SetIconScale(k)
+		for _, texture in ipairs({ Small.cover.fairy, Small.cover.rim }) do
+			local reach = solid(texture) / k
+			assert(reach >= 9.7 and reach <= 11, texture.file .. " is solid to " .. reach .. " at " .. k)
+		end
+	end
+	client.step(1)
+	covered("scaled")
+end)
+
+case("an error in the cover takes only it away, for that trip", function()
+	go({ walk(AHEAD) })
+	local MapPoint = Engine.MapPoint
+	Engine.MapPoint = function() error("boom") end
+	client.player.x = X + 60
+	run(2)
+	assert(Trip.Active() and not covering(), "the trip ended, or the cover stayed")
+	assert(#lines() > 0, "the route went too")
+	assert(#NaviDB.errors == 1 and NaviDB.errors[1]:match("boom"), tostring(NaviDB.errors[1]))
+	Engine.MapPoint = MapPoint
+	Trip.Cancel()
+	go({ walk(AHEAD) })
+	covered("the next trip")
+	NaviDB.errors = nil
+end)
+
+case("the cover costs under 0.05 ms a frame", function()
+	go({ walk(AHEAD) })
+	local spent, n = 0, 600
+	for i = 1, n do
+		client.player.x = X + i * 0.01
+		local began = debugprofilestop()
+		Small.Cover()
+		spent = spent + debugprofilestop() - began
+	end
+	print(("     %.4f ms a frame"):format(spent / n))
+	assert(spent / n < 0.05, spent / n .. " ms a frame")
+end)
+
 case("a long path costs under 0.1 ms a frame", function()
 	local list = {}
 	for i = 0, 3000 do list[#list + 1] = { i * 3, (i % 2) * 2 } end

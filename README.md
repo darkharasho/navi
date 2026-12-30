@@ -69,6 +69,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 | **Line color, opacity, thickness** | Loud or subtle, any color you like |
 | **Hide in combat** | Clears the line off the ground while you fight |
 | **Show on minimap** | Draws your route there too |
+| **Minimap pin** | Navi flies ahead of you on the minimap, or a plain dot in the line's color does |
 | **Friend of Fishes** | Allows long swims when they're quicker. Off unless you like it wet |
 | **Follow my quests** | Leads you from one quest objective to the next. Off until you turn it on |
 | **Show the way to your body** | Leads you back after you die. On unless you'd rather wander |

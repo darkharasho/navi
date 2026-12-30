@@ -310,6 +310,7 @@ function Region:RegisterForClicks() end
 function Region:RegisterForDrag() end
 function Region:SetHighlightTexture() end
 function Region:SetTexCoord() end
+function Region:SetIconScale(k) self.iconScale = k end -- the minimap's
 
 local function New(parent)
 	return setmetatable({ parent = parent, scripts = {}, events = {}, shown = true, alpha = 1 }, Region)
@@ -338,9 +339,9 @@ function Region:SetFont(font, size, flags) self.fontSize, self.fontFlags = size,
 STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 C_Texture = { GetAtlasInfo = function() return { width = 32, height = 32 } end }
 
-function Region:CreateTexture()
+function Region:CreateTexture(_, layer, _, sublevel)
 	local t = setmetatable(New(self), Texture)
-	t.offsets = {}
+	t.offsets, t.layer, t.sublevel = {}, layer, sublevel
 	self.textures = self.textures or {}
 	self.textures[#self.textures + 1] = t
 	return t

@@ -11,7 +11,7 @@ import subprocess
 
 root = pathlib.Path(__file__).resolve().parent.parent
 # tinted in the game: white wherever clear, so that filtering draws no dark fringe
-PAINTED = {"badge", "tab", "leather", "diamond", "fairy-fly"}
+PAINTED = {"badge", "tab", "leather", "diamond", "fairy-fly", "fairy-pin"}
 
 for source in sorted((root / "art").glob("*.svg")):
     if source.stem == "fairy":
