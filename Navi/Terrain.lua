@@ -118,6 +118,15 @@ local function Chunk(map, row, column)
 	return chunk
 end
 
+-- Whether the terrain is cut out at a spot, as at a way in. Read off the list of holes alone: no heights are unpacked.
+function Terrain.Hole(map, x, y)
+	local u, v = (ORIGIN - x) / CELL, (ORIGIN - y) / CELL
+	if not (NaviPathData and u >= 0 and u < 8192 and v >= 0 and v < 8192) then return false end
+	local i, j = floor(u), floor(v)
+	local holes = Holes(map, floor(i / 8), floor(j / 8))
+	return holes ~= nil and floor(byte(holes, i % 8 + 1) / 2 ^ (j % 8)) % 2 == 1
+end
+
 -- The height of the ground at a spot, in yards, or nil where there is none. Each cell is four triangles about its
 -- middle point, as the game draws it.
 function Terrain.Height(map, x, y)
