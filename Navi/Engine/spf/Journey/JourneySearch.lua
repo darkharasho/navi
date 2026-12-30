@@ -627,7 +627,9 @@ local function HoldLine(planned)
 				if new[at - 1].jump then
 					return
 				end
-				line[#line + 1] = p
+				if p.x ~= new[at].x or p.y ~= new[at].y then
+					line[#line + 1] = p
+				end
 				for j = at, #new do
 					line[#line + 1] = new[j]
 				end

@@ -184,7 +184,8 @@ local function edge(map, points)
 	return yards
 end
 
-local function shape(points)
+-- over: degrees a joint of the centred line may have, 2 more than a rounded one: it is joined where the two lines meet
+local function shape(points, over)
 	local turn, zigzags, joints, yards, last, before = 0, 0, 0, 0, 0, nil
 	for i = 2, #points do
 		local dx, dy = points[i].x - points[i - 1].x, points[i].y - points[i - 1].y
@@ -195,7 +196,7 @@ local function shape(points)
 			if before then
 				local bend = math.deg((heading - before + math.pi) % (2 * math.pi) - math.pi)
 				turn = turn + math.abs(bend)
-				if math.abs(bend) > 25.01 then joints = joints + 1 end
+				if math.abs(bend) > (over or 25.01) then joints = joints + 1 end
 				if bend * last < 0 and math.abs(bend) > 20 and math.abs(last) > 20 then zigzags = zigzags + 1 end
 				last = bend
 			end
@@ -223,7 +224,7 @@ for i, w in ipairs(WALKS) do
 		for _, roads in ipairs({ true, false }) do
 			local name = w[1] .. (roads and ", roads on" or ", roads off")
 			local found, plain, full = walk(w, roads, "found"), walk(w, roads, "uncentred"), walk(w, roads, "full")
-			local a, b = shape(plain), shape(full)
+			local a, b = shape(plain), shape(full, 27)
 			local wet0, off0 = ground(w[2], found)
 			local wet1, off1 = ground(w[2], full)
 			local wet2, off2 = ground(w[2], plain)
@@ -235,7 +236,9 @@ for i, w in ipairs(WALKS) do
 			-- Only a line taken at least 8 yards off an edge may turn more, a degree for each of those yards, or have a
 			-- sharp joint more where a turn back and forth went for it.
 			local more = b.turn > a.turn + 1 or b.joints > a.joints
-			local gain = more and edge(w[2], plain) - edge(w[2], full) or 0
+			-- off an edge, or, as the engine has it, over 2 yards nearer the middle of a real deck
+			local st = ns.PathGrid.State(w[2])
+			local gain = more and math.max(edge(w[2], plain) - edge(w[2], full), ns.Climb.Aside(st, plain) - ns.Climb.Aside(st, full)) or 0
 			local leaves = gain >= 8
 			if more and os.getenv("SWEEP") then
 				print(("sweep: %-44s turns %.1f deg more, %d joints more, %.0f yd off an edge"):format(name, b.turn - a.turn,

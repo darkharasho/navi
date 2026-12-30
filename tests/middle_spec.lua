@@ -157,16 +157,19 @@ local HELD = {
 	-- line turns round a corner: at Stormwind the one behind the gate (95% was 11.75 and 9.75), on the bridge at 68, 322 a
 	-- platform 30 yards across (was 11); and the causeway's median, out, was 3.25: the middle of its 34 yards takes 39
 	-- degrees more turning than keeping to one side.
+	-- With walls kept clear of, Menethil's north pier has a median, out, of 3.75 (was 1.75) and 13.25 at most, back (was
+	-- 12.25), and the bridge at 68, 322, back, a median of 2.25 with two zigzags (was 1.5 and one): the way on and off them
+	-- goes round posts and corners the line went through.
 	["Menethil south pier, out"] = { high = 8.75 },
 	["Menethil south pier, back"] = { high = 9 },
-	["Menethil north pier, out"] = { median = 1.75, high = 11, zigzags = 1 },
-	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 2, zigzags = 1 },
+	["Menethil north pier, out"] = { median = 3.75, high = 11, zigzags = 1 },
+	["Menethil north pier, back"] = { median = 5.25, high = 13.25, beside = 2, zigzags = 1 },
 	["Stormwind causeway, out"] = { median = 3.5, high = 13, beside = 1, zigzags = 3 },
 	["Stormwind causeway, back"] = { median = 1, high = 13.25, beside = 1 }, -- 3 and 13 with the buried ground
 	["Darnassus bridge, out"] = { high = 3.5 },
 	["Darnassus bridge, back"] = { high = 7.5 },
 	["bridge at 68, 322, out"] = { high = 8.25, beside = 1 },
-	["bridge at 68, 322, back"] = { high = 12.5 },
+	["bridge at 68, 322, back"] = { median = 2.25, high = 12.5, zigzags = 2 },
 }
 
 local WALKS = {
