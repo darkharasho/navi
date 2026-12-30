@@ -281,6 +281,9 @@ function Sweep.Length(yards)
 	FIRST = 2 * AT_ONCE
 end
 
+local pull = 1 -- how much of the way over to the player its near end comes
+function Sweep.Pull(part) pull = part end
+
 local anchor, long, offX, offY = 0, 0, 0, 0 -- where along the path it begins, its length, and the yards it is moved there
 local lastPath, lastX, lastY, lastTime
 local share, barred, want, tried = 0, nil, nil, nil -- how much of the way over it is, when it could not, the length it goes to
@@ -395,7 +398,8 @@ function Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 			return segment, fraction
 		end
 	end
-	offX, offY, off = offX * share, offY * share, off * share
+	local part = share * pull
+	offX, offY, off = offX * part, offY * part, off * part
 	local goal = LONGS[want] or short
 	if before > 0 then
 		-- so much shorter or longer moves it by so many yards
