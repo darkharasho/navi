@@ -712,6 +712,179 @@ case("a surface trip brought back by a login is left alone", function()
 	is(#made, 0, "trips made:")
 end)
 
+---------------------------------------------------------------- the floor kept with no trip under way
+-- a way as drawn, in steps of 3.5 yd
+local function steps(way)
+	local points = {}
+	for i = 2, #way do
+		local a, b = way[i - 1], way[i]
+		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / 3.5))
+		for k = 1, n do
+			points[#points + 1] = { x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n,
+				z = (a.z or 0) + ((b.z or 0) - (a.z or 0)) * k / n }
+		end
+	end
+	return points
+end
+
+local function under(q)
+	local ground = h.Navi.Terrain.Height(0, q.x, q.y)
+	return ground ~= nil and q.z < ground - 8
+end
+
+-- walked at 14 yd/s, under a roof where the way is under the terrain, and falling where it drops off a ledge
+local height
+local function walkAt(q)
+	h.place(q.x, q.y)
+	h.client.indoors = under(q)
+	h.client.falling = height ~= nil and height - q.z > 1.8
+	height = q.z
+	run(0.25)
+end
+
+-- follows Blackrock Bounty from Lakeshire to the end of its first line, deep in the cave; returns the way walked
+local function deepInTheCave()
+	bounty()
+	follow()
+	run(4)
+	local way = steps(assert(h.Trip.Snapshot().path, "no line"))
+	assert(under(way[#way]), "the first line does not end under the ground")
+	height = nil
+	for _, q in ipairs(way) do walkAt(q) end
+	run(10)
+	return way
+end
+
+local function finish()
+	local quest = h.client.quests[1]
+	quest.ready = true
+	quest.objectives[1] = { text = "Blackrock Champion slain: 15/15", finished = true, have = 15, need = 15 }
+	local path = h.Trip.Snapshot().path
+	h.event()
+	for _ = 1, 40 do
+		run(0.25)
+		local now = h.Trip.Snapshot().path
+		if now and now ~= path and h.Trip.Goal().y < -2000 and h.Trip.Goal().x < -9000 then return now end
+	end
+	error("no line to hand it in: " .. tostring(h.lastNote()))
+end
+
+local function startsOn(path, z, what)
+	assert(path[1].z and math.abs(path[1].z - z) <= 4,
+		("%s: the line starts at %s, not on floor %.0f"):format(what, tostring(path[1].z), z))
+end
+
+case("Blackrock Bounty done deep in the cave: the hand-in line starts there and leads out by the mouth", function()
+	local way = deepInTheCave()
+	local path = finish()
+	startsOn(path, way[#way].z, "deep in the cave")
+	assert(byMouth(path), "not by the mouth")
+end)
+
+case("done after walking about in the cave with no line: still from the floor you are on", function()
+	local way = deepInTheCave()
+	-- below the ledge the way comes down by: there is no walking back up that
+	for _ = 1, 3 do
+		for i = #way - 1, #way - 7, -1 do walkAt(way[i]) end
+		for i = #way - 6, #way do walkAt(way[i]) end
+	end
+	for i = #way - 1, #way - 7, -1 do walkAt(way[i]) end
+	startsOn(finish(), way[#way - 7].z, "a few steps back")
+end)
+
+case("done after walking out and up the hill: from the hill, not from the cave kept", function()
+	local way = deepInTheCave()
+	local x, y = HILL[1][1], HILL[1][2]
+	local ground = h.Navi.Terrain.Height(0, x, y)
+	-- on foot, out by the mouth and round: the walking map's own way, from the floor the walk ended on
+	local from = { map = 0, x = way[#way].x, y = way[#way].y, z = way[#way].z }
+	local to = { map = 0, x = x, y = y, z = ground }
+	local out = steps(assert(NaviPathData.ns.Path.FindSync(0, from, to, nil, NaviPathData.ns.Hazards.Profile(from, to))))
+	assert(byMouth(out), "the way out is not by the mouth")
+	height = nil
+	for _, q in ipairs(out) do walkAt(q) end
+	startsOn(finish(), ground, "on the hill")
+end)
+
+case("done after a hearthstone from inside the cave: nothing of the cave's floor is kept", function()
+	deepInTheCave()
+	h.event("PLAYER_ENTERING_WORLD")
+	h.place(-9200, -2214)
+	h.client.indoors = false
+	run(2)
+	startsOn(finish(), h.Navi.Terrain.Height(0, -9200, -2214), "after the hearthstone")
+end)
+
+case("a reload in the cave: the floor saved at the logout is followed on", function()
+	bounty()
+	follow()
+	run(4)
+	local way = steps(assert(h.Trip.Snapshot().path, "no line"))
+	height = nil
+	-- logged out 40 steps short of the end, above the ledge, and walked on after
+	for i = 1, #way - 40 do walkAt(way[i]) end
+	run(10)
+	assert(not h.Trip.Active(), "a line still up: the case checks nothing")
+	local at = way[#way - 40]
+	local disk = h.disk()
+	back(128, "Blackrock Bounty", { 0, at.x, at.y }, disk)
+	h.client.level = data.Quest.questLevel(128)
+	h.client.indoors = true
+	run(3)
+	for i = #way - 39, #way do walkAt(way[i]) end
+	startsOn(finish(), way[#way].z, "after the reload")
+end)
+
+case("done after a teleport within the map, with no loading screen: nothing kept", function()
+	deepInTheCave()
+	h.place(-9200, -2214)
+	h.client.indoors = false
+	run(2)
+	startsOn(finish(), h.Navi.Terrain.Height(0, -9200, -2214), "after the teleport")
+end)
+
+case("following your floor with no trip costs next to nothing a look", function()
+	bounty()
+	local looks, watching = {}, false
+	local real = C_Timer.NewTicker
+	C_Timer.NewTicker = function(seconds, fn)
+		if seconds ~= 0.2 then return real(seconds, fn) end
+		return real(seconds, function(self)
+			local began = debugprofilestop()
+			fn(self)
+			if watching and not h.Trip.Active() then looks[#looks + 1] = debugprofilestop() - began end
+		end)
+	end
+	follow()
+	run(4)
+	local way = steps(assert(h.Trip.Snapshot().path, "no line"))
+	height, watching = nil, true
+	for _, q in ipairs(way) do walkAt(q) end
+	for _ = 1, 4 do
+		for i = #way - 1, #way - 7, -1 do walkAt(way[i]) end
+		for i = #way - 6, #way do walkAt(way[i]) end
+	end
+	C_Timer.NewTicker = real
+	assert(#looks > 100, "not followed: " .. #looks .. " looks")
+	table.sort(looks)
+	local usual, most = looks[math.ceil(#looks * 0.95)], looks[#looks]
+	print(("     %d looks with no trip: half under %.3f ms, 95 in 100 under %.3f ms, the longest %.3f ms")
+		:format(#looks, looks[math.ceil(#looks / 2)], usual, most))
+	assert(looks[math.ceil(#looks / 2)] < 0.1, "a usual look took " .. looks[math.ceil(#looks / 2)])
+end)
+
+case("a trip of the player's own begun deep in the cave starts on its floor", function()
+	local way = deepInTheCave()
+	h.Settings.Set("followQuests", false)
+	run(2)
+	for i = #way - 1, #way - 7, -1 do walkAt(way[i]) end
+	h.Trip.Start({ map = 0, x = LAKESHIRE[2], y = LAKESHIRE[3] })
+	run(6)
+	local path = assert(h.Trip.Snapshot().path, "no line")
+	startsOn(path, way[#way - 7].z, "own trip")
+	assert(byMouth(path), "not by the mouth")
+end)
+
 case("logged in inside the cave by the spot, its floor unknown: no line out to the mouth and back", function()
 	bounty()
 	local m = h.client.maps[REDRIDGE]
