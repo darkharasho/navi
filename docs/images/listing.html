@@ -1,0 +1,81 @@
+<!doctype html><meta charset="utf-8"><style>*{margin:0}body{overflow:hidden;background:#07112a}text{font-family:"Noto Serif",Georgia,serif}</style><div id="o"></div><script>
+// Pictures for the CurseForge page, in the README banner's style. Open with #how, #trip or #more.
+let seed=7;const R=()=>(seed=(seed*16807)%2147483647)/2147483647,rr=(a,b)=>a+(b-a)*R()
+const defs=`<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop offset="0" stop-color="#050d22"/><stop offset=".55" stop-color="#0f3a5c"/><stop offset="1" stop-color="#2b7f8c"/></linearGradient>
+<linearGradient id="gsky" x2="0" y2="1"><stop offset="0" stop-color="#1b1f28"/><stop offset=".6" stop-color="#4b5664"/><stop offset="1" stop-color="#8b98a3"/></linearGradient>
+<linearGradient id="sea" x2="0" y2="1"><stop offset="0" stop-color="#1c6a86"/><stop offset="1" stop-color="#0a2c48"/></linearGradient>
+<linearGradient id="ln" x2="0" y2="1"><stop offset="0" stop-color="#d9f6ff"/><stop offset=".4" stop-color="#5fd0ff"/><stop offset="1" stop-color="#1fa3f0"/></linearGradient>
+<radialGradient id="moon"><stop offset="0" stop-color="#d6f7ff" stop-opacity=".45"/><stop offset=".4" stop-color="#d6f7ff" stop-opacity=".15"/><stop offset="1" stop-color="#d6f7ff" stop-opacity="0"/></radialGradient>
+<radialGradient id="gold"><stop offset="0" stop-color="#ffd45e" stop-opacity=".55"/><stop offset="1" stop-color="#ffd45e" stop-opacity="0"/></radialGradient>
+<radialGradient id="glow"><stop offset="0" stop-color="#9fe8ff"/><stop offset=".45" stop-color="#46b4ff" stop-opacity=".6"/><stop offset="1" stop-color="#2a8cff" stop-opacity="0"/></radialGradient>
+<radialGradient id="orb" cx=".42" cy=".38"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#d5f6ff"/><stop offset="1" stop-color="#58c4ff"/></radialGradient>
+<linearGradient id="w" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#3f9be8"/><stop offset="1" stop-color="#a9dcff"/></linearGradient>
+<radialGradient id="paper" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#e9d3a0"/><stop offset=".7" stop-color="#d3b577"/><stop offset="1" stop-color="#9c7a45"/></radialGradient>
+<filter id="b" filterUnits="userSpaceOnUse" x="-100" y="-100" width="1800" height="900"><feGaussianBlur stdDeviation="12"/></filter>
+<filter id="sh" x="-30%" y="-60%" width="160%" height="220%"><feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#000" flood-opacity=".9"/></filter>
+<g id="side" fill="url(#w)" stroke="#d9f3ff" stroke-width="1.2" stroke-linejoin="round"><path d="M28 36C14 36 5 27 7 11c13 0 23 8 25 20z"/><path d="M27 40C20 40 15 45 16 54c8 0 13-4 15-10z"/></g>
+<g id="fairy"><circle cx="32" cy="35" r="32" fill="url(#glow)" opacity=".7"/><use href="#side"/><use href="#side" transform="translate(64 0) scale(-1 1)"/><circle cx="32" cy="37" r="13" fill="url(#orb)"/></g>
+<g id="pin"><path fill="#ffd45e" stroke="#fff4cf" stroke-width="1" fill-rule="evenodd" d="M0-28a10 10 0 0 1 10 10c0 7-10 18-10 18S-10-11-10-18A10 10 0 0 1 0-28zm0 6a4 4 0 1 0 .1 0z"/></g>
+<path id="boat" d="M15 3v17H5zM17 7l9 13h-9zM3 22h26l-4 7H7z"/>
+<path id="flight" d="M3 17C8 8 18 4 30 5c-2 3-4 4-7 5 1 1 2 1 4 1-2 3-5 4-8 4 1 1 2 1 3 1-2 3-5 4-8 4-2 0-3 2-5 6-1-4-3-7-6-9z"/>
+</defs>`
+const stars=(w,h,n,c='#dff4ff')=>Array.from({length:n},()=>`<circle cx="${rr(0,w)}" cy="${rr(0,h)}" r="${[.8,1.1,1.6][R()*3|0]}" fill="${c}" opacity="${rr(.25,.9)}"/>`).join('')
+const hill=(w,h,f,c)=>{let d=`M0 ${h}`;for(let x=0;x<=w;x+=8)d+=`L${x} ${f(x)}`;return`<path d="${d}L${w} ${h}z" fill="${c}"/>`}
+const tree=(x,y,s,c)=>`<path transform="translate(${x} ${y}) scale(${s})" fill="${c}" d="M0-100l18 45h-7l13 55h-48l13-55h-7z"/>`
+// a road on the ground: narrow far away, wide close up
+const road=(p,wd)=>{const S=[];for(let i=0;i<p.length-1;i++){const a=p[Math.max(i-1,0)],b=p[i],c=p[i+1],e=p[Math.min(i+2,p.length-1)];for(let t=0;t<1;t+=.04){const q=k=>.5*(2*b[k]+(c[k]-a[k])*t+(2*a[k]-5*b[k]+4*c[k]-e[k])*t*t+(3*b[k]-a[k]-3*c[k]+e[k])*t*t*t);S.push([q(0),q(1)])}}S.push(p.at(-1))
+ const side=k=>S.map(q=>[q[0]+k*wd(q[1]),q[1]]),poly=k=>'M'+[...side(-k),...side(k).reverse()].map(q=>q[0].toFixed(1)+' '+q[1].toFixed(1)).join('L')+'z'
+ return`<path d="${poly(1.5)}" fill="#38b6ff" opacity=".55" filter="url(#b)"/><path d="${poly(1.3)}" fill="#2a8fd0" opacity=".65"/><path d="${poly(.85)}" fill="url(#ln)"/>`}
+const T=(x,y,s,t,o='')=>`<text x="${x}" y="${y}" font-size="${s}" fill="#fff" filter="url(#sh)" ${o}>${t}</text>`
+const svg=(w,h,s)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${defs}${s}</svg>`
+const night=(w,h,hz,o={})=>{const a=o.ghost?['#59646f','#3f4954','#252c35']:['#17505c','#0f3645','#0a242f'],tc=o.ghost?['#46505b','#2e3741','#171c23']:['#0f3f49','#0a2934','#04141b']
+ let s=`<rect width="${w}" height="${h}" fill="url(#${o.ghost?'gsky':'sky'})"/>${stars(w,hz,w/14)}<circle cx="${o.mx??w*.7}" cy="${hz-20}" r="${h*.55}" fill="url(#moon)"/>`
+ const f1=x=>hz+16*Math.sin(x/150)+8*Math.sin(x/61+2),f2=x=>hz+h*.14+14*Math.sin(x/170+3)+6*Math.sin(x/70),f3=x=>hz+h*.31+12*Math.sin(x/210+1)
+ const skip=x=>(o.clear||[]).some(c=>x>c[0]&&x<c[1])
+ s+=hill(w,h,f1,a[0]);for(let i=0;i<w/45;i++){const x=rr(0,w);if(!skip(x))s+=tree(x,f1(x)+6,rr(.22,.36),tc[0])}
+ s+=hill(w,h,f2,a[1]);for(let i=0;i<w/60;i++){const x=rr(0,w);if(!skip(x))s+=tree(x,f2(x)+8,rr(.45,.7),tc[1])}
+ return s+hill(w,h,f3,a[2])}
+const front=(w,h,xs,g)=>xs.map(([x,s])=>tree(x,h+10,s,g?'#11151b':'#020d13')).join('')
+
+function map(z){ // parchment map with a road, a river and hills
+ let s=`<rect width="512" height="440" fill="url(#paper)"/><g transform="${z?'translate(-190 -96) scale(1.5)':''}">
+ <path d="M40 120C80 40 210 30 300 52c90 20 190 40 184 150-4 70 0 160-110 190-110 28-250 26-310-30C10 310 6 190 40 120z" fill="#c9a968" stroke="#7a5a2c" stroke-width="3"/>
+ <path d="M300 52C280 130 330 170 300 230s-60 90-40 172" fill="none" stroke="#6fa3b3" stroke-width="11"/>
+ <path d="M96 330C150 300 170 262 230 258s90-30 120-62 60-40 84-62" fill="none" stroke="#8a6434" stroke-width="5" stroke-dasharray="11 8"/>`
+ for(const[x,y]of[[120,120],[150,108],[182,122],[210,106],[390,300],[420,288],[362,312]])s+=`<path d="M${x-17} ${y+16}L${x} ${y-14}L${x+17} ${y+16}" fill="#b8955a" stroke="#6b4d25" stroke-width="3" stroke-linejoin="round"/>`
+ for(const[x,y]of[[90,220],[108,232],[126,218],[350,120],[368,132],[180,340],[198,352]])s+=`<path d="M${x} ${y-14}l9 20h-18z" fill="#7d7c44"/>`
+ s+=`<path d="M196 222h22v18h-22zM192 222l15-13 15 13z" fill="#8c4a2f" stroke="#5a2d1a" stroke-width="2"/>`
+ if(z)s+=`<path d="M150 292C176 268 196 260 230 258s90-30 120-62" fill="none" stroke="#1c7fc4" stroke-width="10" stroke-linecap="round" opacity=".55"/><path d="M150 292C176 268 196 260 230 258s90-30 120-62" fill="none" stroke="#54caff" stroke-width="5.5" stroke-linecap="round"/><use href="#pin" transform="translate(350 197) scale(1.7)"/>`
+ s+=`<g transform="translate(${z?'150 292':'150 292'})"><circle r="9" fill="#fff" stroke="#1c7fc4" stroke-width="4"/></g></g>`
+ return s+`<rect x="5" y="5" width="502" height="430" fill="none" stroke="#5f431f" stroke-width="10"/>`}
+const scenes={
+how(){const W=1600,H=560,P=[24,544,1064];let s=`<rect width="${W}" height="${H}" fill="#07112a"/>`
+ const body=[map(0),map(1)+`<g transform="translate(356 214)"><path d="M0 0l0 44 11-10 8 19 10-4-8-18 15-1z" fill="#fff" stroke="#111" stroke-width="3" stroke-linejoin="round"/></g><g transform="translate(176 350)"><rect y="6" width="112" height="66" rx="11" fill="#0a1220"/><rect width="112" height="62" rx="11" fill="#eaf4fb"/><text x="56" y="42" text-anchor="middle" font-size="32" font-weight="600" fill="#12253c">Alt</text></g>`,
+ night(512,440,170,{mx:330,clear:[[250,420]]})+road([[330,196],[352,214],[250,250],[318,300],[230,360],[180,450]],y=>2+(y-190)*.13)+`<use href="#pin" transform="translate(330 197) scale(1.9)"/>`+front(512,440,[[36,1.5],[86,1.1],[474,1.7]])]
+ P.forEach((x,i)=>{s+=`<svg x="${x}" y="24" width="512" height="440" viewBox="0 0 512 440">${body[i]}</svg>`+T(x+256,522,37,['Open your map','Hold Alt and click','Follow the line'][i],'text-anchor="middle"')})
+ return svg(W,H,s)},
+trip(){const W=1600,H=640;let s=`<rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(W,330,130)}<circle cx="1010" cy="380" r="380" fill="url(#moon)"/>`
+ const far=x=>400+18*Math.sin(x/130)+9*Math.sin(x/53);s+=hill(W,H,far,'#17505c');for(let i=0;i<34;i++){const x=rr(0,W);s+=tree(x,far(x)+6,rr(.22,.36),'#0f3f49')}
+ s+=`<rect y="470" width="${W}" height="170" fill="url(#sea)"/>`;for(let i=0;i<46;i++){const x=rr(640,1230),y=rr(484,630);s+=`<path d="M${x} ${y}h${rr(14,50)}" stroke="#7fd6ee" stroke-width="2" opacity="${rr(.12,.4)}"/>`}
+ const g=x=>x<560?476+14*Math.sin(x/85+1):x<700?476+14*Math.sin(560/85+1)+(x-560)**2/115:x<1180?900:x<1290?486+(1290-x)**2/80:486+12*Math.sin((x-1290)/70)
+ s+=hill(W,H,g,'#0a242f')
+ for(const[x,k]of[[34,1.1],[82,.8],[318,.75],[1420,.8],[1564,1.2]])s+=tree(x,g(x)+6,k,'#04141b')
+ // dock
+ s+=`<path d="M548 489h220v13H548z" fill="#6b4a2a"/>`+[612,660,708,752].map(x=>`<path d="M${x} 502h9v66h-9z" fill="#3e2a17"/>`).join('')
+ const walk=(a,b,f)=>{let d='';for(let x=a;x<=b;x+=5)d+=(d?'L':'M')+x+' '+(f||g)(x);return`<path d="${d}" fill="none" stroke="#38b6ff" stroke-width="26" stroke-linecap="round" opacity=".5" filter="url(#b)"/><path d="${d}" fill="none" stroke="#2a8fd0" stroke-width="15" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#a5e6ff" stroke-width="8" stroke-linecap="round"/>`}
+ const leg=d=>`<path d="${d}" fill="none" stroke="#38b6ff" stroke-width="16" opacity=".4" filter="url(#b)"/><path d="${d}" fill="none" stroke="#a5e6ff" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 17"/>`
+ s+=walk(120,236)+leg('M250 452C300 210 440 210 492 452')+walk(506,752,x=>x<560?g(x):487)+leg('M772 512C880 560 1080 560 1222 520')+walk(1236,1490)
+ // flight master's perch
+ s+=`<path d="M238 ${g(242)}v-74h8v74z" fill="#6b4a2a"/><path d="M246 ${g(242)-72}h44l-12 13 12 13h-44z" fill="#ffd45e"/>`
+ s+=`<use href="#flight" fill="#fff" transform="translate(332 226) scale(2.5)"/>`
+ s+=`<g transform="translate(918 398) scale(1.05)"><path d="M-6 100h170l-26 46H22z" fill="#5a3b20"/><path d="M-6 100h170l-4 8H0z" fill="#8a6136"/><path d="M76-40h6v142h-6z" fill="#3e2a17"/><path d="M72-34v122H4C40 60 62 20 72-34z" fill="#f1e4c3"/><path d="M88-14c12 40 32 74 62 102H88z" fill="#d9c89f"/></g>`
+ s+=`<circle cx="70" cy="${g(120)-6}" r="0"/><circle cx="120" cy="${g(120)}" r="15" fill="#fff" stroke="#1c7fc4" stroke-width="6"/><use href="#pin" transform="translate(1490 ${g(1490)}) scale(3.2)"/>`
+ s+=T(120,g(120)+74,30,'You','text-anchor="middle"')+T(398,204,33,'Fly to Menethil Harbor','text-anchor="middle"')+T(996,318,33,'Take the boat to Theramore','text-anchor="middle"')+T(1370,g(1370)+82,33,'Walk the rest','text-anchor="middle"')
+ return svg(W,H,s)},
+more(){const W=1600,H=560;const half=(x,b)=>`<svg x="${x}" width="792" height="${H}" viewBox="0 0 792 ${H}">${b}</svg>`
+ let a=night(792,H,210,{mx:520,clear:[[400,640]]})+`<circle cx="520" cy="190" r="150" fill="url(#gold)"/>`+road([[520,252],[548,276],[420,318],[500,384],[350,470],[270,580]],y=>2.5+(y-248)*.13)+`<g fill="#ffd45e" stroke="#7a4d08" stroke-width="4" stroke-linejoin="round"><path d="M502 108h36l-9 78h-18z"/><circle cx="520" cy="214" r="17"/></g>`+front(792,H,[[40,1.9],[104,1.3],[742,2.1],[690,1.4]])+T(40,68,42,'Follow your quests')
+ let g=night(792,H,210,{ghost:1,mx:520,clear:[[400,640]]})+road([[520,262],[486,286],[590,326],[440,392],[480,470],[380,580]],y=>2.5+(y-258)*.13)+`<g><path d="M484 262v-72a36 36 0 0 1 72 0v72z" fill="#aeb8c1" stroke="#1a1f26" stroke-width="4"/><path d="M516 172h8v18h18v8h-18v34h-8v-34h-18v-8h18z" fill="#5a6570"/></g>`+front(792,H,[[34,1.8],[110,1.2],[752,2],[698,1.3]],1)+T(40,68,42,'Find your way back to your body')
+ return svg(W,H,half(0,a)+half(808,g))}}
+o.innerHTML=scenes[location.hash.slice(1)||'how']()
+</script>

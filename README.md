@@ -16,6 +16,10 @@ of your feet.
 
 ## Three steps
 
+<p align="center">
+  <img src="docs/images/how.png" alt="Open your map, hold Alt and click, follow the line">
+</p>
+
 1. **Open your map.**
 2. **Hold Alt and click** where you want to go.
 3. **Follow the line.**
@@ -25,6 +29,10 @@ That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To 
 Got coordinates from a guide? Type `/navi 45.8, 58.2` for the zone you're in, or `/navi Westfall 45.8, 58.2` for another.
 
 ## What you get
+
+<p align="center">
+  <img src="docs/images/trip.png" alt="One trip: walk, fly to Menethil Harbor, take the boat to Theramore, walk the rest">
+</p>
 
 **🗺️ The whole trip, not just the walk.** Navi compares walking with flight paths you know, boats, zeppelins, lifts,
 portals and the Deeprun Tram, then picks the quickest. Right-click the flight master and it buys the flight for you.
@@ -43,6 +51,10 @@ the line goes. Whichever you chose last wins: your Alt-click, or a quest you sel
 
 **👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
 don't mind. Once you're alive again, it picks up where you left off.
+
+<p align="center">
+  <img src="docs/images/more.png" alt="Follow your quests, and find your way back to your body">
+</p>
 
 **🧭 The same route everywhere.** On the ground, on the world map and on the minimap.
 
