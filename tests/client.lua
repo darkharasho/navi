@@ -805,6 +805,9 @@ function IsFlying() return false end
 function IsFalling() return S(client.falling, "falling") end
 function JumpOrAscendStart() end
 function IsSwimming() return client.swimming end
+-- under a roof: a cave, a mine or a building
+function IsIndoors() return client.indoors == true end
+function IsOutdoors() return client.indoors ~= true end
 function IsPlayerMoving() return false end
 function IsShiftKeyDown() return client.keys.shift end
 function IsInGroup() return false end

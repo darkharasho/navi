@@ -278,11 +278,13 @@ local function Spot(places, zones, area, x, y, name, apart)
 	cell[#cell + 1] = place
 end
 
-local function Within(list, map, x, y, skip, best, least)
+local function Within(list, map, x, y, skip, open, best, least)
 	for i = 1, #list do
 		local place = list[i]
 		local d = (place.x - x) ^ 2 + (place.y - y) ^ 2
-		if place.map == map and (not least or d < least) and not (skip and skip[Sources.Key(place)]) then best, least = place, d end
+		if place.map == map and (not least or d < least) and not (open and place.z) and not (skip and skip[Sources.Key(place)]) then
+			best, least = place, d
+		end
 	end
 	return best, least
 end
@@ -291,11 +293,12 @@ function Sources.Key(place)
 	return place.map .. ":" .. place.x .. ":" .. place.y
 end
 
--- the nearest of the places on this map and how far it is; `skip` holds the keys of places to leave out
-function Sources.Nearest(places, map, x, y, skip)
+-- the nearest of the places on this map and how far it is; `skip` holds the keys of places to leave out, and `open`
+-- leaves out those in a cave
+function Sources.Nearest(places, map, x, y, skip, open)
 	local best, least
 	if not places.cells then
-		best, least = Within(places, map, x, y, skip)
+		best, least = Within(places, map, x, y, skip, open)
 	else
 		-- the closest square first, then only those that could hold something nearer
 		local first, near
@@ -306,10 +309,10 @@ function Sources.Nearest(places, map, x, y, skip)
 				if not near or cell.d < near then first, near = cell, cell.d end
 			end
 		end
-		if first then best, least = Within(first, map, x, y, skip) end
+		if first then best, least = Within(first, map, x, y, skip, open) end
 		for _, cell in ipairs(places.cells) do
 			if cell.map == map and cell ~= first and (not least or cell.d < least) then
-				best, least = Within(cell, map, x, y, skip, best, least)
+				best, least = Within(cell, map, x, y, skip, open, best, least)
 			end
 		end
 	end
@@ -344,8 +347,8 @@ local function Convert(goal, zones, pause)
 			end
 		end
 	end
-	Navi.Caves.Settle(groups, pause)
-	goal.places, goal.sources = places, nil
+	-- which of them are in a cave is found for the goal that is chosen (Navi.Caves.Settle)
+	goal.places, goal.groups, goal.sources = places, groups, nil
 end
 
 -- Questie's goals for a quest that have a place, or nothing

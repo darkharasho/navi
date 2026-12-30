@@ -236,7 +236,9 @@ case("Blackrock Bounty: every spot in the cave is led to on its floor by the mou
 	bounty()
 	local places
 	local look = coroutine.create(function()
-		places = h.Navi.QuestSources.Goals(h.Navi.QuestSources.Log()[1], {}, function() end)[1].places
+		local goal = h.Navi.QuestSources.Goals(h.Navi.QuestSources.Log()[1], {}, function() end)[1]
+		h.Navi.Caves.Settle(goal.groups, function() end)
+		places = goal.places
 	end)
 	for _ = 1, 1200 do
 		assert(coroutine.resume(look))
@@ -284,6 +286,7 @@ case("boars on the surface over a cave are led to on the surface", function()
 	local goals
 	local look = coroutine.create(function()
 		goals = h.Navi.QuestSources.Goals(h.Navi.QuestSources.Log()[1], {}, function() end)
+		for _, goal in ipairs(goals) do h.Navi.Caves.Settle(goal.groups, function() end) end
 	end)
 	for _ = 1, 1200 do
 		assert(coroutine.resume(look))
@@ -315,6 +318,247 @@ case("boars on the surface over a cave are led to on the surface", function()
 	print(("     %d spots over a floor left on top, %d given one"):format(over, given))
 	assert(over > 0, "no boar over a cave: the case checks nothing")
 	is(given, 0)
+end)
+
+---------------------------------------------------------------- the first look, with a full log
+-- Redridge, Westfall and Elwynn quests, Blackrock Bounty first
+local MANY = { 128, 20, 34, 91, 92, 115, 122, 125, 126, 127, 129, 89, 145, 150, 169, 180, 246, 219, 47, 60 }
+local DEBOUNCE = 30 -- frames from the switch to the look
+
+-- `count` of them watched, the maps already loaded, and follow my quests not yet on
+local function full(count)
+	start(128, "Blackrock Bounty", false, LAKESHIRE)
+	assert(h.Navi.Engine.LoadMaps())
+	h.client.level = 30
+	local all, log = {}, {}
+	for i = 1, count do
+		local id = MANY[i]
+		local quest, objectives = entry(data, id)
+		all[id] = { questId = id, quest = quest }
+		log[i] = { id = id, title = data.Quest.name(id), level = 20, objectives = {} }
+		for n = 1, objectives do log[i].objectives[n] = { text = "o" .. n, have = 0, need = 6 } end
+	end
+	h.client.quests, h.client.watches = log, {}
+	for i, quest in ipairs(log) do h.client.watches[i] = quest.id end
+	h.questie.modules.ActiveQuests = { GetAll = function() return all end }
+end
+
+-- the trips started from here on, and the frames stepped until the first of them
+local function trips()
+	local started, real = {}, h.Trip.Start
+	h.Trip.Start = function(point)
+		started[#started + 1] = point
+		return real(point)
+	end
+	local frames = 0
+	return started, function(most)
+		while not started[1] and frames < most do
+			h.client.step(1)
+			frames = frames + 1
+		end
+		return frames
+	end
+end
+
+local function frame(count) for _ = 1, count do h.client.step(1) end end
+
+case("20 watched quests: the first look takes a few frames, not seconds", function()
+	full(20)
+	local started, step = trips()
+	h.Settings.Set("followQuests", true)
+	local frames = step(900) - DEBOUNCE
+	print(("     a trip %d frames after the debounce, to %s"):format(frames, tostring(h.lastNote())))
+	assert(started[1], "no trip")
+	assert(frames <= 15, frames .. " frames")
+end)
+
+case("8 watched quests, the one chosen with caves among its spots: the line is not made to wait", function()
+	full(8)
+	local started, step = trips()
+	h.Settings.Set("followQuests", true)
+	local frames = step(900) - DEBOUNCE
+	assert(started[1], "no trip")
+	assert(frames <= 15, frames .. " frames")
+	run(20) -- the rest is found out behind the line, which stays
+	is(#started, 1, "trips:")
+end)
+
+case("a spot in a cave: the line waits for its floor, and a quest selected meanwhile is the one led to", function()
+	full(2)
+	h.client.watches = { 128 }
+	local started, step = trips()
+	h.Settings.Set("followQuests", true)
+	local frames = step(900) - DEBOUNCE
+	print(("     a spot in a cave: a trip %d frames after the debounce"):format(frames))
+	assert(started[1] and started[1].z, "no trip to the cave")
+	full(2)
+	h.client.watches = { 128 }
+	started, step = trips()
+	h.Settings.Set("followQuests", true)
+	frame(DEBOUNCE + 2) -- the look is timed by the clock, and one run of it is shorter than another
+	assert(not started[1], "the look was over")
+	C_SuperTrack.SetSuperTrackedQuestID(20)
+	step(900)
+	assert(h.lastNote():find(data.Quest.name(20), 1, true), "first was " .. h.lastNote())
+	is(#started, 1, "trips:")
+end)
+
+case("a quest selected while the look is on: its line is the first", function()
+	full(8)
+	local started, step = trips()
+	h.Settings.Set("followQuests", true)
+	local frames = step(900)
+	local natural = h.lastNote()
+	print(("     8 quests: a trip %d frames after the debounce, to %s"):format(frames - DEBOUNCE, natural))
+	local wanted = natural:find("Blackrock Bounty", 1, true) and 20 or 128
+	for _, after in ipairs({ 1 }) do -- a look of 2 or 3 frames; a long one is the next case
+		full(8)
+		started, step = trips()
+		h.Settings.Set("followQuests", true)
+		frame(DEBOUNCE + after)
+		assert(not started[1], "the look was over after " .. after .. " frames")
+		C_SuperTrack.SetSuperTrackedQuestID(wanted)
+		step(900)
+		assert(h.lastNote():find(data.Quest.name(wanted), 1, true), "first was " .. h.lastNote())
+		is(#h.notes, 1, "announced:")
+		is(#started, 1, "trips:")
+	end
+end)
+
+---------------------------------------------------------------- on the hill over the cave
+-- Walks the line as drawn, 14 yards a second, under a roof wherever the line is well under the terrain
+local function walk(seconds, until_)
+	local path, at
+	for _ = 1, seconds * 4 do
+		local now, p = h.Trip.Snapshot().path, h.client.player
+		if now then
+			if now ~= path then
+				path, at = now, 1
+				local least
+				for i, q in ipairs(path) do
+					local d = (q.x - p.x) ^ 2 + (q.y - p.y) ^ 2
+					if not least or d < least then least, at = d, i end
+				end
+			end
+			local left = 3.5
+			while left > 0 and path[at] do
+				local q = path[at]
+				local d = math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
+				if d <= left then
+					h.place(q.x, q.y)
+					left, at = left - d, at + 1
+					local ground = h.Navi.Terrain.Height(0, q.x, q.y)
+					h.client.indoors = q.z ~= nil and (not ground or q.z < ground - 8)
+				else
+					h.place(p.x + (q.x - p.x) / d * left, p.y + (q.y - p.y) / d * left)
+					left = 0
+				end
+			end
+		end
+		run(0.25)
+		if until_() then return true end
+	end
+	return false
+end
+
+local HILL = { { -8825, -2191 }, { -8842, -2180 } } -- over the south end of the cave
+
+local function onHill(x, y, before)
+	bounty()
+	if before then before() end
+	h.place(x, y)
+	h.client.indoors = false
+	follow()
+	run(4)
+end
+
+-- the champions outside the mouth are spots of the quest too, and passing one is being there: left out, so that the
+-- walk goes on to those in the cave
+local spots -- those in the cave
+local function caveOnly()
+	local real = h.Navi.QuestSources.Goals
+	h.Navi.QuestSources.Goals = function(quest, scan, pause)
+		local goals = real(quest, scan, pause)
+		for _, goal in ipairs(goals) do
+			h.Navi.Caves.Settle(goal.groups, pause)
+			local inside = {}
+			for _, group in ipairs(goal.groups) do
+				for _, place in ipairs(group) do
+					if place.z then inside[#inside + 1] = place end
+				end
+			end
+			goal.places, spots = inside, inside
+		end
+		return goals
+	end
+end
+
+case("Blackrock Bounty, from the hill over the cave: the line leads round by the mouth and in", function()
+	for _, from in ipairs(HILL) do
+		onHill(from[1], from[2], caveOnly)
+		local goal = assert(h.Trip.Goal(), "no trip on the hill: " .. tostring(h.lastNote()))
+		assert(goal.z, "not led to the cave")
+		run(10)
+		assert(h.Trip.Active(), "the line ended on the hill")
+		assert(byMouth(h.Trip.Snapshot().path), "the line does not go by the mouth")
+		local mouth = false
+		local there = walk(400, function()
+			local p = h.client.player
+			mouth = mouth or math.abs(p.x - MOUTH[1]) < 18 and math.abs(p.y - MOUTH[2]) < 18
+			return not h.Trip.Active()
+		end)
+		assert(there, "never there")
+		assert(mouth, "the line ended before the mouth, at " .. percent(h.client.player))
+		local p = h.client.player
+		assert(h.client.indoors, "the line ended outside, at " .. percent(p))
+		local floor = assert(h.Navi.Engine.Feet(0, p.x, p.y), "floor unknown where the line ended")
+		local at = false -- on the way through the cave, another champion's spot may be the first that is reached
+		for _, spot in ipairs(spots) do
+			at = at or (spot.x - p.x) ^ 2 + (spot.y - p.y) ^ 2 <= 30 ^ 2 and math.abs(floor - spot.z) <= 10
+		end
+		assert(at, ("the line ended on floor %.0f with no spot of the quest there"):format(floor))
+
+		-- there: fighting about the spot, to the edge and back, brings no line
+		local starts, real = 0, h.Trip.Start
+		h.Trip.Start = function(point)
+			starts = starts + 1
+			return real(point)
+		end
+		local x, y = p.x, p.y
+		for _, off in ipairs({ 6, -6, 12, -12, 0 }) do
+			h.place(x + off, y)
+			run(4)
+		end
+		h.Trip.Start = real
+		is(starts, 0, "trips started while there:")
+		is(h.Trip.Active(), false)
+	end
+end)
+
+case("logged in inside the cave by the spot, its floor unknown: no line out to the mouth and back", function()
+	bounty()
+	local m = h.client.maps[REDRIDGE]
+	h.place(m.north - 0.1725 * m.height, m.west - 0.2351 * m.width)
+	h.client.indoors = true
+	follow()
+	for _ = 1, 40 do
+		run(0.5)
+		local path = h.Trip.Snapshot().path
+		assert(not (path and byMouth(path)), "led out by the mouth")
+	end
+end)
+
+case("on the surface, a spot close by: there, with no line, as before", function()
+	start(1141, "The Family and the Fishing Pole", false, AUBERDINE)
+	follow()
+	local spot = assert(h.Trip.Goal(), "no trip")
+	is(spot.z, nil)
+	for _, indoors in ipairs({ false, true }) do
+		h.place(spot.x + 20, spot.y, spot.map)
+		h.client.indoors = indoors
+		run(12)
+		is(h.Trip.Active(), false, "there:")
+	end
 end)
 
 h.finish()

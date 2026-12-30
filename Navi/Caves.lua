@@ -18,6 +18,7 @@ local ABOUT, FEW, MOST = 60, 5, 0.8 -- yards about a spot, how many spots it tak
 local SPREAD = 25 -- yards in height that floors about a spot may differ by and be one cave's
 local LIVES = 0.4 -- of all a monster's spots over floors, below which it roams the surface
 local SLICE = 0.4 -- ms of decoding the walking maps in a frame
+local WAITED = 2 -- the same while a line waits for it: within what the engine itself takes to search for a way
 local WATER = 2 -- the walking map's value for swimming
 
 local Caves = {}
@@ -75,10 +76,10 @@ end
 
 -- One cluster of the walking maps, decoded a slice a frame. The engine's decoder slices only when a deadline is set, so
 -- it is run in a thread of its own with one set for exactly as long as it runs: nothing else can then be made to yield.
-local function Cluster(grid, st, k)
+local function Cluster(grid, st, k, slice)
 	local decoding = coroutine.create(grid.grid)
 	while true do
-		grid.Deadline(debugprofilestop() + SLICE)
+		grid.Deadline(debugprofilestop() + slice)
 		local ok, values = coroutine.resume(decoding, st, k)
 		grid.Deadline(math.huge)
 		if not ok then error(values, 0) end
@@ -91,14 +92,14 @@ local function Cluster(grid, st, k)
 end
 
 -- Looks at what is walked on at each spot, decoding the clusters it lies in.
-local function Walked(map, spots, pause)
+local function Walked(map, spots, pause, slice)
 	local grid = NaviPathData.ns.PathGrid
 	local st = grid.State(map)
 	if not st or not coroutine.running() then return end
 	local held = {}
 	for _, spot in ipairs(spots) do
 		for _, at in ipairs(Cells(st, spot.x, spot.y)) do
-			if held[at.k] == nil then held[at.k] = Cluster(grid, st, at.k) or false end
+			if held[at.k] == nil then held[at.k] = Cluster(grid, st, at.k, slice) or false end
 		end
 		looked[spot.key] = Look(st, held, spot.x, spot.y, spot.ground)
 		pause()
@@ -207,11 +208,22 @@ local function Judge(spots, pause)
 	return floors
 end
 
+-- what was found out is kept only while quests are followed
+function Caves.Forget() judged, looked = {}, {} end
+
 -- what was seen at a spot, for the specs and sweeps
 function Caves.Looked(key) return looked[key] end
 
--- Gives the places that are in a cave their floor. `groups` holds the places of each monster or object apart.
-function Caves.Settle(groups, pause)
+-- whether a place has no floor deep under it, and so is led to without a height whatever the walking maps say
+function Caves.Open(place)
+	local seen = looked[Navi.QuestSources.Key(place)]
+	if seen ~= nil then return seen == false end
+	return not (Engine.LoadMaps() and Terrain.Has(place.map) and Deep(place.map, place.x, place.y))
+end
+
+-- Gives the places that are in a cave their floor. `groups` holds the places of each monster or object apart. `waited`:
+-- nothing is shown until this is done.
+function Caves.Settle(groups, pause, waited)
 	if not (groups[1] and Engine.LoadMaps()) then return end
 	local wanted = {} -- by map, the spots still to be looked at
 	for _, spots in ipairs(groups) do
@@ -229,7 +241,7 @@ function Caves.Settle(groups, pause)
 			pause()
 		end
 	end
-	for map, spots in pairs(wanted) do Walked(map, spots, pause) end
+	for map, spots in pairs(wanted) do Walked(map, spots, pause, waited and WAITED or SLICE) end
 	for _, spots in ipairs(groups) do
 		if spots[1] then
 			-- the same monster's spots are asked about at every look: judged once
