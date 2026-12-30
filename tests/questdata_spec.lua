@@ -715,9 +715,9 @@ case("the same save with its spot a little off Questie's: still renewed", functi
 	is(#made, 1, "trips made:")
 end)
 
--- Not renewed, for its spot being a hair off, and planned with the walking maps from the start, such a trip took 9 s to
--- settle here and longer in the game: the flight master's map was opened, and no flight was picked.
-case("a cave trip brought back at Stormwind's flight master is settled within 3 s", function()
+-- Not renewed, for its spot being a hair off, such a trip took 13 s to settle: the flight master's map was opened, and
+-- no flight was picked.
+case("a cave trip brought back at Stormwind's flight master is settled soon after the login", function()
 	bounty()
 	follow()
 	run(4)

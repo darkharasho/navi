@@ -790,9 +790,8 @@ function Quests.SetOn(wanted)
 			aimed = saved.x ~= nil }
 	end
 	-- the walking maps tell the caves from the hills over them, and every trip needs them: loaded now, at the switch or
-	-- the loading screen, and not in the middle of a search. Not before a trip saved at logout is back, which loads them
-	-- itself: planned with them from the start, one to a hill over a cave takes many times as long to settle.
-	if not (type(NaviEngineCharDB) == "table" and NaviEngineCharDB.journey) then Engine.LoadMaps() end
+	-- the loading screen, and not in the middle of a search
+	Engine.LoadMaps()
 	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end
 	ticker = C_Timer.NewTicker(TICK, function() Guarded(Tick) end)
 	Hook()

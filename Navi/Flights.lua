@@ -54,7 +54,7 @@ end
 -- once: the first settled answer is the last, so that no flight is bought from a map left open. A new trip asks again.
 local SHIFT_CLICK = 1 -- seconds after Shift is let go that a click may still have been made with it
 local TRY = 0.2 -- seconds between looks while the flight map is open
-local WAIT = 60 -- seconds after it opens that the answer may still come: a long way takes a while after a login
+local WAIT = 45 -- seconds after it opens that the answer may still come: some ways take a while after a login
 local LEAST = 1 -- seconds before "no flight" is believed: a point this map teaches is not yet being planned with
 
 local who -- the GUID of the one visited
