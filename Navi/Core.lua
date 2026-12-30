@@ -100,11 +100,12 @@ local function Tell(why)
 	local map, x, y = Camera.Player()
 	if map ~= goal.map then return end
 	local flat = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
-	local far = type(why.far) == "table" and why.far or {}
-	local first = far[1] and tonumber(far[1].flat)
-	if #far >= MOMENTS or first and flat > first * (1 - #far / MOMENTS) then return end
+	local far = type(why.far) == "table" and why.far or nil
+	local n, first = far and #far or 0, far and far[1] and tonumber(far[1].flat)
+	if n >= MOMENTS or first and flat > first * (1 - n / MOMENTS) then return end
 	local told = C_Navigation.GetDistance()
 	if not (told ~= nil and (not canaccessvalue or canaccessvalue(told)) and type(told) == "number" and told > 0) then return end
+	far = far or {}
 	far[#far + 1] = { flat = Round(flat, 1), told = Round(told, 1) }
 	why.far = far
 end
@@ -305,6 +306,7 @@ local function Begin(to)
 	-- the walk to a body has its own, which the trip after it leaves standing
 	if to.corpse then report.why = Reasons(to, NaviDB.corpse) end
 	NaviDB[to.corpse and "corpse" or "report"] = report
+	Line.sure = false -- the floor the feet are on is a guess again
 	Camera.Start()
 	Camera.Corpse(to.corpse and to or nil)
 	running = true

@@ -1349,6 +1349,24 @@ test("a wrong height reads a tilt that looks up: it is not carried above level",
 	assert(tilt >= -0.001, "looks up by " .. -tilt)
 end)
 
+test("a tilt that looks up is not carried to another body", function()
+	local w = ghost("corpse", 300, 60)
+	w.sure = true
+	w.start()
+	set(w.client, 1.2, -0.2)
+	w.client.step(60)
+	w.client.markerHidden = true
+	local body = w.body
+	w.Camera.Corpse(body)
+	w.client.step(2)
+	assert(abs(w.client.camera.pitch - off(w) + 0.2) < 0.01, "the same body told of again: kept as read")
+	w.Camera.Corpse(nil)
+	w.Camera.Corpse({ map = body.map, x = body.x + 50, y = body.y, corpse = true, Rise = body.Rise })
+	w.client.step(120)
+	local tilt = w.client.camera.pitch - off(w)
+	assert(tilt >= -0.001, "looks up by " .. -tilt)
+end)
+
 test("the body off the wrong edge of a camera carried on: put right too", function()
 	-- never read, from the tilt saved: { saved, true, the body's height, what it comes to }
 	local real = GetCVar

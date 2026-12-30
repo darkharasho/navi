@@ -318,6 +318,7 @@ local blocked, unreadable = false, false
 local placed, newest = {}, 0 -- our recent pins, in map terms
 -- Whether a tracked waypoint goes before the corpse is decided inside the client, so it is asked for and seen.
 local body -- the player's corpse while they are a ghost: map, x, y, and Rise, its height over the feet at a spot
+local own -- the last such, which the tilt has been levelled for
 local onBody = false -- the marker stays on it whatever is tracked, so it is read there
 local patience = 0 -- frames the waypoint is still given to take the marker
 local known = false -- the camera is known, from the marker
@@ -1116,7 +1117,8 @@ end
 function Camera.Corpse(spot)
 	if not started or spot == body then return end
 	body = spot
-	if body and not kept then kept = SavedTilt() end
+	-- a tilt that looks up was read by the body before: not carried to another
+	if body and body ~= own then own, raised, kept = body, 0, kept and max(0, kept) or SavedTilt() end
 	if onBody then onBody, anchor = false, nil end
 end
 

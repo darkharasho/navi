@@ -66,16 +66,17 @@ local function Told()
 	end
 end
 
--- The height you die at, where Navi knows your feet: the line was drawn from them a moment ago, or your floor is
--- followed. Off the ground or in water the body comes to lie elsewhere. The game tells no height, so upstairs with
--- neither there is none to keep.
+-- The height you die at, where Navi knows your feet: the line was drawn from them here a moment ago, and since it began
+-- they have passed a spot with one floor, or which of several they are on is a guess (Line.sure). Off the ground or in
+-- water the body comes to lie elsewhere. The game tells no height, so without all that there is none to keep.
 local function Remember()
 	if type(NaviCharDB) ~= "table" then NaviCharDB = {} end
 	NaviCharDB.died = nil
 	local map, x, y = Engine.Position()
 	local now = GetTime()
 	if not map or Air.Carried() or Air.Falling() or Air.Aloft() or Line.fellAt and now - Line.fellAt < FELL then return end
-	local z = Line.fedAt and now - Line.fedAt <= FRESH and Line.feet or Engine.Feet(map, x, y)
+	local z = Line.sure and Line.fedAt and now - Line.fedAt <= FRESH and Line.fedMap == map
+		and (Line.fedX - x) ^ 2 + (Line.fedY - y) ^ 2 <= DIED ^ 2 and Line.feet
 	if z then NaviCharDB.died = { map = map, x = x, y = y, z = z } end
 end
 
@@ -87,14 +88,12 @@ local function DiedAt(goal)
 	end
 end
 
--- The height the body lies at, as far as known, and the yards from it within which that is not sure enough: the game
--- tells its place on the map only, so there may be another floor over or under it, and in water it may lie on the bed.
--- goal.from says what the height is: "died", that of the floor you died on; "floor", "terrain", or "between" floors.
-local function Height(goal)
-	if goal.settled then return goal.height, goal.unsure end
-	local floors, pending, wet = Engine.Floors(goal.map, goal.x, goal.y)
-	local terrain, built = Terrain.Height(goal.map, goal.x, goal.y), nil
-	local died, own = DiedAt(goal), nil
+-- The floors at a spot: the lowest and highest height there may be there, the floor of a building where Navi has one, the
+-- terrain and the walking map's floors, whether those are yet to load and in water; and, with a height died at, the one
+-- of them that is near it.
+local function Floors(map, x, y, died)
+	local floors, pending, wet = Engine.Floors(map, x, y)
+	local terrain, built, own = Terrain.Height(map, x, y), nil, nil
 	local low, high = terrain or math.huge, terrain or -math.huge
 	local function Level(z)
 		if not z then return end
@@ -105,21 +104,36 @@ local function Height(goal)
 	for _, z in ipairs(floors) do
 		-- the floors of buildings, where Navi has them, are finer than the walking map
 		local fine, known
-		if Terrain.Floor then fine, known = Terrain.Floor(goal.map, goal.x, goal.y, z, OVER) end
+		if Terrain.Floor then fine, known = Terrain.Floor(map, x, y, z, OVER) end
 		if known then z, built = fine, fine end
 		Level(z)
 	end
 	if Terrain.Levels then
-		local least, most = Terrain.Levels(goal.map, goal.x, goal.y)
+		local least, most = Terrain.Levels(map, x, y)
 		Level(least)
 		Level(most)
 		-- the one you died on may be neither
 		local mine, _, real = nil, nil, nil
-		if died and Terrain.Floor then mine, _, real = Terrain.Floor(goal.map, goal.x, goal.y, died, NEARBY) end
+		if died and Terrain.Floor then mine, _, real = Terrain.Floor(map, x, y, died, NEARBY) end
 		if real then Level(mine) end
 	end
+	return low, high, built, terrain, floors, pending, wet, own
+end
+
+-- whether there is but one floor at a spot, and these feet on it
+function Corpse.OneFloor(map, x, y, feet)
+	local low, high, _, _, _, pending = Floors(map, x, y)
+	return not pending and high - low <= APART and feet >= low - APART and feet <= high + APART
+end
+
+-- The height the body lies at, as far as known, and the yards from it within which that is not sure enough: the game
+-- tells its place on the map only, so there may be another floor over or under it, and in water it may lie on the bed.
+-- goal.from says what the height is: "died", that of the floor you died on; "floor", "terrain", or "between" floors.
+local function Height(goal)
+	if goal.settled then return goal.height, goal.unsure end
+	local low, high, built, terrain, floors, pending, wet, own = Floors(goal.map, goal.x, goal.y, DiedAt(goal))
 	if own then
-		goal.height, goal.unsure, goal.from, goal.sure = own, 0, "died", true
+		goal.height, goal.unsure, goal.from, goal.sure = own, 0, "died", not wet
 	elseif high - low <= APART then
 		goal.height, goal.from = built or terrain or floors[1], built and "floor" or "terrain"
 		local off = goal.height and math.max(high - goal.height, goal.height - low) or 0
@@ -134,6 +148,7 @@ local function Height(goal)
 	end
 	-- the models' floors may be yet to load
 	goal.settled = not pending and NaviPathData ~= nil and NaviPathData.floors ~= nil
+	goal.sure = goal.sure and goal.settled
 	return goal.height, goal.unsure
 end
 
@@ -291,6 +306,8 @@ events:SetScript("OnEvent", function(_, event)
 		local ok, problem = pcall(Remember)
 		if not ok then Navi.Record("corpse: " .. tostring(problem)) end
 	end
+	-- after a loading screen which floor you are on is a guess again
+	if event == "PLAYER_ENTERING_WORLD" then Line.sure = false end
 	if event == "CORPSE_IN_RANGE" then
 		inReach = true
 	elseif event == "CORPSE_OUT_OF_RANGE" then
