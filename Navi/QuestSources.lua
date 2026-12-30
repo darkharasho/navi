@@ -259,7 +259,7 @@ local function World(uiMap, x, y)
 end
 
 -- a spot as Questie writes it: an area and percentages of its map
-local function Spot(places, zones, area, x, y, name)
+local function Spot(places, zones, area, x, y, name, apart)
 	if type(x) ~= "number" or type(y) ~= "number" or x < 0 or y < 0 then return end
 	local ok, uiMap = pcall(zones.GetUiMapIdByAreaId, zones, area)
 	if not (ok and type(uiMap) == "number" and uiMap > 0) then return end
@@ -267,6 +267,7 @@ local function Spot(places, zones, area, x, y, name)
 	if not map then return end
 	local place = { map = map, x = wx, y = wy, name = name }
 	places[#places + 1] = place
+	if apart then apart[#apart + 1] = place end
 	local cx, cy = math.floor(wx / CELL), math.floor(wy / CELL)
 	local key = map .. ":" .. cx .. ":" .. cy
 	local cell = places.index[key]
@@ -277,11 +278,13 @@ local function Spot(places, zones, area, x, y, name)
 	cell[#cell + 1] = place
 end
 
-local function Within(list, map, x, y, skip, best, least)
+local function Within(list, map, x, y, skip, open, best, least)
 	for i = 1, #list do
 		local place = list[i]
 		local d = (place.x - x) ^ 2 + (place.y - y) ^ 2
-		if place.map == map and (not least or d < least) and not (skip and skip[Sources.Key(place)]) then best, least = place, d end
+		if place.map == map and (not least or d < least) and not (open and place.z) and not (skip and skip[Sources.Key(place)]) then
+			best, least = place, d
+		end
 	end
 	return best, least
 end
@@ -290,11 +293,12 @@ function Sources.Key(place)
 	return place.map .. ":" .. place.x .. ":" .. place.y
 end
 
--- the nearest of the places on this map and how far it is; `skip` holds the keys of places to leave out
-function Sources.Nearest(places, map, x, y, skip)
+-- the nearest of the places on this map and how far it is; `skip` holds the keys of places to leave out, and `open`
+-- leaves out those in a cave
+function Sources.Nearest(places, map, x, y, skip, open)
 	local best, least
 	if not places.cells then
-		best, least = Within(places, map, x, y, skip)
+		best, least = Within(places, map, x, y, skip, open)
 	else
 		-- the closest square first, then only those that could hold something nearer
 		local first, near
@@ -305,10 +309,10 @@ function Sources.Nearest(places, map, x, y, skip)
 				if not near or cell.d < near then first, near = cell, cell.d end
 			end
 		end
-		if first then best, least = Within(first, map, x, y, skip) end
+		if first then best, least = Within(first, map, x, y, skip, open) end
 		for _, cell in ipairs(places.cells) do
 			if cell.map == map and cell ~= first and (not least or cell.d < least) then
-				best, least = Within(cell, map, x, y, skip, best, least)
+				best, least = Within(cell, map, x, y, skip, open, best, least)
 			end
 		end
 	end
@@ -317,7 +321,10 @@ end
 
 local function Convert(goal, zones, pause)
 	local places, seen = { cells = {}, index = {} }, 0
+	local groups = {}
 	for _, source in ipairs(goal.sources) do
+		local apart = {} -- this monster's or object's own places
+		groups[#groups + 1] = apart
 		for area, spawns in pairs(source.spawns) do
 			if type(spawns) ~= "table" then
 				Surprise("Spawns of area " .. tostring(area) .. " is " .. type(spawns))
@@ -332,7 +339,7 @@ local function Convert(goal, zones, pause)
 							if type(way) == "table" then Spot(places, zones, way[1], way[2], way[3], source.name) end
 						end
 					else
-						Spot(places, zones, area, spawn[1], spawn[2], source.name)
+						Spot(places, zones, area, spawn[1], spawn[2], source.name, apart)
 					end
 					seen = seen + 1
 					if seen % CHUNK == 0 then pause() end
@@ -340,7 +347,8 @@ local function Convert(goal, zones, pause)
 			end
 		end
 	end
-	goal.places, goal.sources = places, nil
+	-- which of them are in a cave is found for the goal that is chosen (Navi.Caves.Settle)
+	goal.places, goal.groups, goal.sources = places, groups, nil
 end
 
 -- Questie's goals for a quest that have a place, or nothing

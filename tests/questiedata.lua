@@ -88,8 +88,10 @@ local function load(folder)
 	-- the pretend client's buffer is too small for the lists of ids
 	ffi.cdef("int uncompress(unsigned char *dest, unsigned long *destLen, const unsigned char *source, unsigned long sourceLen);")
 	local zlib = ffi.load("z")
+	-- one buffer for every call: the walking maps go through here too, and one each ran memory away
+	local buffer, size = ffi.new("unsigned char[?]", 2 ^ 22), ffi.new("unsigned long[1]")
 	C_EncodingUtil.DecompressString = function(source)
-		local buffer, size = ffi.new("unsigned char[?]", 2 ^ 22), ffi.new("unsigned long[1]", 2 ^ 22)
+		size[0] = 2 ^ 22
 		assert(zlib.uncompress(buffer, size, source, #source) == 0, "could not decompress")
 		return ffi.string(buffer, tonumber(size[0]))
 	end

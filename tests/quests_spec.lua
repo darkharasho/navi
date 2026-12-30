@@ -1535,6 +1535,9 @@ case("12000 spawns: no frame of the search, and no look once a second, takes 1 m
 				look = math.max(look, debugprofilestop() - began - inTrip)
 			end)
 		end
+		-- the walking maps are the engine's too, loaded once a session as the mode is switched on: the load and what it
+		-- leaves to collect are no part of a search
+		assert(h.Navi.Engine.LoadMaps())
 		collectgarbage()
 		h.Settings.Set("followQuests", true)
 		C_Timer.NewTicker = ticker
