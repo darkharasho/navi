@@ -3,11 +3,12 @@ local abs, atan2, max = math.abs, math.atan2, math.max
 local DOWN = 9.6456 -- the client's free fall: yards a second squared
 local TICK = 0.02 -- ms from one look at the clock to the next
 local AFTER = 60 -- frames from landing to when the feet must be right
+local TAXIED = 120 -- the same from a taxi's stop: the whole way is planned anew, round the walls too, which took under 60 without
 
 -- Walks off the ledge. Returns how far the feet are off a second after landing, how far it was down, and the frames of
 -- the fall in which the line was taken for a glide. With an aura on them the character comes down no faster than speed,
 -- after being carried up by launch. With taxi one takes them back to the top a third of a second after landing, and it is
--- a second after that.
+-- two seconds after that.
 -- keys: the frames of the fall in which the jump key is pressed, to no effect.
 return function(map, x, y, z, dx, dy, aura, speed, launch, taxi, keys)
 	local client = dofile("tests/client.lua")
@@ -35,7 +36,7 @@ return function(map, x, y, z, dx, dy, aura, speed, launch, taxi, keys)
 	client.step(60)
 	C_UnitAuras.GetAuraDataBySpellName = function(_, name) return name == aura and { name = name } or nil end
 	client.fire("UNIT_AURA", "player")
-	local height, from, frames, landed, glided = z, nil, 0, nil, 0
+	local height, from, frames, landed, glided, after = z, nil, 0, nil, 0, AFTER
 	if launch then height, from, frames = z + launch, z + launch, 1 end
 	for i = 1, 1500 do
 		-- a few steps on from where they came down
@@ -61,10 +62,10 @@ return function(map, x, y, z, dx, dy, aura, speed, launch, taxi, keys)
 		if taxi and landed and i - landed == 20 then
 			client.taxi = true
 			client.step(120)
-			client.taxi, p.x, p.y, height, landed, taxi = false, x, y, z, i, nil
+			client.taxi, p.x, p.y, height, landed, taxi, after = false, x, y, z, i, nil, TAXIED
 			dx, dy = 0, 0
 		end
-		if landed and i - landed == AFTER then return (Navi.Line.feet or 999) - height, z - height, glided end
+		if landed and i - landed == after then return (Navi.Line.feet or 999) - height, z - height, glided end
 	end
 	error("never came down")
 end

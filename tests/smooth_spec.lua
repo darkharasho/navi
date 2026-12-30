@@ -179,16 +179,20 @@ end
 -- rough: what a walk with roads off may turn where it goes round ground too steep to climb. Before it kept off
 -- that it went straight up it. Yards of the drawn line up ground steeper than 35 degrees, before and now: north-east of
 -- Auberdine 50 and 2 (15 of them steeper than 50 degrees, now none), Goldshire to Westfall 12 and 3.
+-- Since the line goes round walls, fences and trees it turns more there: with roads off, at Auberdine 91 degrees in 100
+-- yards (79 through the houses about 6350, 337 and 6340, 419), to Westfall 78 (66 through the fences about -9791, 366 and
+-- -9508, 115).
 local TRIPS = {
 	{ name = "Auberdine south", map = 1, from = { 6402, 490 }, to = { 4600, 390 }, share = 89 },
 	{ name = "Auberdine north-east", map = 1, from = { 6402, 490 }, to = { 7300, -750 }, share = 92,
-		rough = 80 },
+		rough = 92 },
 	-- 61.7 degrees, and what is over 60 comes from one place: near -9745, 638 the road moves 16 yd to its side within 30, and the
 	-- walk takes that as one bend of 38 degrees and one of 31 back. Of two ways along the same road cells the search has
 	-- the one that turns later since the price of swimming changed (58 before), though neither goes near water. Both bends
 	-- are rounded, no joint over 21 degrees. A straighter line would leave the road by more than the 8 yd allowed.
+	-- off: a tree stands by the road near -9759, 752, which the line went through; round it is 9.3 yd from the walk's cells.
 	{ name = "Goldshire to Westfall", map = 0, from = { -9464, 62 }, to = { -10629, 1037 }, share = 96, turn = 62,
-		rough = 66 },
+		rough = 80, off = 9.5 },
 	{ name = "Crossroads to Ratchet", map = 1, from = { -440, -2650 }, to = { -950, -3700 }, share = 100 },
 }
 
@@ -227,7 +231,7 @@ for _, roads in ipairs({ true, false }) do
 		expect(cost == rawCost, name .. ": smoothing changed the walk's cost")
 		if roads then
 			expect(percent >= trip.share - 3, name .. ": left the road")
-			expect(off <= 9, name .. ": strays from the road the walk was on")
+			expect(off <= (trip.off or 9), name .. ": strays from the road the walk was on")
 		end
 	end
 end

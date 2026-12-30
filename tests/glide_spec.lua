@@ -93,7 +93,9 @@ for _, name in ipairs({ "Walk on Air", "Slow Fall", "Levitate" }) do
 		w.client.falling = false
 		w.client.step(1)
 		assert(w.drawn() > 20, "no line on landing")
-		assert(abs(w.Navi.Line.feet - 98.2) < 1.2, "landed at " .. w.Navi.Line.feet)
+		-- they come down 7 yd past the end of the known floor, which is at 97.02 there (98.2 was the line's height, before it
+		-- kept clear of walls and went by another way)
+		assert(abs(w.Navi.Line.feet - 97) < 1.2, "landed at " .. w.Navi.Line.feet)
 		local first = w.Navi.Line.feet
 		w.client.step(30)
 		assert(abs(w.Navi.Line.feet - first) < 0.3, "it moves after landing")

@@ -57,10 +57,10 @@ for _, glide in ipairs(GLIDES) do
 	end
 	if #wrong > 0 then
 		failures = failures + 1
-		print(string.format("FAIL %s: %d of %d wrong a second after landing\n     %s", glide.name, #wrong, #glide,
+		print(string.format("FAIL %s: %d of %d wrong soon after landing\n     %s", glide.name, #wrong, #glide,
 			table.concat(wrong, "\n     ")))
 	else
-		print(string.format("ok   %s: all %d right a second after landing", glide.name, #glide))
+		print(string.format("ok   %s: all %d right soon after landing", glide.name, #glide))
 	end
 end
 os.exit(failures == 0 and 0 or 1)

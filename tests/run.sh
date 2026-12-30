@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs every spec, at most 8 side by side; exits non-zero if any fails. Each file's output is printed whole.
+# Runs every spec, at most 8 side by side, or NAVI_JOBS; exits non-zero if any fails. Each file's output is printed whole.
 cd "$(dirname "$0")/.." || exit 1
 out=$(mktemp -d) || exit 1
+jobs=${NAVI_JOBS:-8}
 trap 'rm -rf "$out"' EXIT
 
 # these assert wall-clock time, so they run after the others
@@ -21,13 +22,14 @@ together=()
 for spec in "${first[@]}" tests/*_spec.lua; do
 	[[ " $long ${alone[*]} ${together[*]} " == *" $spec "* ]] && continue
 	together+=("$spec")
-	while (($(jobs -rp | wc -l) >= 8)); do wait -n; done
+	while (($(jobs -rp | wc -l) >= jobs)); do wait -n; done
 	run "$spec" >"$out/$(basename "$spec").log" &
 done
 wait
 for spec in "${together[@]}"; do cat "$out/$(basename "$spec").log"; done
 # the longest beside the rest: two at a time, on cores of their own
 run "$long" >"$out/long.log" &
+((jobs > 1)) || wait
 for spec in "${alone[@]}"; do run "$spec"; done
 wait
 cat "$out/long.log"

@@ -762,4 +762,43 @@ test("a 20,000 yd route over real terrain: every frame under 3 ms, the median un
 	assert(Line.feet and median < 1 and worst < 3, "median " .. median .. " ms, worst " .. worst .. " ms")
 end)
 
+-- the line from the player on, where they stand beside the route: { north, west } of each piece's near end, and its turn
+test("beside the route: the line begins at the player and comes over to it", function()
+	for _, off in ipairs({ 0.5, 3, 8, 12, 14.9 }) do
+		local w = topdown()
+		w.Line.SetPath(route({ { 0, 0 }, { 300, 0 } }), 1)
+		w.Line.Draw(X + 50, Y + off, 0, 0)
+		local core = quads(w)
+		local north, west = middle(w, core[1][1], core[1][2])
+		assert(sqrt((north - 50) ^ 2 + (west - off) ^ 2) <= 1.8, off .. " yd off it begins at " .. north .. ", " .. west)
+		local last, back = west, nil
+		for _, q in ipairs(core) do
+			local n, at = middle(w, q[3], q[4])
+			assert(at <= last + 1e-6 and last - at <= 1, "a step from " .. last .. " to " .. at)
+			if at < 0.01 then back = back or n end
+			last = at
+		end
+		assert(back and back <= 50 + 2 * off + 2, "back on the route at " .. tostring(back))
+	end
+end)
+
+test("beside the route: past 15 yd it is drawn where it is, and walking about moves the near end with the player", function()
+	local w = topdown()
+	w.Line.SetPath(route({ { 0, 0 }, { 300, 0 } }), 1)
+	w.Line.Draw(X + 50, Y + 20, 0, 0)
+	local _, west = middle(w, quads(w)[1][1], quads(w)[1][2])
+	near(west, 0, 1e-6, "20 yd off")
+	local p, before = walker(w, 50, 0), nil
+	p.each = function()
+		local core = quads(w)
+		local north, at = middle(w, core[1][1], core[1][2])
+		assert(sqrt((north - p.north) ^ 2 + (at - p.west) ^ 2) <= 2, "it begins at " .. north .. ", " .. at)
+		assert(not before or abs(at - before) < 0.3, "a jump from " .. tostring(before) .. " to " .. at)
+		before = at
+	end
+	p.to(60, 10)
+	p.to(80, -10)
+	p.to(120, 0)
+end)
+
 os.exit(failures == 0 and 0 or 1)

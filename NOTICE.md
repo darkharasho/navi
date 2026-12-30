@@ -54,6 +54,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   and took the new walk each time where a trip goes over ground without a walking map, as by the Deeprun Tram, and at the
   borders of zones. Now the walk you are on is kept while the new plan goes the same way and saves no more than 30 yd or a
   tenth. Where another walk does take its place, the first 40 yd from you stay as they were if the two run together there.
+  Where the two meet at a corner, that corner is drawn once and not twice (2026-12-30).
 - A drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen (2026-12-28), in `Routing/Path.lua`
   and in the baked edges, so that a walk does not jump to save a few steps.
 - Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
@@ -75,6 +76,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     getting off a walkway's very edge), turns back no
     more often, has no more or sharper corners, and lies over no more water or unfloored ground. With roads preferred,
     only the walk that is kept is smoothed.
+    A stretch that turns back less often and turns less than 0.6 times as much may have one sharper corner (2026-12-30).
 
 `Navi/Media/Zeppelin.tga`, the zeppelin icon on Navi's signs, is copied unchanged from the same commit's `media/`.
 `Navi/Media/Fairy.tga`, the addon's icon, is Navi's own, drawn from `art/fairy.svg`. The other pictures of the message
@@ -129,6 +131,18 @@ from one cell to the next a player cannot climb. `tools/import_climbs.py` works 
 walking maps, ground heights and floors above and from nothing else. As those are, it is derived from the game data of
 Blizzard Entertainment, Inc. and from Shortest Path Forever's walking maps, and is included only so that the way keeps
 to ground that can be walked in the game it was read from.
+
+## Walls
+
+`Navi_Maps/Walls/` says where something a player cannot walk through stands on or beside ground they can walk on, near
+buildings: walls, rails, fences, trees, stalls and the like. `tools/import_walls.py` works it out from the models and
+their places in the same installed copy (build 1.60.1.71619), which it only reads. What is stored is three bits for each
+square 1.04 yards wide and 4-yard storey: whether such a thing is within 0.6 yards of its middle, and whether one is on
+the straight way from there to the middle of the next square to the east and to the south.
+
+No model, triangle, texture, name or file number is stored, and no file of the game is copied. The game data this is
+derived from is the property of Blizzard Entertainment, Inc., it is not covered by Navi's licence, and it is included
+only so that the line can keep clear of the walls of the game it was read from.
 
 ## Buried ground
 
