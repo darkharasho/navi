@@ -7,6 +7,8 @@ local Caves, Terrain = Navi.Caves, Navi.Terrain
 local Usable = Engine.Usable
 
 local NEAR, AWAY = 30, 80 -- yards from a spawn where the line goes, and beyond which it comes back
+local AREA, SPREAD = 3, 100 -- spawns that make an area of an objective; yards within which they lie all round you in it
+local EDGE = 150 -- yards from a spawn within which the game's own word for the quest's area is taken
 local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
 local STOREY, LEFT = 10, 25 -- yards in height from a spot in a cave where it is reached, and beyond which it is left
 local READ, STEPPED = 2, 6 -- seconds a line waits for the walking map where you stand; yards after which it is asked again
@@ -306,11 +308,27 @@ end
 
 local function Outdoors() return IsOutdoors and IsOutdoors() or false end
 
--- Whether the player is at the nearest of the places, `d` yards off. A spot in a cave is reached on its own storey
+-- Whether the player is in the area an objective is spread over, though no spawn is close by: spawns all round them, or
+-- the game's own area for the quest. That one is for all its objectives, so it counts only with a spawn not far off.
+local function InArea(d, map, x, y, open)
+	local places = current.places
+	if current.key == "turnin" or not places[AREA] or d > EDGE then return false end
+	if Sources.Among(places, map, x, y, SPREAD, open) then return true end
+	local inside = C_Minimap and C_Minimap.IsInsideQuestBlob and C_Minimap.IsInsideQuestBlob(current.quest)
+	return Usable(inside) and inside == true
+end
+
+-- Whether the player is at the nearest of the places, `d` yards off, or in the area they make up. A spot in a cave is reached on its own storey
 -- only. Where the storey is not known, being under a roof has to do, as it does for the engine's own arrival.
 local function There(near, d, map, x, y)
+	local _
 	local reach = current.there and AWAY or NEAR
-	if d > reach then return false end
+	if d > reach then
+		-- among spots in a cave only by those in the open, and by all of them where its storey is the player's
+		local below = near.z and not current.stood
+		if below then _, d = Sources.Nearest(current.places, map, x, y, nil, true) end
+		return d ~= nil and InArea(d, map, x, y, below), not below and near.z ~= nil or nil
+	end
 	if not near.z then return true end
 	local feet = Engine.Feet(map, x, y)
 	if feet and math.abs(feet - near.z) <= (current.there and LEFT or STOREY) then return true, true end
