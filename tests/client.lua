@@ -622,6 +622,14 @@ C_Navigation = {
 	HasValidScreenPosition = function() return marker.valid and not client.markerHidden end,
 	WasClampedToScreen = function() return marker.clamped end,
 	GetTargetState = function() return 2 end,
+	-- the true distance to what the marker is on; client.told stands in for what the game says instead
+	GetDistance = function()
+		if client.told ~= nil then return S(client.told, "marker") end
+		local to, p = client.corpse, client.player
+		if not (to and client.corpseTracked()) then return 0 end
+		local rise = client.ground and (to.z or client.ground(p.map, to.x, to.y)) - client.ground(p.map, p.x, p.y) or 0
+		return S(math.sqrt((to.x - p.x) ^ 2 + (to.y - p.y) ^ 2 + rise ^ 2), "marker")
+	end,
 }
 
 SuperTrackedFrame = New()
@@ -652,7 +660,8 @@ local function PlaceMarker()
 	local rise = 0
 	if client.ground then
 		local map = client.player.map
-		rise = client.ground(map, pointed.x, pointed.y) - client.ground(map, drawn.x, drawn.y)
+		-- a body may lie upstairs, with a height of its own
+		rise = (pointed.z or client.ground(map, pointed.x, pointed.y)) - client.ground(map, drawn.x, drawn.y)
 	end
 	local x, y, d = Project(drawn, pointed.x, pointed.y, rise)
 	marker.clamped = d < 0.3 or x < 0 or x > W or y < 0 or y > H

@@ -261,6 +261,47 @@ case("within reach and out again, or after a reload: the same body's record goes
 	end
 end)
 
+case("the height used, where from and how sure, and the game's distance beside the flat one at a few moments", function()
+	ghost()
+	run(1)
+	local at_ = why()
+	assert(at_.from == 2 or at_.from == 3, "from " .. tostring(at_.from)) -- the ground: a floor on it, or the terrain
+	assert(type(at_.z) == "number" and at_.unsure % 1 == 0, tostring(at_.z) .. " " .. tostring(at_.unsure))
+	local x, y = client.player.x, client.player.y
+	for i = 1, 40 do
+		h.place(x + (BODY[1] - x) * i / 45, y + (BODY[2] - y) * i / 45)
+		run(0.2)
+	end
+	local far = why().far
+	is(#far, 5, "moments:")
+	for i = 2, #far do assert(far[i].flat < far[i - 1].flat - 20, "not spread: " .. far[i].flat) end
+	for _, moment in ipairs(far) do assert(moment.told >= moment.flat and moment.told < moment.flat + 20, moment.told .. " " .. moment.flat) end
+	is(h.errors()[1], nil)
+end)
+
+case("a distance the game withholds, or has none of, is not recorded", function()
+	for _, told in ipairs({ "withheld", "none", "junk" }) do
+		ghost(nil, nil, nil, function()
+			local ask = C_Navigation.GetDistance
+			if told == "none" then
+				C_Navigation.GetDistance = nil
+			elseif told == "junk" then
+				client.told = "a long way"
+			else
+				C_Navigation.GetDistance = function()
+					client.secret(true)
+					local v = ask()
+					client.secret(false)
+					return v
+				end
+			end
+		end)
+		run(2)
+		is(why().far, nil, told .. ":")
+		is(h.errors()[1], nil, told .. ":")
+	end
+end)
+
 case("bounded and rounded, and only for a body", function()
 	ghost()
 	run(5)

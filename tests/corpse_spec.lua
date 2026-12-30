@@ -880,6 +880,71 @@ case("a reload after dying in a dungeon still knows the door", function()
 	is(snap().goal.x, NaviPathData.ns.Entrances[STOCKADE].x)
 end)
 
+---------------------------------------------------------------- the height you died at
+local BRIDGE = { -9340, -2271 } -- Lakeshire's, high over the ground under it
+
+local function died() return NaviCharDB.died end
+
+-- a line drawn on the bridge, and death on it
+local function dieOnBridge()
+	start()
+	h.place(BRIDGE[1], BRIDGE[2])
+	trip(at(124, -2400))
+	look(snap().path[#snap().path].x, snap().path[#snap().path].y)
+	until_(20, function() return quads() > 0 and Navi.Line.feet end, "a line on the bridge")
+	run(1)
+end
+
+case("died on a bridge with a line drawn: its height is kept, through a reload, and gone when alive", function()
+	dieOnBridge()
+	local feet = Navi.Line.feet
+	assert(feet > Navi.Terrain.Height(0, BRIDGE[1], BRIDGE[2]) + 8, "not on the bridge: " .. feet)
+	client.die()
+	run(1.5)
+	assert(died() and math.abs(died().z - feet) < 1, "kept " .. tostring(died() and died().z) .. " of " .. feet)
+	is(died().map, 0)
+	client.release(-9200, -2214) -- on the road from Lakeshire
+	led()
+	reload()
+	assert(died() and math.abs(died().z - feet) < 1, "lost by the reload")
+	led()
+	reviveElsewhere()
+	is(died(), nil, "alive again:")
+	clean()
+end)
+
+case("died with nothing to tell the floor by, or off the ground: no height is kept", function()
+	for _, how in ipairs({ "with no trip", "falling", "swimming", "just after a fall" }) do
+		if how == "with no trip" then
+			start()
+			h.place(BRIDGE[1], BRIDGE[2])
+			run(2)
+		else
+			dieOnBridge()
+			if how == "falling" or how == "just after a fall" then client.falling = true end
+			if how == "swimming" then client.swimming = true end
+			run(how == "just after a fall" and 0.2 or 0)
+			if how == "just after a fall" then client.falling = false run(0.1) end
+		end
+		client.die()
+		run(1.5)
+		is(died(), nil, how .. ":")
+		client.falling, client.swimming = false, false
+		is(h.errors()[1], nil, how .. ":")
+	end
+end)
+
+case("a height kept from somewhere else than where the game says the body is, is not used", function()
+	for _, far in ipairs({ 3, 20 }) do
+		start()
+		die()
+		NaviCharDB.died = { map = 0, x = BODY[1] + far, y = BODY[2], z = Navi.Terrain.Height(0, BODY[1], BODY[2]) }
+		led()
+		run(1)
+		is(NaviDB.corpse.why.from == 1, far == 3, far .. " yards off:")
+	end
+end)
+
 ---------------------------------------------------------------- 8: the switch
 case("switched off nothing is shown and the trip waits as before; switched on again it leads", function()
 	start()
@@ -1029,8 +1094,9 @@ case("the farther its height may be out, the farther off the line on the ground 
 	dieInside("party", STOCKADE) -- floors 27 and 38 yards over the ground at the door
 	led()
 	local door = snap().goal
-	is(door.Rise(0, door.x - 200, door.y), nil, "200 yards off:")
-	assert(door.Rise(0, door.x - 350, door.y), "350 yards off")
+	-- 2 degrees of tilt at most: half the 38 yards between the ground and the highest floor, seen from 550
+	is(door.Rise(0, door.x - 500, door.y), nil, "500 yards off:")
+	assert(door.Rise(0, door.x - 600, door.y), "600 yards off")
 	clean()
 end)
 
@@ -1045,6 +1111,7 @@ case("the height given for the body: the ground's, or the floor's where one is k
 	-- with the floors known, a surface of the walking map that is the ground after all is not another floor
 	local height = Navi.Terrain.Height(0, INN[1], INN[2])
 	Navi.Terrain.Floor = function() return height + 1.5, true, true end
+	Navi.Terrain.Levels = function() return height + 1.5, height + 1.5 end
 	client.revive()
 	die(INN[1], INN[2])
 	led()

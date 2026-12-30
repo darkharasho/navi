@@ -41,8 +41,11 @@ end
 
 -- walks from the grave to within reach. pitch(t) is the camera's tilt, swing how far it is turned off the way.
 -- each(t), if given, runs before every frame and may return a turn of the camera alone, as with the left button.
--- Returns the seconds walked and hidden after the first, and the most the drawing moved against the ground in a frame.
-local function walk(body, grave, pitch, swing, each)
+-- upstairs is the height the body lies at, when not on the ground; known that Navi was told of it at the death
+-- Returns the seconds walked and hidden after the first, and the most the drawing moved against the ground in a frame,
+-- and the most the tilt was out, in degrees. With the height known, both from a second after the marker is first read:
+-- until then the tilt is the one the game saved.
+local function walk(body, grave, pitch, swing, each, upstairs, known)
 	h.start({ quests = {} })
 	client, Navi, Camera = h.client, h.Navi, h.Camera
 	client.ground = function(map, x, y) return Navi.Terrain.Height(map, x, y) or 0 end
@@ -52,6 +55,8 @@ local function walk(body, grave, pitch, swing, each)
 	Navi.Prompt.Flash = function(...) flashes = flashes + 1 return flash(...) end
 	h.place(body[1], body[2])
 	client.die()
+	client.corpse.z = upstairs
+	if known then NaviCharDB.died = { map = 0, x = body[1], y = body[2], z = upstairs } end
 	run(1.5)
 	client.release(grave[1], grave[2])
 	client.camera.pitch, client.camera.zoom = pitch(0), 15
@@ -65,6 +70,7 @@ local function walk(body, grave, pitch, swing, each)
 	local x, y = client.player.x, client.player.y
 	local head = math.atan2(path[2].y - y, path[2].x - x)
 	local walked, hidden, jump, wasX, wasY = 0, 0, 0, nil, nil
+	local out, read = 0, nil
 	for frame = 1, 60 * 120 do
 		local to = path[next]
 		while to and (to.x - x) ^ 2 + (to.y - y) ^ 2 < 9 do
@@ -82,13 +88,16 @@ local function walk(body, grave, pitch, swing, each)
 		client.mouse.left, client.mouse.right = alone ~= nil, alone == nil and not each
 		client.camera.yaw = yaw + (alone or 0)
 		client.step(1)
+		read = read or Camera.Unread() == nil and frame or nil
+		local settled = frame > 180 and (not known or read and frame > read + 60)
 		if frame > 60 then
 			walked = walked + 1 / 60
+			if settled then out = math.max(out, math.abs(math.deg(tilt() - client.camera.pitch))) end
 			if drawn() then
 				local ex, ey = wrong(10)
 				-- The way first goes round a bank, with the body off to the side: the tilt is only known once its marker has come
 				-- into view at 1.5 s, and the line then goes to where it belongs over some frames.
-				if wasX and frame > 180 then jump = math.max(jump, math.sqrt((ex - wasX) ^ 2 + (ey - wasY) ^ 2)) end
+				if wasX and settled then jump = math.max(jump, math.sqrt((ex - wasX) ^ 2 + (ey - wasY) ^ 2)) end
 				wasX, wasY = ex, ey
 			else
 				hidden, wasX = hidden + 1 / 60, nil
@@ -98,7 +107,8 @@ local function walk(body, grave, pitch, swing, each)
 	is(h.errors()[1], nil)
 	is(flashes, 0, "words that it cannot be drawn:")
 	assert(walked > 5, "walked for " .. walked .. " s")
-	return walked, hidden, jump
+	assert(not known or read, "the marker was never read")
+	return walked, hidden, jump, out
 end
 
 local JUMP = 3 -- pixels against the ground 10 yards ahead, in a frame
@@ -170,6 +180,40 @@ case("a marker the game never places: the line is there from the tilt it saved",
 	h.start, GetCVar = start, real
 	is(NaviDB.corpse.why.carried.away, nil)
 	assert(NaviDB.corpse.why.carried.invalid > 10)
+end)
+
+-- Round Stonewatch: a floor over the terrain that the walking map lacks, and a spot with floors one over another
+local KEEP, TOWER = { -9416, -3048 }, { -9396, -3074 }
+local ROAD = { -9300, -2900 } -- the walk from here stays on the terrain, which the pretend ghost stands on
+local TWO = 2 -- degrees the tilt may be out
+
+local function upstairs(name, body, z, known, pitch, swing)
+	local walked, hidden, jump, out = walk(body, ROAD, pitch, swing, nil, z, known)
+	local why = NaviDB.corpse.why
+	print(string.format("     %s: hidden %.1f of %.0f s, at most %.1f px in a frame, tilt %.1f degrees out; %s %s, unsure %s",
+		name, hidden, walked, jump, out, tostring(why.from), tostring(why.z), tostring(why.unsure)))
+	assert(hidden < walked * 0.02, name .. ": hidden for " .. hidden .. " of " .. walked .. " s")
+	assert(jump < JUMP, name .. ": a jump of " .. jump .. " px")
+	assert(out <= TWO, name .. ": the tilt " .. out .. " degrees out")
+	return why
+end
+
+local function level() return 0.35 end
+-- not the tilt the game saved, which is where one that cannot be read starts
+local function shallow() return 0.2 end
+
+case("a body upstairs, its height not known: the tilt is not taken from a marker that would mislead", function()
+	for _, swing in ipairs({ 0.3, 1.5 }) do
+		upstairs("a floor only the models know, swing " .. swing, KEEP, 159.9, false, level, swing)
+		upstairs("floors one over another, swing " .. swing, TOWER, 158, false, level, swing)
+	end
+end)
+
+case("a body upstairs, its height remembered: read from the marker as on the ground", function()
+	local why = upstairs("a floor only the models know", KEEP, 159.9, true, shallow, 1)
+	is(why.from, 1, "from the death:")
+	why = upstairs("floors one over another", TOWER, 158, true, shallow, 1)
+	is(why.from, 1, "from the death:")
 end)
 
 h.finish()

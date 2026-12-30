@@ -605,6 +605,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	-- The true floor, where the floors are known: the walking map only says which, or the line where it goes on from
 	-- the floor the feet are on. Where there is no walking map the line says which to start on.
 	local falling = Air ~= nil and Air.Falling()
+	if falling then Line.fellAt = now end
 	local landed = going and feetUp and not falling
 	feetUp = falling
 	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
@@ -1135,7 +1136,7 @@ local function Paint(i, mid, from, to, now)
 end
 
 local function Ribbon(segment, fraction, feet, now)
-	Line.feet = feet -- the height the line is drawn from
+	Line.feet, Line.fedAt = feet, now -- the height the line is drawn from, and when
 	Style()
 	local arc, last = path.arc, path.stretch[segment].stop
 	local at = arc[segment]

@@ -88,6 +88,27 @@ local function Add(sums, record, reason, dt)
 	record[reason] = Round(sums[reason], 1)
 end
 
+-- The height the marker is read by, where it came from and how near it stays unsure; and, at a few moments spread over
+-- the walk, the game's own distance to the body beside the flat one: told true rather than flat, it would give the height.
+local MOMENTS = 5
+local FROM = { died = 1, floor = 2, terrain = 3, between = 4 } -- numbers: the record holds no words
+local function Tell(why)
+	if goal.from and goal.height then
+		why.z, why.from, why.unsure = Round(goal.height, 1), FROM[goal.from], Round(goal.unsure, 0)
+	end
+	if Camera.Marker() ~= "corpse" or not C_Navigation.GetDistance then return end
+	local map, x, y = Camera.Player()
+	if map ~= goal.map then return end
+	local flat = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
+	local far = type(why.far) == "table" and why.far or {}
+	local first = far[1] and tonumber(far[1].flat)
+	if #far >= MOMENTS or first and flat > first * (1 - #far / MOMENTS) then return end
+	local told = C_Navigation.GetDistance()
+	if not (told ~= nil and (not canaccessvalue or canaccessvalue(told)) and type(told) == "number" and told > 0) then return end
+	far[#far + 1] = { flat = Round(flat, 1), told = Round(told, 1) }
+	why.far = far
+end
+
 local function Explain(s, dt, usable)
 	local why = report and report.why
 	if not (why and s.path) then return end
@@ -109,6 +130,7 @@ local function Explain(s, dt, usable)
 	if unread == "height" and goal.distance then
 		why.unsure, why.distance = Round(goal.unsure, 0), Round(goal.distance, 0)
 	end
+	Tell(why)
 	if type(why.ghost) ~= "table" then
 		local map, x, y = Camera.Player()
 		if x then why.ghost = Whole(map, x, y) end
