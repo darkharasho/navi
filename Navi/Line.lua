@@ -67,11 +67,6 @@ local MOST, EASE = 0.15, 4 -- yards the feet move in a frame at most, and a seco
 local LEFT = 10 -- yards between frames that are a jump, not a walk
 local AWAY = 0.5 -- seconds without a frame after which the feet start over
 local SLACK = 6 -- yards at most that the feet are still settling by
-local JOIN = 15 -- yards off the line within which it is drawn from the player on: past that the trip is planned again
-local BENDS = 2 -- yards it takes to get back to the route for each yard off it
-local REST = 1 -- yards of route there have to be left for that
-local TOWARDS = 3 -- a second: how fast it comes over to the player once it can
-local HOLD = 0.5 -- seconds it keeps to the route after a wall or a ledge was found between
 local SWAP = 1 -- seconds the old line is kept at most while a new one is worked out
 
 ---------------------------------------------------------------- the path, a sample a yard
@@ -775,73 +770,153 @@ local function HideFrom(first)
 end
 
 ---------------------------------------------------------------- the near end
--- The route begins where it is nearest, which may be the other side of the street. What is drawn begins at the player:
--- beside them it is moved over to them, and less and less so on from there. Only the drawing: nothing is planned anew.
-local joinX, joinY, joinAt, joinLong = 0, 0, 0, 0 -- yards it is moved, from where along the path, and over how many
-local joinShare, joinTime, joinBarred = 0, nil, nil -- how much of the way it has come over, when, and when it could not
+-- The route begins where it is nearest, which may be the other side of the street, and may have a kink a few yards on.
+-- What is drawn begins at the player, and is one long bend from there to the route some way ahead. Only the drawing:
+-- nothing is planned anew.
+local joinAt, joinLong = 0, 0 -- from where along the path, and over how many yards
+local Bend, Beside, Join
+do
+	local JOIN = 15 -- yards off the line within which it is drawn from the player on: past that the trip is planned again
+	local LONGS = { 36, 27, 20, 14, 10, 6 } -- yards ahead at which it is back on the route, the longest that can be walked
+	local BENDS = 2 -- the same for each yard off it, where none of those can
+	local STRAIGHT = 0.75 -- of the route's yards to there, how many it is away: less, and the route turns back on itself
+	local CUT = 5 -- yards it may keep off the route on the way there, more than the player does
+	local ROUNDS = 3 -- yards either side of where it is back that the route's direction there is taken over
+	local GROW, SHRINK = 24, 20 -- yards a second along the route: how fast its far end moves on, and back
+	local TRIED = 0.1 -- seconds between looks for how long it can be
+	local REST = 1 -- yards of route there have to be left for that
+	local TOWARDS = 3 -- a second: how fast it comes over to the player once it can
+	local HOLD = 0.5 -- seconds it keeps to the route after a wall or a ledge was found between
 
--- the part of that at `arc` yards along the path, and how fast that falls a yard
-local function Joined(arc)
-	local u = (arc - joinAt) / joinLong
-	if u >= 1 then return 0, 0 end
-	if u <= 0 then return 1, 0 end
-	return 1 - u * u * (3 - 2 * u), -6 * u * (1 - u) / joinLong
-end
+	local joinX, joinY = 0, 0 -- where it begins
+	local endX, endY, chordX, chordY, turnX, turnY = 0, 0, 0, 0, 0, 0 -- where it is back, and its directions at both ends
+	local joinShare, joinTime, joinBarred = 0, nil, nil -- how much of the way it has come over, when, and when it could not
+	local joinWant, joinTried = nil, nil -- the length it is getting to, and when that was looked for
+	local joinEnd, joinPath -- how far along which path its far end was
 
--- the height of the ground where the line is moved to, from the height it has on the route
-local function Beside(map, x, y, height)
-	return Terrain and Terrain.Floor and Terrain.Floor(map, x, y, height, STAIR) or height
-end
+	-- the place on the route `arc` yards along, looked for from sample i on
+	local function Place(i, arc)
+		local last = path.stretch[i].stop
+		while i < last and path.arc[i + 1] < arc do i = i + 1 end
+		if i >= last then return path.x[last], path.y[last] end
+		local t = max(0, (arc - path.arc[i]) / (path.arc[i + 1] - path.arc[i]))
+		return path.x[i] + (path.x[i + 1] - path.x[i]) * t, path.y[i] + (path.y[i + 1] - path.y[i]) * t
+	end
 
--- whether one can walk along the line so moved: no wall between, no ledge, and the ground is known to go on
-local function Passable(map, segment)
-	local Walls, heights, walls = Navi.Walls, path.ground, nil
-	if not (heights and Terrain and Terrain.Floor and Terrain.Has(map)) then return true end
-	walls = Walls and Walls.Has(map)
-	local x, y, z
-	local i, last = segment, path.stretch[segment].stop
-	while i <= last and path.arc[i] < joinAt + joinLong + 1 do
-		-- a yard at a time is too far for a wall: half way between two samples as well
-		for half = 0, i < last and 1 or 0 do
-			local j = i + half
-			local by = Joined((path.arc[i] + path.arc[j]) / 2)
-			local x2, y2 = (path.x[i] + path.x[j]) / 2 + joinX * by, (path.y[i] + path.y[j]) / 2 + joinY * by
-			local height = heights[i]
-			if not height then return false end
-			local z2 = Terrain.Floor(map, x2, y2, height, 2)
-			if not z2 or abs(z2 - height) > FLOOR then return false end
-			if x then
-				if abs(z2 - z) > APART then return false end
-				if walls and Walls.Between(map, x, y, z, x2, y2, z2) then return false end
+	-- lays the bend from joinX, joinY to the route `long` yards on
+	local function Lay(segment, long)
+		joinLong = long
+		endX, endY = Place(segment, joinAt + long)
+		chordX, chordY = endX - joinX, endY - joinY
+		local x1, y1 = Place(segment, joinAt + max(0, long - ROUNDS))
+		local x2, y2 = Place(segment, joinAt + long + ROUNDS)
+		turnX, turnY = x2 - x1, y2 - y1
+		local n, chord = sqrt(turnX * turnX + turnY * turnY), sqrt(chordX * chordX + chordY * chordY)
+		if n > 1e-6 then turnX, turnY = turnX / n * chord, turnY / n * chord else turnX, turnY = chordX, chordY end
+	end
+
+	-- where the bend is for `arc` yards along the path, its direction there, and what is left of it, 1 to 0
+	function Bend(arc)
+		local u = max(0, (arc - joinAt) / joinLong)
+		local v = 1 - u
+		-- a cubic that sets out straight for its end and comes in along the route
+		local a, b, c, d = v * v * (1 + 2 * u), u * v * v, u * u * (3 - 2 * u), -u * u * v
+		local e, f, g = 6 * u * v, v * (1 - 3 * u), u * (3 * u - 2)
+		return joinX * a + chordX * b + endX * c + turnX * d, joinY * a + chordY * b + endY * c + turnY * d,
+			chordX * (e + f) + turnX * g, chordY * (e + f) + turnY * g, v
+	end
+
+	-- How much higher the ground is where the line is moved to than under the route, at x1, y1 and of the height given.
+	-- Floor to floor: what is recorded for the route is not quite the floor there, and on the route it is to stay as it is.
+	function Beside(map, x, y, x1, y1, height)
+		if not (Terrain and Terrain.Floor) or (x - x1) ^ 2 + (y - y1) ^ 2 < 1e-4 then return 0 end
+		local there, own = Terrain.Floor(map, x, y, height, STAIR), Terrain.Floor(map, x1, y1, height, STAIR)
+		return there and own and there - own or 0
+	end
+
+	-- whether one can walk along the bend: no wall between, no ledge, the ground is known to go on, and it keeps to about
+	-- where the route is
+	local function Passable(map, segment, off)
+		local Walls, heights = Navi.Walls, path.ground
+		local ground = heights and Terrain and Terrain.Floor and Terrain.Has(map)
+		local walls = ground and Walls and Walls.Has(map)
+		local x, y, z
+		local i, last = segment, path.stretch[segment].stop
+		while i <= last and path.arc[i] < joinAt + joinLong do
+			-- a yard at a time is too far for a wall: half way between two samples as well
+			for half = 0, i < last and 1 or 0 do
+				local j = i + half
+				local arc = (path.arc[i] + path.arc[j]) / 2
+				if arc < joinAt + joinLong then
+					local x2, y2 = Bend(arc)
+					local rx, ry = (path.x[i] + path.x[j]) / 2, (path.y[i] + path.y[j]) / 2
+					if (x2 - rx) ^ 2 + (y2 - ry) ^ 2 > (off + CUT) ^ 2 then return false end
+					if ground then
+						local height = heights[i]
+						if not height then return false end
+						local z2 = Terrain.Floor(map, x2, y2, height, STAIR)
+						if not z2 or abs(z2 - height) > FLOOR then return false end
+						if x then
+							if abs(z2 - z) > APART then return false end
+							if walls and Walls.Between(map, x, y, z, x2, y2, z2) then return false end
+						end
+						x, y, z = x2, y2, z2
+					end
+				end
 			end
-			x, y, z = x2, y2, z2
+			i = i + 1
 		end
-		i = i + 1
+		return true
 	end
-	return true
-end
 
-local function Join(map, x, y, segment, fraction, distance, now)
-	local dt = joinTime and now - joinTime or 0
-	if not joinTime or dt < 0 or dt > AWAY then joinShare, joinBarred, dt = 1, nil, 0 end
-	joinTime = now
-	local arc, rest = path.arc[segment], path.arc[path.stretch[segment].stop]
-	joinAt, joinLong = arc, 0
-	if fraction > 0 then joinAt = arc + fraction * (path.arc[segment + 1] - arc) end
-	if distance > JOIN or distance < 1e-3 or rest - joinAt < REST then
-		if distance > JOIN then joinShare = 0 end
-		return
+	-- the longest bend that can be walked, or nothing
+	local function Longest(map, segment, rest, distance)
+		for _, long in ipairs(LONGS) do
+			Lay(segment, min(rest, long))
+			if chordX * chordX + chordY * chordY >= (STRAIGHT * joinLong) ^ 2 and Passable(map, segment, distance) then return joinLong end
+		end
+		Lay(segment, min(rest, max(START, distance * BENDS)))
+		return Passable(map, segment, distance) and joinLong or nil
 	end
-	if joinBarred and now - joinBarred < HOLD and now >= joinBarred then return end
-	joinShare = min(1, joinShare + TOWARDS * dt)
-	if joinShare <= 0 then return end
-	local px, py = path.x[segment], path.y[segment]
-	if fraction > 0 then
-		px, py = px + (path.x[segment + 1] - px) * fraction, py + (path.y[segment + 1] - py) * fraction
+
+	function Join(map, x, y, segment, fraction, distance, now)
+		local dt = joinTime and now - joinTime or 0
+		-- another path is measured from elsewhere: the same length on is about the same place
+		local was = joinLong > 0 and (joinPath == path.x and joinEnd or nil)
+		local kept = joinLong
+		if not joinTime or dt < 0 or dt > AWAY then joinShare, joinBarred, joinTried, was, kept, dt = 1, nil, nil, nil, 0, 0 end
+		joinTime = now
+		local arc, rest = path.arc[segment], path.arc[path.stretch[segment].stop]
+		joinAt, joinLong = arc, 0
+		if fraction > 0 then joinAt = arc + fraction * (path.arc[segment + 1] - arc) end
+		rest = rest - joinAt
+		if distance > JOIN or rest < REST then
+			if distance > JOIN then joinShare = 0 end
+			return
+		end
+		if joinBarred and now - joinBarred < HOLD and now >= joinBarred then return end
+		joinShare = min(1, joinShare + TOWARDS * dt)
+		if joinShare <= 0 then return end
+		local px, py = path.x[segment], path.y[segment]
+		if fraction > 0 then
+			px, py = px + (path.x[segment + 1] - px) * fraction, py + (path.y[segment + 1] - py) * fraction
+		end
+		joinX, joinY = px + (x - px) * joinShare, py + (y - py) * joinShare
+		if not joinTried or now - joinTried >= TRIED or now < joinTried then
+			joinTried, joinWant = now, Longest(map, segment, rest, distance)
+			if not joinWant then
+				joinLong, joinShare, joinBarred, joinTried = 0, 0, now, nil
+				return
+			end
+		end
+		-- its far end glides along the route: where you are nearest to it may skip a corner, and the length may change
+		local long = joinWant
+		if not was and kept > 0 then was = joinAt + kept end
+		if was then long = max(was - SHRINK * dt, min(was + GROW * dt, joinAt + long)) - joinAt end
+		long = max(START, min(long, LONGS[1]))
+		Lay(segment, min(rest, long))
+		joinEnd, joinPath = joinAt + joinLong, path.x
 	end
-	joinX, joinY = (x - px) * joinShare, (y - py) * joinShare
-	joinLong = min(rest - joinAt, max(START, distance * BENDS))
-	if not Passable(map, segment) then joinLong, joinShare, joinBarred = 0, 0, now end
 end
 
 -- a cross-section of the ribbon in camera terms: its middle, and one yard to the left of it; and its middle in the world
@@ -857,20 +932,22 @@ local function Section(s, i, t, feet)
 	local z = heights[i] and heights[i] + (heights[j] - heights[i]) * t - feet or 0
 	local across = path.lean
 	local lean = across and across[i] and across[i] + ((across[j] or across[i]) - across[i]) * t or 0
-	if joinLong > 0 then
-		local by, falls = Joined(path.arc[i] + (path.arc[j] - path.arc[i]) * t)
-		if by > 0 then
-			x, y = x + joinX * by, y + joinY * by
-			if path.ground and heights[i] then
-				local own = z + feet
-				z = z + (Beside(path.map[i], x, y, own) - own) * min(1, by * 4)
-			end
-			-- it runs aslant to the route there
-			local dx, dy = ny + joinX * falls, -nx + joinY * falls
-			local n = sqrt(dx * dx + dy * dy)
-			if n > 1e-6 then nx, ny = -dy / n, dx / n end
-			lean = lean * (1 - by)
+	local arc = path.arc[i] + (path.arc[j] - path.arc[i]) * t
+	if joinLong > 0 and arc < joinAt + joinLong then
+		local x1, y1, dx, dy, left = x, y, nil, nil, nil
+		x, y, dx, dy, left = Bend(arc)
+		-- the ground there, and the route's own at the far end
+		left = min(1, left * 4)
+		if path.ground and heights[i] then
+			z = z + Beside(path.map[i], x, y, x1, y1, z + feet) * left
 		end
+		local n = sqrt(dx * dx + dy * dy)
+		if n > 1e-6 then
+			nx, ny = nx + (-dy / n - nx) * left, ny + (dx / n - ny) * left
+			n = sqrt(nx * nx + ny * ny)
+			if n > 1e-6 then nx, ny = nx / n, ny / n end
+		end
+		lean = lean * (1 - left)
 	end
 	local r, u, d = Camera.View(x, y, z)
 	local lr, lu, ld = Camera.View(x + nx, y + ny, z + lean)
