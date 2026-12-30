@@ -1586,8 +1586,9 @@ local function noWorse(st, old, new, spots)
 \tif smooth and placed and t <= turn + 0.001 then
 \t\treturn true, 0
 \tend
-\t-- a joint more is fair for a turn back and forth less
-\tif z <= zigzags and z + j <= zigzags + joints and w <= max(worst + SAME, TURNED) then
+\t-- a joint more is fair for a turn back and forth less, and one sharp bend for a line that is far straighter
+\tif z <= zigzags and z + j <= zigzags + joints
+\t\tand (w <= max(worst + SAME, TURNED) or z < zigzags and t < turn * 0.6) then
 \t\t-- off the edge at last; a step in the maps' heights on the way may read as a few yards with no floor
 \t\tlocal gain = brink(st, old) - brink(st, new)
 \t\tlocal most = 4

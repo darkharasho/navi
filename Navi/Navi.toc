@@ -80,6 +80,7 @@ Camera.lua
 Terrain.lua
 Floors.lua
 Ashore.lua
+Walls.lua
 Climb.lua
 Buried.lua
 Jumps.lua

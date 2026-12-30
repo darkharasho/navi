@@ -11,6 +11,7 @@ local _, Navi = ...
 
 local ns = NaviPathData.ns
 local Terrain, Grid = Navi.Terrain, ns.PathGrid
+local Walls = Navi.Walls -- not there when the roads are baked
 local floor, sqrt, abs, min, max, byte = math.floor, math.sqrt, math.abs, math.min, math.max, string.byte
 local locate, DX, DY = Grid.locate, Grid.DX, Grid.DY
 local pause = ns.Path.Checkpoint -- hands the frame back once its share is used up
@@ -199,9 +200,15 @@ local function Ridge(map, x, y, h)
 end
 
 -- What can be wrong with a place on a line: nobody gets there, it is steep, there is no floor where there was one (a
--- wall, or a gap in what is known), it is a rail. The last three are only gone round where that is easy.
-local NO, STEEP_UP, GAP, RAILED = 1, 2, 3, 4
-local WEIGHT = { [NO] = 100, [STEEP_UP] = LOOK, [GAP] = 8, [RAILED] = 4 }
+-- wall, or a gap in what is known), it is a rail, there is a wall between it and the place before, one closer than
+-- somebody walking past would go, or one so close that they brush it. All but the first are only gone round where that
+-- is easy: a door the data has shut is still a door.
+local NO, STEEP_UP, GAP, RAILED, WALLED, CLOSE, BRUSHED = 1, 2, 3, 4, 5, 6, 7
+local WEIGHT = { [NO] = 100, [STEEP_UP] = LOOK, [GAP] = 8, [RAILED] = 4, [WALLED] = 30, [CLOSE] = 1.2, [BRUSHED] = 3.5 }
+-- What a yard costs more by how near a wall is (Walls.Near), and in yards what going through one does.
+local BY_WALL = { [0] = 0, 0.4, 1.5, 3 }
+local THROUGH = 15
+local WADING, UPHILL = 4, 5 -- and what a yard of water costs, and of steep ground, more for a way round a wall
 
 -- Follows somebody along the straight piece from a to b. state: what they stand on (f, nil where unknown), and how long
 -- the line has been over it. seen(t, f) is told of every point looked at, bad(t, what) of every one with something wrong;
@@ -212,6 +219,8 @@ local function Follow(st, a, b, state, seen, bad, last)
 	local dx, dy = b.x - a.x, b.y - a.y
 	local long = sqrt(dx * dx + dy * dy)
 	local n, left = math.ceil(long / LOOK), nil -- left: where the line went over their head
+	local walls = Walls and Walls.Has(map)
+	local fromX, fromY, fromH = a.x, a.y, state.f or az
 	for i = 1, n do
 		local t = i / n
 		local x, y = a.x + dx * t, a.y + dy * t
@@ -263,6 +272,18 @@ local function Follow(st, a, b, state, seen, bad, last)
 			end
 			state.plain = false
 		end
+		if walls and Walls.About(map, x, y) then
+			local h = state.f or look == 0 and Terrain.Height(map, x, y) or az and bz and az + (bz - az) * t
+			if h then
+				if Walls.Between(map, fromX, fromY, fromH or h, x, y, h) and bad(t, WALLED) then return true end
+				local near = Walls.Near(map, x, y, h)
+				if near >= 2 and bad(t, near == 2 and CLOSE or BRUSHED) then return true end
+			end
+			fromH = h
+		else
+			fromH = nil
+		end
+		fromX, fromY = x, y
 		if seen then seen(t, state.f) end
 		if i % 8 == 0 then pause() end
 	end
@@ -293,6 +314,7 @@ function Climb.Refuses(st, a, b)
 		if f and last and f - last > 1.25 * step + 0.35 then before = before + 1 end
 		last = f
 	end, function(_, what)
+		if what == CLOSE or what == BRUSHED then return false end
 		if what ~= STEEP_UP then return true end
 		steep = steep + step
 		return steep > MOST
@@ -354,12 +376,12 @@ end
 -- is kept, by its ends and what they stood on at its start. An entry has the ends, the state before and after, and
 -- { t, f } for every point looked at and { t, what } for every one with something wrong.
 local STATE = { "f", "over", "lost", "own", "plain", "fallen" }
-local pieces, piecesKept, piecesOf = {}, 0, nil
+local pieces, piecesKept, piecesOf, piecesWalls = {}, 0, nil, nil
 local PIECES = 1024
 
 local function Piece(st, a, b, state, last)
-	local floors = NaviPathData.floors
-	if piecesOf ~= floors then pieces, piecesKept, piecesOf = {}, 0, floors end
+	local floors, walls = NaviPathData.floors, NaviPathData.walls
+	if piecesOf ~= floors or piecesWalls ~= walls then pieces, piecesKept, piecesOf, piecesWalls = {}, 0, floors, walls end
 	local az, bz = a.z or a.ground or false, b.z or b.ground or false
 	local key = a.x * 3 + b.x * 7 + a.y * 11 + b.y * 13 + (state.f or 0)
 	local piece = pieces[key]
@@ -428,6 +450,7 @@ function Climb.AsGood(st, before, after)
 end
 
 local WADE = 2 -- yards of water one walks through
+local WET = 2 -- what is said of ground under so much of it
 
 -- Whether the walking map has ground at a height in the cell of a spot: it keeps a way found on the terrain out of
 -- rocks, houses and deep water, which the terrain does not show.
@@ -439,7 +462,7 @@ local function Walkable(st, x, y, h, own)
 	while node do
 		local v = val[node + 1]
 		if (v == 1 or v == 3) and abs(z[node + 1] - h) <= (own and 5.5 or 8) then return true end
-		if v == 2 and abs(z[node + 1] - h) <= WADE then return true end
+		if v == 2 and abs(z[node + 1] - h) <= WADE then return WET end
 		node = node == cell and at[-(cell + 1)] or node + 1
 		if node and at[node + 1] ~= cell then node = nil end
 	end
@@ -500,7 +523,7 @@ end
 
 -- The way on foot from one place to another, both { x, y, z }, inside a box: points a yard apart, or nil. It
 -- keeps near the points first to last of the line, which may be on a road.
-local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last, most)
+local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last, most, wall)
 	local slopes, walkables, rails, heights = known.slopes, known.walkables, known.rails, known.heights
 	local map = st.map
 	local I, J = floor(lowX / FINE), floor(lowY / FINE)
@@ -536,6 +559,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 		aside[q] = more
 		return more
 	end
+	local walls = Walls and Walls.Has(map)
 	-- a state is a point and the storey it is on
 	local function State(q, h) return q * 64 + floor(h / 3) % 64 end
 	local ti, tj = floor(to.x / FINE) - I, floor(to.y / FINE) - J
@@ -616,7 +640,19 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 								end
 								if rail then more = more + 4 * length end
 							else
-								more = more + length * (rise > STEEP * length and 5 or ground > STEEP and 1 or ground > 0.5 and 0.3 or 0)
+								more = more + length * (rise > STEEP * length and (wall and 5 + UPHILL or 5) or ground > STEEP and 1 or ground > 0.5 and 0.3 or 0)
+							end
+							if wall and footing[id] == WET then more = more + WADING * length end
+							if walls and Walls.About(map, x, y) then
+								local fromX, fromY = At(i, j)
+								local nears = Row(known.nears, I + a)
+								local near = nears[id]
+								if not near then
+									near = Walls.Near(map, x, y, h)
+									nears[id] = near
+								end
+								more = more + length * BY_WALL[near]
+								if Walls.Between(map, fromX, fromY, f, x, y, h) then more = more + THROUGH end
 							end
 							local c = sofar + length * (1 + (aside[at] or Aside(at, x, y))) + more
 							if not cost[v] or c < cost[v] then
@@ -641,15 +677,22 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 	return way
 end
 
+local ROOM = 2 -- yards that are kept from a wall where there is room for it
 local BROAD = 17 -- yards from a line to the edge of the widest pier or bridge it is kept to the middle of
 
--- yards from a spot of a floor to where it ends that way, nil past the widest
+-- yards from a spot of a floor to where it ends that way, nil past the widest, and whether that is at a wall: one that
+-- the floor goes on behind, as a rail or a post is only the edge of a deck
+local BEHIND = 2 -- yards
 local function Reach(map, x, y, h, dx, dy)
+	local walls, wall = Walls and Walls.Has(map), nil
 	for d = 1, BROAD do
+		if walls and not wall and Walls.Between(map, x + dx * (d - 1), y + dy * (d - 1), h, x + dx * d, y + dy * d, h) then wall = d end
+		if wall and d - wall > BEHIND then return wall - 0.5, true end
 		local next_, _, own = Terrain.Floor(map, x + dx * d, y + dy * d, h, 1)
 		if not own or h - next_ > 1 then return d - 0.5 end
 		h = next_
 	end
+	if wall then return wall - 0.5, true end
 end
 
 -- The points, a yard or two apart, moved to the middle of the piers and bridges, and of the narrow streets of towns,
@@ -666,10 +709,18 @@ local function Middled(st, points, apart, about)
 		local long = sqrt(dx * dx + dy * dy)
 		if own and abs(h - p.z) <= 2.5 and long > 4 then
 			local nx, ny = -dy / long, dx / long
-			local left = Reach(map, p.x, p.y, h, nx, ny)
-			local right = left and Reach(map, p.x, p.y, h, -nx, -ny)
-			if right and left + right <= BROAD * 2 then
-				local by = (left - right) / 2
+			local left, wall = Reach(map, p.x, p.y, h, nx, ny)
+			local right, other = Reach(map, p.x, p.y, h, -nx, -ny)
+			local by
+			if left and right and not wall and not other then
+				by = (left - right) / 2
+			elseif left and right and left + right <= ROOM * 2 then
+				by = (left - right) / 2
+			elseif wall or other then
+				-- beside a wall there is no need for the middle, only for room
+				by = left and left < ROOM and left - ROOM or right and right < ROOM and ROOM - right or 0
+			end
+			if by then
 				off[i] = { nx * by, ny * by, h }
 				if abs(by) > 1 then moves = true end
 			end
@@ -781,9 +832,9 @@ function Climb.Decked(st, x, y, z)
 	return own and abs(h - z) <= 4
 end
 
--- yards of a line on a real pier or bridge that are over 2 from its middle
+-- yards of a line on a real pier or bridge that are over 2 from its middle, and all of those on one
 function Climb.Aside(st, line)
-	local yards, points = 0, Sampled(line)
+	local yards, all, points = 0, 0, Sampled(line)
 	for i = 2, #points - 1 do
 		local a, p, b = points[i - 1], points[i], points[i + 1]
 		local z, h, own, _ = p.z or p.ground, nil, nil, nil
@@ -791,13 +842,17 @@ function Climb.Aside(st, line)
 		local dx, dy = b.x - a.x, b.y - a.y
 		local long = sqrt(dx * dx + dy * dy)
 		if own and long > 0.1 then
-			local left = Reach(st.map, p.x, p.y, h, -dy / long, dx / long)
-			local right = left and Reach(st.map, p.x, p.y, h, dy / long, -dx / long)
-			if right and left + right <= BROAD * 2 and abs(left - right) > 4 then yards = yards + long / 2 end
+			local left, wall = Reach(st.map, p.x, p.y, h, -dy / long, dx / long)
+			local right, other = nil, nil
+			if left and not wall then right, other = Reach(st.map, p.x, p.y, h, dy / long, -dx / long) end
+			if right and not other and left + right <= BROAD * 2 then
+				all = all + long / 2
+				if abs(left - right) > 4 then yards = yards + long / 2 end
+			end
 		end
 		pause()
 	end
-	return yards
+	return yards, all
 end
 
 -- The drawn line, over piers and bridges, moved to the middle of them where that puts nothing wrong with it.
@@ -856,8 +911,28 @@ end
 -- a way pulled straight where that is as easy
 local function Pulled(st, way)
 	local out, i, map = { way[1] }, 1, st.map
+	local walls = Walls and Walls.Has(map)
+	-- what walls make it cost to come from one point to the next, and along the way to each of its points
+	local function Walled(x, y, h, x2, y2, h2, length)
+		return length * BY_WALL[Walls.Near(map, x2, y2, h2)] + (Walls.Between(map, x, y, h, x2, y2, h2) and THROUGH or 0)
+	end
+	local spent = { 0 }
+	for n = 2, walls and #way or 1 do
+		local a, b = way[n - 1], way[n]
+		local long = sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+		local parts, more = max(1, math.ceil(long / LOOK)), 0
+		local x, y, z = a.x, a.y, a.z
+		for s = 1, parts do
+			local x2, y2, z2 = a.x + (b.x - a.x) * s / parts, a.y + (b.y - a.y) * s / parts, a.z + (b.z - a.z) * s / parts
+			more, x, y, z = more + Walled(x, y, z, x2, y2, z2, long / parts), x2, y2, z2
+		end
+		spent[n] = spent[n - 1] + more
+	end
 	-- whether it is as easy straight on from one point to another; the first look leaves out rails, which take longest
-	local function Clear(a, b, rails)
+	local function Clear(from, to, rails)
+		local a, b = way[from], way[to]
+		local left = walls and spent[to] - spent[from] + 0.3
+		local fromX, fromY = a.x, a.y
 		local long = sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
 		local n, f = math.ceil(long / LOOK), a.z
 		for s = 1, n do
@@ -866,6 +941,11 @@ local function Pulled(st, way)
 			if not h or no or steep or h < f - 1.6 or h - f > 1.25 * long / n + 0.35 or not rails and not Walkable(st, x, y, h, false)
 				or rails and own and Ridge(map, x, y, h) then
 				return false
+			end
+			if walls then
+				left = left - Walled(fromX, fromY, f, x, y, h, long / n)
+				if left < 0 then return false end
+				fromX, fromY = x, y
 			end
 			f = h
 			if s % 8 == 0 then pause() end
@@ -876,18 +956,18 @@ local function Pulled(st, way)
 		local j, misses, clear = i + 1, 0, {}
 		while j < #way and misses < 3 and j - i < 40 do
 			j = j + 1
-			if Clear(way[i], way[j], false) then clear[#clear + 1], misses = j, 0 else misses = misses + 1 end
+			if Clear(i, j, false) then clear[#clear + 1], misses = j, 0 else misses = misses + 1 end
 			pause()
 		end
 		local far = clear[#clear] or i + 1
-		if #clear > 0 and not Clear(way[i], way[far], true) then
+		if #clear > 0 and not Clear(i, far, true) then
 			-- along a rail: one after the other, to where three in a row go over it
 			local last, n = far, 1
 			far, j, misses = i + 1, i + 1, 0
 			while j < last - 1 and misses < 3 do
 				j = j + 1
 				while clear[n] < j do n = n + 1 end
-				if clear[n] == j and Clear(way[i], way[j], true) then far, misses = j, 0 else misses = misses + 1 end
+				if clear[n] == j and Clear(i, j, true) then far, misses = j, 0 else misses = misses + 1 end
 				pause()
 			end
 		end
@@ -976,6 +1056,7 @@ local TOOTH = 2 -- yards a point may be beside the straight that takes its place
 -- hardly steeper.
 local function Untoothed(st, way)
 	local map, out, i, changed = st.map, { way[1] }, 1, nil
+	local walls = Walls and Walls.Has(map)
 	-- how many yards of the straight from a to b are steep, or nothing where it cannot be walked; and points for its heights
 	local function Climbed(a, b)
 		local dx, dy = b.x - a.x, b.y - a.y
@@ -988,6 +1069,8 @@ local function Untoothed(st, way)
 				or own then -- on floors a way goes down the middle
 				return
 			end
+			if walls and (Walls.Near(map, x, y, h) >= 2
+				or Walls.Between(map, x - dx / n, y - dy / n, f, x, y, h)) then return end -- it is round one that the way goes
 			if steep or f - h > STEEP * long / n then steeps = steeps + long / n end
 			f = h
 			if s < n and s % PER == 0 then points[#points + 1] = { map = map, x = x, y = y, z = h } end
@@ -1029,9 +1112,42 @@ local REACHES = { 6, 12, 20, 32, 48 } -- yards before and after a bad place that
 -- points looked at for each of those: the most a way up a tower takes, and where there is none it would be all the ground
 -- about
 local MANY = { 8000, 4000, 6000, 8000, 9000 }
+local BESIDE, LONGEST = 9, 30 -- yards between two places close to walls that are one, and that such a one is long
+local SWERVE = 40 -- degrees more that a line may turn to keep off a wall it only comes close to
+local OFF = 3 -- yards less of a bridge that another way may be on
+local TURNED = 10 -- degrees that are as bad as 1 of WEIGHT
 local AGAIN = 3000 -- the same for each when only looked at again: what is mended then never took more than 2,400
 local ABOUT_STUCK = 60 -- yards
 Climb.PLENTY = 15000 -- points looked at for one walk, a quarter of a second, after which the first way found has to do
+
+-- degrees a line turns by
+local function Turning(line)
+	local turn, before = 0, nil
+	for i = 2, #line do
+		local dx, dy = line[i].x - line[i - 1].x, line[i].y - line[i - 1].y
+		if dx * dx + dy * dy > 0.01 then
+			local heading = math.atan2(dy, dx)
+			if before then turn = turn + abs((heading - before + math.pi) % (2 * math.pi) - math.pi) end
+			before = heading
+		end
+	end
+	return math.deg(turn)
+end
+
+-- degrees a line turns by between two places along it, yards of it up steep ground, and yards off the middle of a pier
+-- or bridge, and on one
+local function Effort(st, line, along, from, to)
+	local piece, steep = {}, 0
+	for i, point in ipairs(line) do
+		if along[i] >= from and along[i] <= to or along[i] < from and (along[i + 1] or 0) > from or along[i] > to and along[i - 1] < to then
+			piece[#piece + 1] = point
+		end
+	end
+	for _, trouble in ipairs((Climb.Check(st, line))) do
+		if trouble[2] == STEEP_UP and trouble[1] > from - 1 and trouble[1] < to + 1 then steep = steep + LOOK end
+	end
+	return Turning(piece), steep, Climb.Aside(st, piece)
+end
 
 -- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
 -- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
@@ -1042,7 +1158,7 @@ function Climb.Mend(st, line, stand, known, about)
 	if not Climb.Has(st.map) then return line, {} end
 	local stuck = {}
 	known.slopes, known.walkables, known.rails = known.slopes or {}, known.walkables or {}, known.rails or {}
-	known.heights = known.heights or {}
+	known.heights, known.nears = known.heights or {}, known.nears or {}
 	known.lost = known.lost or {}
 	local troubles, feet, along = Climb.Check(st, line)
 	local function spot(d)
@@ -1080,15 +1196,19 @@ function Climb.Mend(st, line, stand, known, about)
 		local _, _, _, z = spot(d)
 		return z and { d, z }
 	end
-	-- bad places near each other are one; steep ones only count where there is enough of them
+	-- bad places near each other are one; steep ones only count where there is enough of them. Along a street there is a
+	-- wall at every other house, which would make one of all of it, too long to be looked at: those are kept shorter
 	local groups = {}
 	for _, trouble in ipairs(troubles) do
 		local last = groups[#groups]
-		if not last or trouble[1] - last.to > 14 then
-			last = { from = trouble[1], to = trouble[1], weight = 0, bad = false }
+		local wall = trouble[2] >= WALLED
+		if not last or trouble[1] - last.to > (wall and last.wall and BESIDE or 14) or wall and last.wall and trouble[1] - last.from > LONGEST then
+			last = { from = trouble[1], to = trouble[1], weight = 0, bad = false, wall = wall, only = true }
 			groups[#groups + 1] = last
 		end
 		last.to, last.weight = trouble[1], last.weight + WEIGHT[trouble[2]]
+		last.wall, last.only, last.through = wall, last.only and wall, last.through or trouble[2] == WALLED
+		last.near = last.near or wall
 		last.bad, last.gap = last.bad or trouble[2] == NO, last.gap or trouble[2] == GAP
 	end
 	for g = #groups, 1, -1 do
@@ -1103,7 +1223,10 @@ function Climb.Mend(st, line, stand, known, about)
 			-- the best way so far: { way, from, to, weight }. One with little wrong with it is taken at once, and any
 			-- where two wider ones were no better
 			local best, vain = nil, 0
-			for n = 1, group.bad and #REACHES or group.gap and 4 or group.weight > 20 and 3 or 2 do
+			local _, _, _, height = spot(group.from)
+			local deck = height and Climb.Decked(st, x, y, height)
+			for n = group.only and 2 or 1, group.bad and #REACHES or group.gap and 4
+				or (group.only and not deck or not group.only and group.weight > 20) and 3 or 2 do
 				local reach = REACHES[n]
 				local a = foot(max(0, group.from - reach), false)
 				local b = foot(min(along[#line], group.to + reach), true) or foot(along[#line], false)
@@ -1120,11 +1243,11 @@ function Climb.Mend(st, line, stand, known, about)
 					if jumps then break end
 					local room = reach * 0.8 + 4
 					-- the next try at the walk, and its centred line, have most of the same bad places to go round
-					local way, weight, asked = Found(known, line, ai, bi, ax, ay, a[2], bx, by, b[2], reach)
+					local way, weight, asked = Found(known, line, ai, bi, ax, ay, a[2], bx, by, b[2], group.near and -reach or reach)
 					if not asked then
 						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
 							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi,
-							about and min(AGAIN, MANY[n]) or MANY[n])
+							about and min(AGAIN, MANY[n]) or MANY[n], group.near)
 						if way then
 							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
 							weight = Weigh((Climb.Check(st, way)))
@@ -1132,12 +1255,16 @@ function Climb.Mend(st, line, stand, known, about)
 						Keep(known, way, weight)
 					end
 					if way then
-						if not best or weight < best[4] * 0.7 then
-							best, vain = { way, a[1], b[1], weight }, 0
+						-- of ways round a wall the one that turns least
+						local score = weight + (group.only and Turning(way) / TURNED or 0)
+						if not best or score < best[5] * (group.only and 1 or 0.7) then
+							best, vain = { way, a[1], b[1], weight, score }, 0
 						else
 							vain = vain + 1
 						end
-						if weight <= ENOUGH or best[4] < WEIGHT[NO] and (vain == 2 or known.spent > Climb.PLENTY) then break end
+						-- with a wall still in the way it is worth looking for longer
+						local plenty = Climb.PLENTY * (best[4] >= WEIGHT[WALLED] and 2 or 1)
+						if weight <= ENOUGH and not group.only or best[4] < WEIGHT[NO] and (vain == 2 or known.spent > plenty) then break end
 					end
 				end
 			end
@@ -1152,8 +1279,17 @@ function Climb.Mend(st, line, stand, known, about)
 				for i = 1, #line do
 					if along[i] > to + 0.05 then new[#new + 1] = line[i] end
 				end
-				line, mended = new, best[4] < WEIGHT[NO]
-				along = Along(line)
+				local after = Along(new)
+				local fair = not group.only
+				if not fair then
+					local turn, steep, aside, bridge = Effort(st, line, along, from - ENDS, to + ENDS)
+					local turns, steeper, further, still = Effort(st, new, after, from - ENDS, to + ENDS + after[#new] - along[#line])
+					-- off a bridge is no way round its railing, unless it is clear of all else; and what it only comes close to is not worth a detour
+					fair = (still >= bridge - OFF or best[4] <= ENOUGH) and (group.through
+						or turns <= turn + SWERVE and steeper <= steep + 1 and further <= aside + 1)
+				end
+				if fair then line, along = new, after end
+				mended = fair and best[4] < WEIGHT[NO]
 			end
 			known.lost[lost] = not mended or nil
 		end

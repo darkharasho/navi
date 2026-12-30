@@ -1,0 +1,9 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<Script file="Walls0_01.lua"/>
+	<Script file="Walls0_02.lua"/>
+	<Script file="Walls0_03.lua"/>
+	<Script file="Walls0_04.lua"/>
+	<Script file="Walls1_01.lua"/>
+	<Script file="Walls1_02.lua"/>
+	<Script file="Walls1_03.lua"/>
+</Ui>

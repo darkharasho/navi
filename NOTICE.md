@@ -130,6 +130,18 @@ walking maps, ground heights and floors above and from nothing else. As those ar
 Blizzard Entertainment, Inc. and from Shortest Path Forever's walking maps, and is included only so that the way keeps
 to ground that can be walked in the game it was read from.
 
+## Walls
+
+`Navi_Maps/Walls/` says where something a player cannot walk through stands on or beside ground they can walk on, near
+buildings: walls, rails, fences, trees, stalls and the like. `tools/import_walls.py` works it out from the models and
+their places in the same installed copy (build 1.60.1.71619), which it only reads. What is stored is three bits for each
+square 1.04 yards wide and 4-yard storey: whether such a thing is within 0.6 yards of its middle, and whether one is on
+the straight way from there to the middle of the next square to the east and to the south.
+
+No model, triangle, texture, name or file number is stored, and no file of the game is copied. The game data this is
+derived from is the property of Blizzard Entertainment, Inc., it is not covered by Navi's licence, and it is included
+only so that the line can keep clear of the walls of the game it was read from.
+
 ## Buried ground
 
 `Navi_Maps/Buried.lua` says which places of the walking maps are on the ground that Stormwind and Stratholme are built

@@ -67,6 +67,11 @@ local MOST, EASE = 0.15, 4 -- yards the feet move in a frame at most, and a seco
 local LEFT = 10 -- yards between frames that are a jump, not a walk
 local AWAY = 0.5 -- seconds without a frame after which the feet start over
 local SLACK = 6 -- yards at most that the feet are still settling by
+local JOIN = 15 -- yards off the line within which it is drawn from the player on: past that the trip is planned again
+local BENDS = 2 -- yards it takes to get back to the route for each yard off it
+local REST = 1 -- yards of route there have to be left for that
+local TOWARDS = 3 -- a second: how fast it comes over to the player once it can
+local HOLD = 0.5 -- seconds it keeps to the route after a wall or a ledge was found between
 local SWAP = 1 -- seconds the old line is kept at most while a new one is worked out
 
 ---------------------------------------------------------------- the path, a sample a yard
@@ -769,7 +774,77 @@ local function HideFrom(first)
 	shown = first - 1
 end
 
--- a cross-section of the ribbon in camera terms: its middle, and one yard to the left of it
+---------------------------------------------------------------- the near end
+-- The route begins where it is nearest, which may be the other side of the street. What is drawn begins at the player:
+-- beside them it is moved over to them, and less and less so on from there. Only the drawing: nothing is planned anew.
+local joinX, joinY, joinAt, joinLong = 0, 0, 0, 0 -- yards it is moved, from where along the path, and over how many
+local joinShare, joinTime, joinBarred = 0, nil, nil -- how much of the way it has come over, when, and when it could not
+
+-- the part of that at `arc` yards along the path, and how fast that falls a yard
+local function Joined(arc)
+	local u = (arc - joinAt) / joinLong
+	if u >= 1 then return 0, 0 end
+	if u <= 0 then return 1, 0 end
+	return 1 - u * u * (3 - 2 * u), -6 * u * (1 - u) / joinLong
+end
+
+-- the height of the ground where the line is moved to, from the height it has on the route
+local function Beside(map, x, y, height)
+	return Terrain and Terrain.Floor and Terrain.Floor(map, x, y, height, STAIR) or height
+end
+
+-- whether one can walk along the line so moved: no wall between, no ledge, and the ground is known to go on
+local function Passable(map, segment)
+	local Walls, heights, walls = Navi.Walls, path.ground, nil
+	if not (heights and Terrain and Terrain.Floor and Terrain.Has(map)) then return true end
+	walls = Walls and Walls.Has(map)
+	local x, y, z
+	local i, last = segment, path.stretch[segment].stop
+	while i <= last and path.arc[i] < joinAt + joinLong + 1 do
+		-- a yard at a time is too far for a wall: half way between two samples as well
+		for half = 0, i < last and 1 or 0 do
+			local j = i + half
+			local by = Joined((path.arc[i] + path.arc[j]) / 2)
+			local x2, y2 = (path.x[i] + path.x[j]) / 2 + joinX * by, (path.y[i] + path.y[j]) / 2 + joinY * by
+			local height = heights[i]
+			if not height then return false end
+			local z2 = Terrain.Floor(map, x2, y2, height, 2)
+			if not z2 or abs(z2 - height) > FLOOR then return false end
+			if x then
+				if abs(z2 - z) > APART then return false end
+				if walls and Walls.Between(map, x, y, z, x2, y2, z2) then return false end
+			end
+			x, y, z = x2, y2, z2
+		end
+		i = i + 1
+	end
+	return true
+end
+
+local function Join(map, x, y, segment, fraction, distance, now)
+	local dt = joinTime and now - joinTime or 0
+	if not joinTime or dt < 0 or dt > AWAY then joinShare, joinBarred, dt = 1, nil, 0 end
+	joinTime = now
+	local arc, rest = path.arc[segment], path.arc[path.stretch[segment].stop]
+	joinAt, joinLong = arc, 0
+	if fraction > 0 then joinAt = arc + fraction * (path.arc[segment + 1] - arc) end
+	if distance > JOIN or distance < 1e-3 or rest - joinAt < REST then
+		if distance > JOIN then joinShare = 0 end
+		return
+	end
+	if joinBarred and now - joinBarred < HOLD and now >= joinBarred then return end
+	joinShare = min(1, joinShare + TOWARDS * dt)
+	if joinShare <= 0 then return end
+	local px, py = path.x[segment], path.y[segment]
+	if fraction > 0 then
+		px, py = px + (path.x[segment + 1] - px) * fraction, py + (path.y[segment + 1] - py) * fraction
+	end
+	joinX, joinY = (x - px) * joinShare, (y - py) * joinShare
+	joinLong = min(rest - joinAt, max(START, distance * BENDS))
+	if not Passable(map, segment) then joinLong, joinShare, joinBarred = 0, 0, now end
+end
+
+-- a cross-section of the ribbon in camera terms: its middle, and one yard to the left of it; and its middle in the world
 local nearer, farther = {}, {}
 local width, height = 0, 0 -- of the screen
 
@@ -782,9 +857,25 @@ local function Section(s, i, t, feet)
 	local z = heights[i] and heights[i] + (heights[j] - heights[i]) * t - feet or 0
 	local across = path.lean
 	local lean = across and across[i] and across[i] + ((across[j] or across[i]) - across[i]) * t or 0
+	if joinLong > 0 then
+		local by, falls = Joined(path.arc[i] + (path.arc[j] - path.arc[i]) * t)
+		if by > 0 then
+			x, y = x + joinX * by, y + joinY * by
+			if path.ground and heights[i] then
+				local own = z + feet
+				z = z + (Beside(path.map[i], x, y, own) - own) * min(1, by * 4)
+			end
+			-- it runs aslant to the route there
+			local dx, dy = ny + joinX * falls, -nx + joinY * falls
+			local n = sqrt(dx * dx + dy * dy)
+			if n > 1e-6 then nx, ny = -dy / n, dx / n end
+			lean = lean * (1 - by)
+		end
+	end
 	local r, u, d = Camera.View(x, y, z)
 	local lr, lu, ld = Camera.View(x + nx, y + ny, z + lean)
 	s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8] = r, u, d, lr - r, lu - u, ld - d, nx, ny
+	s[9], s[10] = x, y
 end
 
 -- one edge of the ribbon between the two sections, on screen, cut off just in front of the camera
@@ -1022,10 +1113,8 @@ local function Style()
 	paleR, paleG, paleB = Pale(BLUE[1]), Pale(BLUE[2]), Pale(BLUE[3])
 end
 
--- the two strips between the sections, which lie about t of the way from sample i to the next, mid yards along
-local function Paint(i, t, mid, from, to, now)
-	local x = path.x[i] + (path.x[i + 1] - path.x[i]) * t
-	local y = path.y[i] + (path.y[i + 1] - path.y[i]) * t
+-- the two strips between the sections, which lie between sample i and the next, mid yards along
+local function Paint(i, mid, from, to, now)
 	-- where the route turns straight back the two ends face opposite ways, and the quad would be a bow tie
 	local twisted = nearer[7] * farther[7] + nearer[8] * farther[8] < 0
 	if twisted then return end
@@ -1033,7 +1122,7 @@ local function Paint(i, t, mid, from, to, now)
 	local depth = (nearer[3] + farther[3]) / 2
 	if body.on and depth >= NEAR then
 		local sx, sy = Camera.Screen((nearer[1] + farther[1]) / 2, (nearer[2] + farther[2]) / 2, depth)
-		fade = fade * Clear_of_body(sx, sy, x, y)
+		fade = fade * Clear_of_body(sx, sy, (nearer[9] + farther[9]) / 2, (nearer[10] + farther[10]) / 2)
 	end
 	if path.hidden then
 		fade = fade * (path.shade[floor(i / SPOT)] or 1)
@@ -1078,8 +1167,7 @@ local function Ribbon(segment, fraction, feet, now)
 					if k > 1 then nearer, farther = farther, nearer end
 					Section(farther, i, t, feet)
 				end
-				local half = (tb - ta) / pieces / 2
-				Paint(i, t - half, a + (b - a) * (k - 0.5) / pieces, from, to, now)
+				Paint(i, a + (b - a) * (k - 0.5) / pieces, from, to, now)
 			end
 		else
 			joined = false
@@ -1172,6 +1260,7 @@ function Line.Draw(x, y, feet, now, hidden)
 			Stand(x, y)
 			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
 			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
+			Join(map, x, y, segment, fraction, distance, now)
 			Ribbon(segment, fraction, standing, now)
 		end
 	end
