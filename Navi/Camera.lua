@@ -394,12 +394,14 @@ local function PlacedByUs(uiMap, x, y)
 	return false
 end
 
--- whether the waypoint now set is one of those we placed
-function Camera.Owns()
-	if not started then return false end
+-- the waypoint now set, if it is one of those we placed
+function Camera.Pin()
+	if not started then return end
 	local uiMap, x, y = PlainPoint(C_Map.GetUserWaypoint())
-	return uiMap ~= nil and PlacedByUs(uiMap, x, y)
+	if uiMap and PlacedByUs(uiMap, x, y) then return uiMap, x, y end
 end
+
+function Camera.Owns() return Camera.Pin() ~= nil end
 
 -- the quest the player has super tracked: the one kept for them while the marker is ours
 function Camera.Focus()

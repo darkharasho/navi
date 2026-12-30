@@ -14,7 +14,16 @@ Most navigation addons give you an arrow and leave the rest to you. Arrows point
 Navi works out the whole trip, including the flight, the boat and the tram, and draws the way on the ground in front
 of your feet.
 
+<p align="center">
+  <img src="docs/images/in-game.jpg" alt="Navi in Stormwind: the route on the ground, the world map and the minimap">
+  <br><sub>In game, in Stormwind: one route on the ground, the world map and the minimap.</sub>
+</p>
+
 ## Three steps
+
+<p align="center">
+  <img src="docs/images/how.png" alt="Open your map, hold Alt and click, follow the line">
+</p>
 
 1. **Open your map.**
 2. **Hold Alt and click** where you want to go.
@@ -25,6 +34,10 @@ That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To 
 Got coordinates from a guide? Type `/navi 45.8, 58.2` for the zone you're in, or `/navi Westfall 45.8, 58.2` for another.
 
 ## What you get
+
+<p align="center">
+  <img src="docs/images/trip.png" alt="One trip: walk, fly to Menethil Harbor, take the boat to Theramore, walk the rest">
+</p>
 
 **🗺️ The whole trip, not just the walk.** Navi compares walking with flight paths you know, boats, zeppelins, lifts,
 portals and the Deeprun Tram, then picks the quickest. Right-click the flight master and it buys the flight for you.
@@ -44,6 +57,10 @@ the line goes. Whichever you chose last wins: your Alt-click, or a quest you sel
 **👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
 don't mind. Once you're alive again, it picks up where you left off.
 
+<p align="center">
+  <img src="docs/images/more.png" alt="Follow your quests, and find your way back to your body">
+</p>
+
 **🧭 The same route everywhere.** On the ground, on the world map and on the minimap.
 
 **🤫 Nothing in your way.** While you're walking there is only the line. A message appears when there's something else to
@@ -57,7 +74,7 @@ Four looks for the message at the top of the screen. Choose one under **Top mess
   <img src="docs/images/styles.png" alt="The four message styles: Fairy, Plaque, GPS and Floating words">
 </p>
 
-<sub>Pictures on this page are drawings, not screenshots. The game uses its own lettering.</sub>
+<sub>Apart from the Stormwind screenshot, pictures on this page are drawings. The game uses its own lettering.</sub>
 
 ## Make it yours
 
@@ -69,6 +86,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 | **Line color, opacity, thickness** | Loud or subtle, any color you like |
 | **Hide in combat** | Clears the line off the ground while you fight |
 | **Show on minimap** | Draws your route there too |
+| **Minimap pin** | Navi flies ahead of you on the minimap, or a plain dot in the line's color does |
 | **Friend of Fishes** | Allows long swims when they're quicker. Off unless you like it wet |
 | **Follow my quests** | Leads you from one quest objective to the next. Off until you turn it on |
 | **Show the way to your body** | Leads you back after you die. On unless you'd rather wander |
@@ -77,8 +95,10 @@ Click the fairy on your minimap, or type `/navi settings`.
 
 ## Install
 
-1. Copy the `Navi` and `Navi_Maps` folders into `World of Warcraft/_forever_/Interface/AddOns`.
-2. Restart the game.
+1. Download `Navi-<version>.zip` from the [latest release](https://github.com/darkharasho/navi/releases/latest).
+2. Close the game and unzip it into `World of Warcraft/_forever_/Interface/AddOns`. To update, delete the old `Navi` and
+   `Navi_Maps` folders first; your settings stay.
+3. Start the game.
 
 You need both folders: `Navi` is the addon, `Navi_Maps` is what it knows about the world.
 
@@ -86,6 +106,8 @@ You need both folders: `Navi` is the addon, `Navi_Maps` is what it knows about t
 
 - The game doesn't tell addons what is in front of what, so the line hides behind hills
   but can show through buildings, trees and characters.
+- In towns the line can cut through the corner of a building or a planter. Walk round it; the way itself is right.
+- It has mostly been played as Alliance. Horde trips have only been tested in simulation.
 - There is no line inside the Deeprun Tram, which has no map. Navi tells you what to do instead.
 - Open a flight master's map once, and Navi knows your flight points from then on.
 
