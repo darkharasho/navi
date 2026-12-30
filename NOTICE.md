@@ -54,6 +54,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
   and took the new walk each time where a trip goes over ground without a walking map, as by the Deeprun Tram, and at the
   borders of zones. Now the walk you are on is kept while the new plan goes the same way and saves no more than 30 yd or a
   tenth. Where another walk does take its place, the first 40 yd from you stay as they were if the two run together there.
+  Where the two meet at a corner, that corner is drawn once and not twice (2026-12-30).
 - A drop of 8 yd or more weighs 75 yd more than it is long when the way is chosen (2026-12-28), in `Routing/Path.lua`
   and in the baked edges, so that a walk does not jump to save a few steps.
 - Of two ways as long, the one is taken that does not step between the bank and a cell a bridge over water only reaches
@@ -75,6 +76,7 @@ commit `7f1ae769716c79d08562c2b92cdee5d31dec1212`. They are in `Navi/Engine/spf/
     getting off a walkway's very edge), turns back no
     more often, has no more or sharper corners, and lies over no more water or unfloored ground. With roads preferred,
     only the walk that is kept is smoothed.
+    A stretch that turns back less often and turns less than 0.6 times as much may have one sharper corner (2026-12-30).
 
 `Navi/Media/Zeppelin.tga`, the zeppelin icon on Navi's signs, is copied unchanged from the same commit's `media/`.
 `Navi/Media/Fairy.tga`, the addon's icon, is Navi's own, drawn from `art/fairy.svg`. The other pictures of the message

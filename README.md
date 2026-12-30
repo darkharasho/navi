@@ -106,7 +106,8 @@ You need both folders: `Navi` is the addon, `Navi_Maps` is what it knows about t
 
 - The game doesn't tell addons what is in front of what, so the line hides behind hills
   but can show through buildings, trees and characters.
-- In towns the line can cut through the corner of a building or a planter. Walk round it; the way itself is right.
+- In towns the line keeps mostly clear of walls. It can still touch one, above all near the start or end of a trip
+  indoors; walk round it.
 - It has mostly been played as Alliance. Horde trips have only been tested in simulation.
 - There is no line inside the Deeprun Tram, which has no map. Navi tells you what to do instead.
 - Open a flight master's map once, and Navi knows your flight points from then on.

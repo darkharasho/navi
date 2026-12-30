@@ -162,6 +162,26 @@ test("doors, stairs and gates: people indoors are still reached by about the sam
 	end
 end)
 
+-- up a stair whose foot the walking map has wrong, with walls close by: the way up was given up for the walls' sake; and
+-- in an inn, where the way round the walls came out a floor lower
+local UPSTAIRS = {
+	{ "Theramore's keep", 1, { -3829, -4518 }, { -3735, -4421, 28 } },
+	{ "Theramore's keep, from the north", 1, { -3685, -4506 }, { -3735, -4421, 28 } },
+	{ "over Ironforge's hall", 0, { -5046, -1266 }, { -4650, -1121, 509 } },
+	{ "upstairs in Darkshire", 0, { -10516, -1161 }, { -10557, -1110, 30 } },
+}
+
+test("walls keep nobody from where they were going: upstairs too the way ends as near, on the same floor", function()
+	for _, one in ipairs(UPSTAIRS) do
+		local name, map, from, to = one[1], one[2], one[3], one[4]
+		local was, points = before(map, from, to).legs[1].walkPoints, go(map, from, to).legs[1].walkPoints
+		local old, last = was[#was], points[#points]
+		local far, off = sqrt((old.x - to[1]) ^ 2 + (old.y - to[2]) ^ 2), sqrt((last.x - to[1]) ^ 2 + (last.y - to[2]) ^ 2)
+		assert(off <= far + 1 and math.abs(last.z - old.z) <= 1, string.format("%s: ends %.1f yd off at %.1f, before %.1f at %.1f",
+			name, off, last.z, far, old.z))
+	end
+end)
+
 test("without the wall data everything goes on as it did", function()
 	assert(before(0, { -8500, 525 }, { -8364, 535, 92 }).legs[1].walkPoints, "no walk")
 end)

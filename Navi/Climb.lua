@@ -200,15 +200,23 @@ local function Ridge(map, x, y, h)
 end
 
 -- What can be wrong with a place on a line: nobody gets there, it is steep, there is no floor where there was one (a
--- wall, or a gap in what is known), it is a rail, there is a wall between it and the place before, one closer than
--- somebody walking past would go, or one so close that they brush it. All but the first are only gone round where that
--- is easy: a door the data has shut is still a door.
-local NO, STEEP_UP, GAP, RAILED, WALLED, CLOSE, BRUSHED = 1, 2, 3, 4, 5, 6, 7
-local WEIGHT = { [NO] = 100, [STEEP_UP] = LOOK, [GAP] = 8, [RAILED] = 4, [WALLED] = 30, [CLOSE] = 1.2, [BRUSHED] = 3.5 }
+-- wall, or a gap in what is known), it is a rail, the line ends on another floor than its goal is on, there is a wall
+-- between it and the place before, one closer than somebody walking past would go, or one so close that they brush it.
+-- All but the first are only gone round where that is easy: a door the data has shut is still a door.
+local NO, STEEP_UP, GAP, RAILED, ASTRAY, WALLED, CLOSE, BRUSHED = 1, 2, 3, 4, 5, 6, 7, 8
+local WEIGHT = { [NO] = 100, [STEEP_UP] = LOOK, [GAP] = 8, [RAILED] = 4, [ASTRAY] = 60, [WALLED] = 30,
+	[CLOSE] = 1.2, [BRUSHED] = 3.5 }
 -- What a yard costs more by how near a wall is (Walls.Near), and in yards what going through one does.
 local BY_WALL = { [0] = 0, 0.4, 1.5, 3 }
 local THROUGH = 15
 local WADING, UPHILL = 4, 5 -- and what a yard of water costs, and of steep ground, more for a way round a wall
+
+-- The floor a line's end is on, by its height, which may be the walking map's: up to a yard off. Nil where that is not clear.
+local function Goal(map, point)
+	local z = point.z or point.ground
+	local g = z and Terrain.Floor(map, point.x, point.y, z, 1.2)
+	return g and abs(g - z) <= 1.2 and g or nil
+end
 
 -- Follows somebody along the straight piece from a to b. state: what they stand on (f, nil where unknown), and how long
 -- the line has been over it. seen(t, f) is told of every point looked at, bad(t, what) of every one with something wrong;
@@ -293,6 +301,10 @@ local function Follow(st, a, b, state, seen, bad, last)
 		if g and last and abs(g - bz) > AFLOAT then return end -- it ends on something that is not known
 		if bad(left or 1, NO) then return true end
 		state.f, state.over = g and abs(g - bz) <= 4 and g or nil, 0
+	end
+	if last and state.f and bz then
+		local g = Goal(map, b)
+		if g and abs(state.f - g) > STAIR and abs(state.f - bz) > abs(g - bz) + 1 and bad(1, ASTRAY) then return true end
 	end
 end
 
@@ -438,10 +450,31 @@ function Climb.Check(st, line)
 	return troubles, feet, along
 end
 
-local function Weigh(troubles)
+-- bare: walls are left out of it
+local function Weigh(troubles, bare)
 	local weight = 0
-	for _, trouble in ipairs(troubles) do weight = weight + WEIGHT[trouble[2]] end
+	for _, trouble in ipairs(troubles) do
+		if not bare or trouble[2] < WALLED then weight = weight + WEIGHT[trouble[2]] end
+	end
 	return weight
+end
+
+-- how often a line goes where nobody can, and whether it ends on another floor than its goal's: with either, it does not
+-- lead there
+local function Lost(st, line)
+	local lost, astray = 0, false
+	for _, trouble in ipairs((Climb.Check(st, line))) do
+		if trouble[2] == NO then lost = lost + 1 end
+		astray = astray or trouble[2] == ASTRAY
+	end
+	return lost, astray
+end
+
+-- whether a line leads to its goal as well as the one it would take the place of
+local function Leads(st, new, line)
+	local lost, astray = Lost(st, new)
+	local before, strayed = Lost(st, line)
+	return lost <= before and (strayed or not astray)
 end
 
 -- Whether a line has no more wrong with it than another between the same places.
@@ -522,8 +555,8 @@ local function Floor(map, heights, i, j, f)
 end
 
 -- The way on foot from one place to another, both { x, y, z }, inside a box: points a yard apart, or nil. It
--- keeps near the points first to last of the line, which may be on a road.
-local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last, most, wall)
+-- keeps near the points first to last of the line, which may be on a road. bare: as where nothing is known of walls.
+local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, last, most, wall, bare)
 	local slopes, walkables, rails, heights = known.slopes, known.walkables, known.rails, known.heights
 	local map = st.map
 	local I, J = floor(lowX / FINE), floor(lowY / FINE)
@@ -559,7 +592,7 @@ local function Way(st, from, to, lowX, highX, lowY, highY, known, line, first, l
 		aside[q] = more
 		return more
 	end
-	local walls = Walls and Walls.Has(map)
+	local walls = not bare and Walls and Walls.Has(map)
 	-- a state is a point and the storey it is on
 	local function State(q, h) return q * 64 + floor(h / 3) % 64 end
 	local ti, tj = floor(to.x / FINE) - I, floor(to.y / FINE) - J
@@ -683,8 +716,8 @@ local BROAD = 17 -- yards from a line to the edge of the widest pier or bridge i
 -- yards from a spot of a floor to where it ends that way, nil past the widest, and whether that is at a wall: one that
 -- the floor goes on behind, as a rail or a post is only the edge of a deck
 local BEHIND = 2 -- yards
-local function Reach(map, x, y, h, dx, dy)
-	local walls, wall = Walls and Walls.Has(map), nil
+local function Reach(map, x, y, h, dx, dy, bare)
+	local walls, wall = not bare and Walls and Walls.Has(map), nil
 	for d = 1, BROAD do
 		if walls and not wall and Walls.Between(map, x + dx * (d - 1), y + dy * (d - 1), h, x + dx * d, y + dy * d, h) then wall = d end
 		if wall and d - wall > BEHIND then return wall - 0.5, true end
@@ -698,7 +731,7 @@ end
 -- The points, a yard or two apart, moved to the middle of the piers and bridges, and of the narrow streets of towns,
 -- they are over: the real ones, as the walking map has them only by cells of 8 yards. The ends stay. Nil where
 -- nothing moves.
-local function Middled(st, points, apart, about)
+local function Middled(st, points, apart, about, bare)
 	local map, off, moves = st.map, {}, false
 	local n, near = #points, floor(about / apart + 0.5)
 	for i = 1, n, apart > 1.5 and 1 or 2 do
@@ -709,8 +742,8 @@ local function Middled(st, points, apart, about)
 		local long = sqrt(dx * dx + dy * dy)
 		if own and abs(h - p.z) <= 2.5 and long > 4 then
 			local nx, ny = -dy / long, dx / long
-			local left, wall = Reach(map, p.x, p.y, h, nx, ny)
-			local right, other = Reach(map, p.x, p.y, h, -nx, -ny)
+			local left, wall = Reach(map, p.x, p.y, h, nx, ny, bare)
+			local right, other = Reach(map, p.x, p.y, h, -nx, -ny, bare)
 			local by
 			if left and right and not wall and not other then
 				by = (left - right) / 2
@@ -909,9 +942,9 @@ function Climb.Middle(st, line)
 end
 
 -- a way pulled straight where that is as easy
-local function Pulled(st, way)
+local function Pulled(st, way, bare)
 	local out, i, map = { way[1] }, 1, st.map
-	local walls = Walls and Walls.Has(map)
+	local walls = not bare and Walls and Walls.Has(map)
 	-- what walls make it cost to come from one point to the next, and along the way to each of its points
 	local function Walled(x, y, h, x2, y2, h2, length)
 		return length * BY_WALL[Walls.Near(map, x2, y2, h2)] + (Walls.Between(map, x, y, h, x2, y2, h2) and THROUGH or 0)
@@ -981,11 +1014,11 @@ local ENOUGH = 6 -- what may be wrong with a way (WEIGHT) that is taken without 
 local ENDS = 7 -- yards from the ends of a line within which another way leads over the same
 -- A way found over the ground without its corners, as far as it is no worse to walk so; with steep, steep ground that
 -- can be climbed is no worse.
-local function Eased(st, way, steep)
+local function Eased(st, way, steep, bare)
 	local function Wrong(line)
 		local weight = 0
 		for _, trouble in ipairs((Climb.Check(st, line))) do
-			if not steep or trouble[2] ~= STEEP_UP then weight = weight + WEIGHT[trouble[2]] end
+			if (not steep or trouble[2] ~= STEEP_UP) and (not bare or trouble[2] < WALLED) then weight = weight + WEIGHT[trouble[2]] end
 		end
 		return weight
 	end
@@ -1054,9 +1087,9 @@ local TOOTH = 2 -- yards a point may be beside the straight that takes its place
 -- A way up steep ground goes a yard left and a yard right by turns, as every one of those steps is less steep than the
 -- straight between them. Nobody walks so: the straight is taken wherever it stays that near, can be climbed and is
 -- hardly steeper.
-local function Untoothed(st, way)
+local function Untoothed(st, way, bare)
 	local map, out, i, changed = st.map, { way[1] }, 1, nil
-	local walls = Walls and Walls.Has(map)
+	local walls = not bare and Walls and Walls.Has(map)
 	-- how many yards of the straight from a to b are steep, or nothing where it cannot be walked; and points for its heights
 	local function Climbed(a, b)
 		local dx, dy = b.x - a.x, b.y - a.y
@@ -1103,7 +1136,7 @@ local function Untoothed(st, way)
 		out[#out + 1] = way[far]
 		i = far
 	end
-	return changed and Eased(st, out, true) or way
+	return changed and Eased(st, out, true, bare) or way
 end
 
 local SHORT = 40 -- yards a line may end before a goal nobody gets up to
@@ -1149,14 +1182,10 @@ local function Effort(st, line, along, from, to)
 	return Turning(piece), steep, Climb.Aside(st, piece)
 end
 
--- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
--- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
--- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next, and, in
--- lost, the places where nothing better was found in this walk. known.hazards says what the search pays for hostile towns.
--- With about, a list of places, only what is wrong near those is mended.
-function Climb.Mend(st, line, stand, known, about)
-	if not Climb.Has(st.map) then return line, {} end
-	local stuck = {}
+-- The mending itself, as Climb.Mend below has it. A stretch gone round for its walls may come back to the line on another
+-- floor than that goes on from, which the next one often puts right; careful: no such stretch is taken.
+local function Mended(st, line, known, about, careful)
+	local stuck, bare = {}, known.bare
 	known.slopes, known.walkables, known.rails = known.slopes or {}, known.walkables or {}, known.rails or {}
 	known.heights, known.nears = known.heights or {}, known.nears or {}
 	known.lost = known.lost or {}
@@ -1176,6 +1205,10 @@ function Climb.Mend(st, line, stand, known, about)
 	-- What they stand on at d or the nearest place on from there, where that is what the line goes over and not something
 	-- under it; far from any, as on easy ground, the line's own height.
 	local function foot(d, forward)
+		if d >= along[#line] - 0.05 and Look(st, line[#line].x, line[#line].y) == 2 then
+			local g = Goal(st.map, line[#line])
+			if g then return { along[#line], g } end
+		end
 		local low, high = 1, #feet
 		while low < high do
 			local middle = floor((low + high) / 2)
@@ -1202,20 +1235,23 @@ function Climb.Mend(st, line, stand, known, about)
 	for _, trouble in ipairs(troubles) do
 		local last = groups[#groups]
 		local wall = trouble[2] >= WALLED
-		if not last or trouble[1] - last.to > (wall and last.wall and BESIDE or 14) or wall and last.wall and trouble[1] - last.from > LONGEST then
+		if not (wall and bare) and (not last or trouble[1] - last.to > (wall and last.wall and BESIDE or 14) or wall and last.wall and trouble[1] - last.from > LONGEST) then
 			last = { from = trouble[1], to = trouble[1], weight = 0, bad = false, wall = wall, only = true }
 			groups[#groups + 1] = last
 		end
-		last.to, last.weight = trouble[1], last.weight + WEIGHT[trouble[2]]
-		last.wall, last.only, last.through = wall, last.only and wall, last.through or trouble[2] == WALLED
-		last.near = last.near or wall
-		last.bad, last.gap = last.bad or trouble[2] == NO, last.gap or trouble[2] == GAP
+		if not (wall and bare) then
+			last.to, last.weight = trouble[1], last.weight + WEIGHT[trouble[2]]
+			last.wall, last.only, last.through = wall, last.only and wall, last.through or trouble[2] == WALLED
+			last.near = last.near or wall
+			last.astray = last.astray or trouble[2] == ASTRAY
+			last.bad, last.gap = last.bad or trouble[2] == NO, last.gap or trouble[2] == GAP
+		end
 	end
 	for g = #groups, 1, -1 do
 		local group, mended = groups[g], false
 		local x, y = spot(group.from)
 		local lost = floor(x) * 65536 + floor(y) -- nothing better was found there before
-		local asked = not about
+		local asked = not about and (not bare or (group.bad or group.astray) and group.to > along[#line] - SHORT)
 		for _, place in ipairs(about or {}) do
 			asked = asked or (place.x - x) ^ 2 + (place.y - y) ^ 2 < ABOUT_STUCK ^ 2
 		end
@@ -1247,10 +1283,10 @@ function Climb.Mend(st, line, stand, known, about)
 					if not asked then
 						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
 							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi,
-							about and min(AGAIN, MANY[n]) or MANY[n], group.near)
+							about and min(AGAIN, MANY[n]) or MANY[n], group.near, bare)
 						if way then
-							way = Eased(st, Pulled(st, Middled(st, way, 1, 6) or way))
-							weight = Weigh((Climb.Check(st, way)))
+							way = Eased(st, Pulled(st, Middled(st, way, 1, 6, bare) or way, bare), nil, bare)
+							weight = Weigh((Climb.Check(st, way)), bare)
 						end
 						Keep(known, way, weight)
 					end
@@ -1268,8 +1304,11 @@ function Climb.Mend(st, line, stand, known, about)
 					end
 				end
 			end
-			if best and best[4] < group.weight * 0.7 then
-				local way, from, to, new = Untoothed(st, best[1]), best[2], best[3], {}
+			-- one round walls that does not lead there is no better, however few walls it meets (Climb.Short)
+			local steps, astray = 0, false
+			if best and group.near then steps, astray = Lost(st, best[1]) end
+			if best and best[4] < group.weight * 0.7 and steps == 0 and not astray then
+				local way, from, to, new = Untoothed(st, best[1], bare), best[2], best[3], {}
 				for i = 1, #line do
 					if along[i] < from - 0.05 then new[#new + 1] = line[i] end
 				end
@@ -1280,8 +1319,9 @@ function Climb.Mend(st, line, stand, known, about)
 					if along[i] > to + 0.05 then new[#new + 1] = line[i] end
 				end
 				local after = Along(new)
-				local fair = not group.only
-				if not fair then
+				local leads = not careful or not group.near or Leads(st, new, line)
+				local fair = leads and not group.only
+				if leads and not fair then
 					local turn, steep, aside, bridge = Effort(st, line, along, from - ENDS, to + ENDS)
 					local turns, steeper, further, still = Effort(st, new, after, from - ENDS, to + ENDS + after[#new] - along[#line])
 					-- off a bridge is no way round its railing, unless it is clear of all else; and what it only comes close to is not worth a detour
@@ -1293,14 +1333,30 @@ function Climb.Mend(st, line, stand, known, about)
 			end
 			known.lost[lost] = not mended or nil
 		end
-		if group.bad and asked and not mended then
+		if (group.bad or group.astray) and asked and not mended then
 			local at = foot(group.from, false)
 			stuck[#stuck + 1] = { x = x, y = y, z = at and at[2],
 				atEnd = group.to < ENDS or group.from > along[#line] - ENDS }
 		end
 	end
+	return line, stuck
+end
+
+-- The line with every bad place drawn over ground that can be walked; and the places, { x, y, z }, where nothing was
+-- found. With stand, the points over floors get the height of the floor that somebody walking the line stands on: the
+-- walking map's are in steps of 2. known keeps what was found out about the ground from one call to the next, and, in
+-- lost, the places where nothing better was found in this walk. known.hazards says what the search pays for hostile towns.
+-- With about, a list of places, only what is wrong near those is mended. known.bare: as where nothing is known of walls, and
+-- only where the line does not lead up to its end.
+function Climb.Mend(st, line, stand, known, about)
+	if not Climb.Has(st.map) then return line, {} end
+	local new, stuck = Mended(st, line, known, about, false)
+	if new ~= line and not known.bare and Walls and Walls.Has(st.map) and not Leads(st, new, line) then
+		new, stuck = Mended(st, line, known, about, true)
+	end
+	line = new
 	if stand then
-		if #groups > 0 then troubles, feet, along = Climb.Check(st, line) end
+		local _, feet, along = Climb.Check(st, line)
 		local at = 1
 		for i, point in ipairs(line) do
 			while at < #feet and feet[at + 1][1] <= along[i] + 0.01 do at = at + 1 end
@@ -1316,6 +1372,11 @@ end
 
 -- A line whose last yards go up what nobody can climb, to a goal on a rock or a wall: it ends at the foot of that.
 function Climb.Short(st, line)
+	if Walls and Walls.Has(st.map) then
+		-- What keeps off the walls may go up a step nobody can, or be too long to get round. A wall in the way is no reason
+		-- not to arrive: with nothing better found, the last yards are mended as where nothing is known of walls.
+		line = Climb.Mend(st, line, true, { bare = true })
+	end
 	local troubles, feet, along = Climb.Check(st, line)
 	local cut
 	for i = #troubles, 1, -1 do
