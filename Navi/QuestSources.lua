@@ -259,7 +259,7 @@ local function World(uiMap, x, y)
 end
 
 -- a spot as Questie writes it: an area and percentages of its map
-local function Spot(places, zones, area, x, y, name)
+local function Spot(places, zones, area, x, y, name, apart)
 	if type(x) ~= "number" or type(y) ~= "number" or x < 0 or y < 0 then return end
 	local ok, uiMap = pcall(zones.GetUiMapIdByAreaId, zones, area)
 	if not (ok and type(uiMap) == "number" and uiMap > 0) then return end
@@ -267,6 +267,7 @@ local function Spot(places, zones, area, x, y, name)
 	if not map then return end
 	local place = { map = map, x = wx, y = wy, name = name }
 	places[#places + 1] = place
+	if apart then apart[#apart + 1] = place end
 	local cx, cy = math.floor(wx / CELL), math.floor(wy / CELL)
 	local key = map .. ":" .. cx .. ":" .. cy
 	local cell = places.index[key]
@@ -317,7 +318,10 @@ end
 
 local function Convert(goal, zones, pause)
 	local places, seen = { cells = {}, index = {} }, 0
+	local groups = {}
 	for _, source in ipairs(goal.sources) do
+		local apart = {} -- this monster's or object's own places
+		groups[#groups + 1] = apart
 		for area, spawns in pairs(source.spawns) do
 			if type(spawns) ~= "table" then
 				Surprise("Spawns of area " .. tostring(area) .. " is " .. type(spawns))
@@ -332,7 +336,7 @@ local function Convert(goal, zones, pause)
 							if type(way) == "table" then Spot(places, zones, way[1], way[2], way[3], source.name) end
 						end
 					else
-						Spot(places, zones, area, spawn[1], spawn[2], source.name)
+						Spot(places, zones, area, spawn[1], spawn[2], source.name, apart)
 					end
 					seen = seen + 1
 					if seen % CHUNK == 0 then pause() end
@@ -340,6 +344,7 @@ local function Convert(goal, zones, pause)
 			end
 		end
 	end
+	Navi.Caves.Settle(groups, pause)
 	goal.places, goal.sources = places, nil
 end
 

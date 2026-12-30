@@ -1,0 +1,253 @@
+-- Which quest spots are under the ground. Questie says where a spot is but not how high, and the walk to a point with no
+-- height ends on whichever storey is cheapest to reach, so a spot in a cave is led to on the hill over it. A spot gets a
+-- floor to be led to on evidence only, taken one monster or object at a time:
+--   it is surely below when a walkable floor lies deep under the terrain and nothing can be walked on at the top;
+--   with both, it is below when nearly all of the monster's spots about it lie over a floor too, as they do in a mine
+--   under a gentle hill, and the monster is one of the cave: a good part of all its spots lie over floors;
+--   or when a spot near it that is below already is on the same floor.
+-- Any other keeps no height, so what is really on the surface over a cave stays there.
+local _, Navi = ...
+
+local Engine, Terrain = Navi.Engine, Navi.Terrain
+
+local DEEP = 8 -- yards under the terrain that are a cave and not a cellar step or a dip in the data
+local TOP = 4 -- yards under the terrain still counted as the top: the ground, and anything built over it
+local NEAR = 100 -- yards between two spots of one monster in the same cave
+local STEP = 15 -- yards their floors may differ in height
+local ABOUT, FEW, MOST = 60, 5, 0.8 -- yards about a spot, how many spots it takes there, and the share over floors
+local SPREAD = 25 -- yards in height that floors about a spot may differ by and be one cave's
+local LIVES = 0.4 -- of all a monster's spots over floors, below which it roams the surface
+local SLICE = 0.4 -- ms of decoding the walking maps in a frame
+local WATER = 2 -- the walking map's value for swimming
+
+local Caves = {}
+Navi.Caves = Caves
+
+local judged = {} -- by a monster's spots, their floors
+local looked = {} -- by place key: false with no floor deep under it, else whether the top is walked and the floors below
+
+-- the ground over a floor deep under this spot, if there is one
+local function Deep(map, x, y)
+	local ground = Terrain.Height(map, x, y)
+	if not ground then return end
+	for _, off in ipairs({ { 0, 0 }, { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 } }) do
+		local floor = Terrain.Floor(map, x + off[1], y + off[2], ground - DEEP, 0)
+		if floor and floor <= ground - DEEP then return ground end
+	end
+end
+
+-- the cells at and beside a spot, the spot's own first
+local function Cells(st, x, y)
+	local grid, cells = NaviPathData.ns.PathGrid, {}
+	for _, dx in ipairs({ 0, -1, 1 }) do
+		for _, dy in ipairs({ 0, -1, 1 }) do
+			local k, cell = grid.locate(st, x + dx * st.cs, y + dy * st.cs)
+			if k then cells[#cells + 1] = { k = k, cell = cell } end
+		end
+	end
+	return cells
+end
+
+-- What is walked on at a spot, from the clusters in `held`.
+local function Look(st, held, x, y, ground)
+	local seen = { top = false }
+	for _, at in ipairs(Cells(st, x, y)) do
+		local cluster = held[at.k]
+		if cluster then
+			local values, heights, floors = cluster.values, cluster.heights, cluster.floors
+			local node = at.cell
+			while node do
+				if values[node + 1] ~= 0 then
+					local z = heights[node + 1]
+					if z >= ground - TOP then
+						seen.top = true
+					elseif z <= ground - DEEP and values[node + 1] ~= WATER then
+						seen[#seen + 1] = z
+					end
+				end
+				if node == at.cell then node = floors[-(at.cell + 1)] else node = node + 1 end
+				if node and floors[node + 1] ~= at.cell then node = nil end
+			end
+		end
+	end
+	return seen
+end
+
+-- One cluster of the walking maps, decoded a slice a frame. The engine's decoder slices only when a deadline is set, so
+-- it is run in a thread of its own with one set for exactly as long as it runs: nothing else can then be made to yield.
+local function Cluster(grid, st, k)
+	local decoding = coroutine.create(grid.grid)
+	while true do
+		grid.Deadline(debugprofilestop() + SLICE)
+		local ok, values = coroutine.resume(decoding, st, k)
+		grid.Deadline(math.huge)
+		if not ok then error(values, 0) end
+		if coroutine.status(decoding) == "dead" then
+			-- taken hold of at once: the engine may drop it again
+			return values and { values = values, heights = st.z[k], floors = st.at[k] }
+		end
+		coroutine.yield()
+	end
+end
+
+-- Looks at what is walked on at each spot, decoding the clusters it lies in.
+local function Walked(map, spots, pause)
+	local grid = NaviPathData.ns.PathGrid
+	local st = grid.State(map)
+	if not st or not coroutine.running() then return end
+	local held = {}
+	for _, spot in ipairs(spots) do
+		for _, at in ipairs(Cells(st, spot.x, spot.y)) do
+			if held[at.k] == nil then held[at.k] = Cluster(grid, st, at.k) or false end
+		end
+		looked[spot.key] = Look(st, held, spot.x, spot.y, spot.ground)
+		pause()
+	end
+end
+
+-- the floor of `seen` closest to the spot that is level enough with another to be the same cave's
+local function Level(seen, z)
+	for _, floor in ipairs(seen) do
+		if math.abs(floor - z) <= STEP then return floor end
+	end
+end
+
+-- the spots in squares, to find those near one without going through them all
+local function Index(spots, pause)
+	local squares = {}
+	for _, place in ipairs(spots) do
+		local key = place.map .. ":" .. math.floor(place.x / NEAR) .. ":" .. math.floor(place.y / NEAR)
+		squares[key] = squares[key] or {}
+		table.insert(squares[key], place)
+		pause()
+	end
+	-- calls fn for each spot within `yards`; one it returns true for is taken out
+	return function(from, yards, fn)
+		local cx, cy = math.floor(from.x / NEAR), math.floor(from.y / NEAR)
+		for x = cx - 1, cx + 1 do
+			for y = cy - 1, cy + 1 do
+				local square = squares[from.map .. ":" .. x .. ":" .. y] or {}
+				for i = #square, 1, -1 do
+					local place = square[i]
+					if (place.x - from.x) ^ 2 + (place.y - from.y) ^ 2 <= yards ^ 2 and fn(place) then
+						square[i] = square[#square]
+						square[#square] = nil
+					end
+					pause()
+				end
+			end
+		end
+	end
+end
+
+-- the floor under a spot that nearly all the spots about it have too
+local function Shared(near, place, seen)
+	local count, others = 0, {}
+	near(place, ABOUT, function(other)
+		count = count + 1
+		others[#others + 1] = looked[Navi.QuestSources.Key(other)] or nil
+	end)
+	if count < FEW then return end
+	for _, floor in ipairs(seen) do
+		local over = 0
+		for _, other in ipairs(others) do
+			for _, z in ipairs(other) do
+				if math.abs(z - floor) <= SPREAD then
+					over = over + 1
+					break
+				end
+			end
+		end
+		if over >= MOST * count then return floor end
+	end
+end
+
+-- the floors of one monster's or object's spots, by place key
+local function Judge(spots, pause)
+	local floors, below, open, waiting = {}, {}, {}, {}
+	local function Below(place, z)
+		floors[Navi.QuestSources.Key(place)] = z
+		below[#below + 1] = place
+	end
+	local over = 0
+	for _, place in ipairs(spots) do
+		local seen = looked[Navi.QuestSources.Key(place)]
+		if seen and seen[1] then over = over + 1 end
+		pause()
+	end
+	local near = over >= LIVES * #spots and Index(spots, pause) -- none for a monster that roams the surface
+	for _, place in ipairs(spots) do
+		local key = Navi.QuestSources.Key(place)
+		local seen = looked[key]
+		if seen and seen[1] and not floors[key] then
+			local z = not seen.top and seen[1] or near and Shared(near, place, seen)
+			if z then
+				Below(place, z)
+			else
+				open[key], waiting[#waiting + 1] = seen, place
+			end
+		end
+		pause()
+	end
+	-- from each spot below to those still waiting, which thin out as they are taken
+	local left, rest = #waiting, Index(waiting, pause)
+	local i = 1
+	while below[i] and left > 0 do
+		local z = floors[Navi.QuestSources.Key(below[i])]
+		rest(below[i], NEAR, function(place)
+			local key = Navi.QuestSources.Key(place)
+			local level = open[key] and Level(open[key], z)
+			if not level then return floors[key] ~= nil end
+			open[key], left = nil, left - 1
+			Below(place, level)
+			return true
+		end)
+		i = i + 1
+	end
+	return floors
+end
+
+-- what was seen at a spot, for the specs and sweeps
+function Caves.Looked(key) return looked[key] end
+
+-- Gives the places that are in a cave their floor. `groups` holds the places of each monster or object apart.
+function Caves.Settle(groups, pause)
+	if not (groups[1] and Engine.LoadMaps()) then return end
+	local wanted = {} -- by map, the spots still to be looked at
+	for _, spots in ipairs(groups) do
+		for _, place in ipairs(spots) do
+			local key = Navi.QuestSources.Key(place)
+			if looked[key] == nil then
+				local ground = Terrain.Has(place.map) and Deep(place.map, place.x, place.y)
+				if ground then
+					wanted[place.map] = wanted[place.map] or {}
+					table.insert(wanted[place.map], { key = key, x = place.x, y = place.y, ground = ground })
+				elseif Terrain.Has(place.map) then
+					looked[key] = false
+				end
+			end
+			pause()
+		end
+	end
+	for map, spots in pairs(wanted) do Walked(map, spots, pause) end
+	for _, spots in ipairs(groups) do
+		if spots[1] then
+			-- the same monster's spots are asked about at every look: judged once
+			local name = #spots .. " " .. Navi.QuestSources.Key(spots[1]) .. " " .. Navi.QuestSources.Key(spots[#spots])
+			local floors = judged[name]
+			if not floors then
+				floors = Judge(spots, pause)
+				local whole = true
+				for _, place in ipairs(spots) do
+					whole = whole and looked[Navi.QuestSources.Key(place)] ~= nil
+					pause()
+				end
+				if whole then judged[name] = floors end
+			end
+			for _, place in ipairs(spots) do
+				place.z = floors[Navi.QuestSources.Key(place)]
+				pause()
+			end
+		end
+	end
+end

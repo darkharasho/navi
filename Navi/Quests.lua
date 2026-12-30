@@ -298,7 +298,7 @@ local function Abandon()
 end
 
 local function Go(place)
-	mine = { map = place.map, x = place.x, y = place.y }
+	mine = { map = place.map, x = place.x, y = place.y, z = place.z }
 	local map, x, y = Engine.Position()
 	mine.quiet = map and Told(map, x, y) or nil
 	saved, current.aimed = nil, true
@@ -689,6 +689,9 @@ function Quests.SetOn(wanted)
 	if not waiting and saved and saved.quest and saved.key then
 		current = { quest = saved.quest, key = saved.key, there = saved.there, places = {}, aimed = saved.x ~= nil }
 	end
+	-- the walking maps tell the caves from the hills over them, and every trip needs them: loaded now, at the switch or
+	-- the loading screen, and not in the middle of a search
+	Engine.LoadMaps()
 	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end
 	ticker = C_Timer.NewTicker(TICK, function() Guarded(Tick) end)
 	Hook()

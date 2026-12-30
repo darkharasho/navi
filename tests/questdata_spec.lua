@@ -76,6 +76,7 @@ local function check(area, mx, my, within)
 end
 
 local DARKSHORE, STORMWIND = 1439, 1453
+local LAKESHIRE = { 0, -9274, -2214 }
 
 case("Cave Mushrooms: the cave of Cliffspring Falls in Darkshore", function()
 	start(947, "Cave Mushrooms", false, AUBERDINE)
@@ -207,5 +208,113 @@ for _, focused in ipairs({ true, false }) do
 		end)
 	end
 end
+
+---------------------------------------------------------------- Blackrock Bounty: 15 champions in a cave in Redridge
+local REDRIDGE = 1433
+local MOUTH = { -8674, -2286 } -- the hole in the hill on its north side
+local OUTSIDE = { ["29.34 6.72"] = true, ["29.35 7.85"] = true, ["30.61 7.65"] = true }
+
+local function bounty()
+	start(128, "Blackrock Bounty", false, LAKESHIRE)
+	h.client.quests[1].objectives = { { text = "Blackrock Champion slain: 0/15", have = 0, need = 15 } }
+	h.client.level = data.Quest.questLevel(128)
+end
+
+local function percent(point)
+	local m = h.client.maps[REDRIDGE]
+	return ("%.2f %.2f"):format((m.west - point.y) / m.width * 100, (m.north - point.x) / m.height * 100)
+end
+
+local function byMouth(path)
+	for _, p in ipairs(path) do
+		if math.abs(p.x - MOUTH[1]) < 18 and math.abs(p.y - MOUTH[2]) < 18 then return true end
+	end
+	return false
+end
+
+case("Blackrock Bounty: every spot in the cave is led to on its floor by the mouth, those outside as before", function()
+	bounty()
+	local places
+	local look = coroutine.create(function()
+		places = h.Navi.QuestSources.Goals(h.Navi.QuestSources.Log()[1], {}, function() end)[1].places
+	end)
+	for _ = 1, 1200 do
+		assert(coroutine.resume(look))
+		if coroutine.status(look) == "dead" then break end
+		run(1 / 60)
+	end
+	assert(h.Navi.Engine.LoadMaps())
+	local path, inside, wrong = NaviPathData.ns.Path, 0, {}
+	is(#places, 24, "spots:")
+	for _, place in ipairs(places) do
+		local name = percent(place)
+		if OUTSIDE[name] then
+			is(place.z, nil, name .. " is outside:")
+		else
+			inside = inside + 1
+			local from = { map = 0, x = LAKESHIRE[2], y = LAKESHIRE[3] }
+			local to = { map = 0, x = place.x, y = place.y, z = place.z }
+			local way = path.FindSync(0, from, to, nil, NaviPathData.ns.Hazards.Profile(from, to))
+			local last = way and way[#way]
+			if not (way and byMouth(way) and math.abs(last.x - place.x) < 6 and math.abs(last.y - place.y) < 6) then
+				wrong[#wrong + 1] = name
+				print(("     %s floor %s, ends %s at %s"):format(name, tostring(place.z), last and percent(last) or "nowhere", tostring(last and last.z)))
+			end
+		end
+	end
+	is(inside, 21)
+	is(table.concat(wrong, ", "), "", "not by the mouth:")
+end)
+
+case("Blackrock Bounty: follow my quests draws the line in by the mouth", function()
+	bounty()
+	follow()
+	run(30)
+	local goal = assert(h.Trip.Goal(), "no trip: " .. tostring(h.lastNote()))
+	local way = assert(h.Trip.Snapshot().path, "no line")
+	print(("     chosen: %s, floor %s"):format(percent(goal), tostring(goal.z)))
+	assert(byMouth(way), "the line ends at " .. percent(way[#way]) .. " without passing the mouth")
+end)
+
+-- Crag boars roam the hills of Dun Morogh, some of them over the wendigo caves.
+case("boars on the surface over a cave are led to on the surface", function()
+	start(384, "Beer Basted Boar Ribs", false, { 0, -5603, -482 })
+	h.client.quests[1].objectives = { { text = "Crag Boar Rib: 0/6", have = 0, need = 6 } }
+	h.client.level = data.Quest.questLevel(384)
+	local goals
+	local look = coroutine.create(function()
+		goals = h.Navi.QuestSources.Goals(h.Navi.QuestSources.Log()[1], {}, function() end)
+	end)
+	for _ = 1, 1200 do
+		assert(coroutine.resume(look))
+		if coroutine.status(look) == "dead" then break end
+		run(1 / 60)
+	end
+	assert(h.Navi.Engine.LoadMaps())
+	local over, given, tried = 0, 0, 0
+	for _, goal in ipairs(goals) do
+		for _, place in ipairs(goal.places) do
+			local seen = h.Navi.Caves.Looked(h.Navi.QuestSources.Key(place))
+			if place.z then given = given + 1 end
+			if seen and seen[1] and seen.top then
+				over = over + 1
+				if tried < 3 then
+					tried = tried + 1
+					local from = { map = 0, x = -5603, y = -482 }
+					local to = { map = 0, x = place.x, y = place.y, z = place.z }
+					local way = assert(NaviPathData.ns.Path.FindSync(0, from, to, nil,
+						NaviPathData.ns.Hazards.Profile(from, to)), "no way")
+					local last = way[#way]
+					local ground = h.Navi.Terrain.Height(0, place.x, place.y)
+					assert((last.x - place.x) ^ 2 + (last.y - place.y) ^ 2 < 36, "short of the spot")
+					assert(not last.z or last.z > ground - 8, "ends under the ground: " .. tostring(last.z))
+				end
+			end
+		end
+	end
+	print(("     %d spots over a floor left on top, %d given one"):format(over, given))
+	assert(over > 0, "no boar over a cave: the case checks nothing")
+	is(given, 0)
+end)
 
 h.finish()
