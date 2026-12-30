@@ -453,7 +453,7 @@ local function FromGame(quest, scan, pause)
 		point = Point(uiMap, x, y)
 	end
 	if not point then return {} end
-	return { { key = key, words = words, places = { point } } }
+	return { { key = key, words = words, places = { point }, pinned = true } }
 end
 
 -- What is left to do of a quest and where. `scan` is a table shared by the quests of one look; `pause` is called
