@@ -162,7 +162,7 @@ local HELD = {
 	["Menethil north pier, out"] = { median = 1.75, high = 11, zigzags = 1 },
 	["Menethil north pier, back"] = { median = 5.25, high = 12.25, beside = 2, zigzags = 1 },
 	["Stormwind causeway, out"] = { median = 3.5, high = 13, beside = 1, zigzags = 3 },
-	["Stormwind causeway, back"] = { median = 3, high = 13, beside = 1 },
+	["Stormwind causeway, back"] = { median = 1, high = 13.25, beside = 1 }, -- 3 and 13 with the buried ground
 	["Darnassus bridge, out"] = { high = 3.5 },
 	["Darnassus bridge, back"] = { high = 7.5 },
 	["bridge at 68, 322, out"] = { high = 8.25, beside = 1 },
