@@ -1,4 +1,4 @@
-NAVI - test version for World of Warcraft: Forever
+NAVI for World of Warcraft: Forever
 
 Pick a spot on your map and follow the line on the ground, flights, boats and portals included.
 
@@ -21,12 +21,13 @@ USE
 KNOWN
 - Very long trips can take some seconds to work out; the message at the top says so meanwhile.
 - The line can now and then jump, or sit on the wrong level in a city with several.
+- In towns the line can cut through the corner of a building. Walk round it; the way itself is right.
 - It has mostly been played as Alliance. Horde trips are only tested by simulation: tell us how they go.
 
 IF SOMETHING LOOKS WRONG
 1. Take a screenshot, and note where you were and where you were going.
 2. Type /reload soon after. The game only saves Navi's notes then.
-3. Send the screenshot and this file:
+3. Open an issue at https://github.com/darkharasho/navi/issues with the screenshot and this file:
      World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\Navi.lua
    It holds settings, map positions and what went wrong. It has no names or chat in it.
 
