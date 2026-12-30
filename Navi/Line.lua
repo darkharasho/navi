@@ -562,7 +562,7 @@ local feetSure -- whether they came down on their floor: the walking map knows n
 local feetUp -- whether they were off the ground in the last frame
 -- for Line.sure: when they left the ground; adrift, carried or in a fall, so that the floors they pass say nothing; and
 -- when the next look for a spot with one floor is due. One table: the file is at its limit of locals.
-local sure = { looked = 0, look = Navi.Extra("floors") }
+local sure = { looked = 0, kept = 5, astray = 4, look = Navi.Extra("floors") }
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -613,7 +613,7 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	sure.adrift = sure.fall and now - sure.fall > 1 or Air and (Air.Carried() or Air.Aloft()) or false
 	-- Not drawn for a moment, as when the camera is lost, the feet start over: still trusted if that is here, and at the
 	-- height they were.
-	if sure.adrift or not (moved and moved <= LEFT) then Line.sure = false end
+	if sure.adrift or not (moved and moved <= LEFT) or now - feetTime > sure.kept then Line.sure = false end
 	sure.was = not going and Line.sure and feetAt or nil
 	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
 	-- come down from a glide, they are on the floor found there, and the line may still be up where it began
@@ -1186,7 +1186,8 @@ function Line.Draw(x, y, feet, now, hidden)
 			Ribbon(first, part, standing, now)
 			if sure.was and abs(standing - sure.was) > 3 then Line.sure = false end
 			Line.fedMap, Line.fedX, Line.fedY = map, x, y
-			if Navi.Corpse and not (Line.sure or sure.adrift or feetUp) and now >= sure.looked then
+			-- so far from the line the feet are not led up a stair by it: sure only where there is one floor
+			if Navi.Corpse and not (Line.sure and distance <= sure.astray or sure.adrift or feetUp) and now >= sure.looked then
 				sure.looked = now + 0.5
 				local ran, one = sure.look(Navi.Corpse.OneFloor, map, x, y, standing)
 				Line.sure = ran and one or false
