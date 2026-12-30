@@ -3,6 +3,7 @@
 local _, Navi = ...
 
 local floor, byte, abs, huge = math.floor, string.byte, math.abs, math.huge
+local min, max = math.min, math.max
 local Terrain = Navi.Terrain
 
 local SPACE = 1600 / 3 / 512 -- yards between the points heights are kept for
@@ -227,6 +228,27 @@ function Terrain.Flat(map, x, y, h)
 		end
 	end
 	return false
+end
+
+-- The lowest and highest floor at a spot, of all the layers at the four points about it: the walking map knows of
+-- neither roofs nor many upper floors. Nothing where there is no floor.
+function Terrain.Levels(map, x, y)
+	local all = NaviPathData and NaviPathData.floors
+	local data = all and all[map]
+	local u, v = (ORIGIN - x) / SPACE, (ORIGIN - y) / SPACE
+	if not (data and u >= 0 and u < 32767 and v >= 0 and v < 32767) then return end
+	local low, high = huge, -huge
+	for i = floor(u), floor(u) + 1 do
+		for j = floor(v), floor(v) + 1 do
+			local chunk = Chunk(data, map, floor(i / 32), floor(j / 32))
+			local p = i % 32 * 32 + j % 32 + 1
+			for q = p, p + ((chunk and chunk.n or 0) - 1) * LAYER, LAYER do
+				local h = chunk[q]
+				if h then low, high = min(low, h), max(high, h) end
+			end
+		end
+	end
+	if low <= high then return low * STEP, high * STEP end
 end
 
 -- For what looks at many points at once (tools/climbs.lua, Climb.lua): every floor over a block of 32 by 32 points, or
