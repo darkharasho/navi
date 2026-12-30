@@ -49,6 +49,11 @@ local said -- what there was last to say about having nothing to do
 local waiting -- for the player to pick: their focused quest left the log, or they let go of the one being followed
 local unwatched -- by quest of the log, whether it was not watched at the last look
 local dropped -- the focus last let go: quest, at
+local picked -- a quest the player has selected, to take over from a trip of their own
+local own -- that trip's end
+local restoring -- Questie's saved focus, until it has told the game of it
+local echo -- the same, heard from the game but not yet from the camera: quest, at
+local heard, questieWas -- whether the focus has been looked at, and whether Questie could say then
 local ticker, pending, job, dirty, owed
 local settleAt, resumeAt, holdUntil, scannedAt, scannedFrom, lastFocus = 0, 0, 0, 0, nil, nil
 local hooked -- on Questie's callbacks
@@ -86,20 +91,43 @@ end
 -- the quest the player has focused, in Questie or in the game: whichever was chosen last, and when that one ends, the
 -- other if it still says one
 local function Focus()
-	local questie = Sources.QuestieFocus()
+	local questie, ready = Sources.QuestieFocus(), Sources.Questie() ~= nil
+	local game, again = Camera.Focus(), Camera.Picked()
+	local raw = C_SuperTrack.GetSuperTrackedQuestID()
+	if canaccessvalue and not canaccessvalue(raw) then game = lastGame end -- not told is not let go
+	-- Questie applies the focus it saved some time after login, and tells the game
+	local kept = type(Questie) == "table" and type(Questie.db) == "table" and type(Questie.db.char) == "table" and Questie.db.char.TrackerFocus or nil
+	if restoring == nil then restoring = kept or false end
+	if restoring and (kept ~= restoring or GetTime() > settleAt + 90) then restoring = false end
+	local theirs = restoring and heard and (again == restoring or game == restoring and game ~= lastGame)
+	if echo and (again or GetTime() - echo.at > 1) then
+		if again == echo.quest then again = nil end
+		echo = nil
+	end
+	if theirs then
+		if not again then echo = { quest = restoring, at = GetTime() } end
+		restoring, again = false, nil
+	end
+	-- what is first heard, or heard while loading, is what was there already
+	local news = heard and GetTime() >= settleAt
 	-- let go in Questie's tracker while Navi held the game's marker: not to be given back either
 	if lastQuestie and not questie and Sources.Questie() and not Sources.QuestieFollows() then
 		Camera.DropFocus(lastQuestie)
 	end
 	local was = chosen
-	local function Heard(now, before)
+	local function Heard(now, before, selected)
 		if now and gone[now] then now = nil end
 		if now ~= before and (now or chosen == before) then chosen = now end
+		if now and now ~= before and selected then picked = now end
 		return now
 	end
-	lastGame = Heard(Camera.Focus(), lastGame)
-	lastQuestie = Heard(questie, lastQuestie)
+	local before = lastGame
+	lastGame = Heard(game, lastGame, news and not theirs)
+	lastQuestie = Heard(questie, lastQuestie, news and questieWas and not (Sources.QuestieFollows() and questie == before))
+	if not news then again = nil end
+	if again and again == lastGame then chosen, picked = again, again end
 	chosen = chosen or lastQuestie or lastGame
+	heard, questieWas = true, ready
 	if was and not chosen then dropped = { quest = was, at = GetTime() } end
 	return chosen
 end
@@ -509,6 +537,33 @@ local function Search(pause)
 	Prompt.Note(words, nil, "quest", SAID_FOR)
 end
 
+---------------------------------------------------------------- a trip of the player's own
+-- What is selected by the time one is begun is older than it. The way to your body is not the player's choosing.
+local function Suspend()
+	local goal = Trip.Goal()
+	if goal and not goal.corpse and not (own and own.map == goal.map and own.x == goal.x and own.y == goal.y) then
+		own = { map = goal.map, x = goal.x, y = goal.y }
+		Focus()
+		picked = nil
+	end
+	suspended, mine = true, nil
+end
+
+-- a quest selected since ends it, and the line goes there
+local function TakeOver()
+	if not (suspended and picked) then return end
+	local goal = Trip.Goal()
+	if goal and goal.corpse then return end
+	if picked == chosen then
+		suspended, mine, own, resumeAt = nil, nil, nil, 0
+		current, stuck, said, announced, failed = nil, nil, nil, {}, {}
+		Wait(false)
+		if Trip.Active() then Trip.Cancel() end
+		Request()
+	end
+	picked = nil
+end
+
 ---------------------------------------------------------------- when to search
 local function Waiting()
 	if InCombatLockdown() or Unable() or not Engine.Position() then return true end
@@ -541,7 +596,7 @@ local function Start()
 		dirty = true
 		return
 	end
-	if Foreign() then suspended, mine = true, nil end
+	if Foreign() then Suspend() end
 	if suspended then return end
 	local now = GetTime()
 	if now < settleAt or now < resumeAt then return Request(math.max(settleAt, resumeAt) - now) end
@@ -581,6 +636,7 @@ local function Tick()
 			Camera.DropFocus(current.quest)
 			LetGo()
 		end
+		TakeOver()
 		return
 	end
 	if Focus() ~= lastFocus then Request() end
@@ -617,6 +673,7 @@ function Quests.SetOn(wanted)
 	on = wanted
 	current, beside, suspended, said, owed, dirty, job, resumeAt, failed = nil, nil, nil, nil, nil, nil, nil, 0, {}
 	told, last, stuck, announced, dropped, unwatched = {}, nil, nil, {}, nil, nil
+	picked, own, heard, questieWas = nil, nil, nil, nil
 	if not on then
 		Wait(false)
 		for _, event in ipairs(EVENTS) do events:UnregisterEvent(event) end
@@ -648,7 +705,7 @@ end
 
 -- the player's own trip has ended
 local function TakeUp()
-	suspended, mine = nil, nil
+	suspended, mine, own = nil, nil, nil
 	resumeAt = GetTime() + RESUME
 	if current then current.fresh, current.there = "asked", nil end
 	Request(RESUME)
@@ -683,14 +740,16 @@ local function Changed(s)
 	elseif ENDED[s.state] then
 		TakeUp()
 	else
-		suspended, mine = true, nil
+		Suspend()
 	end
 end
 
 Trip.OnChange(function(s) Guarded(Changed, s) end)
 
 local function Deferred()
-	if Focus() ~= lastFocus then Request() end
+	local focus = Focus()
+	TakeOver()
+	if focus ~= lastFocus then Request() end
 end
 
 events:RegisterEvent("PLAYER_ENTERING_WORLD")

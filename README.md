@@ -39,7 +39,7 @@ goes, so after a few trips you'll know the docks by heart. Another marks the end
 turn-in. It goes by the quest you've focused, or else the nearest one you're watching. Once your focused quest is
 handed in, it waits for you to pick the next. It uses [Questie](https://github.com/Questie/Questie) if you have it.
 Untrack or unfocus the quest and
-the line goes. Your own Alt-click always comes first.
+the line goes. Whichever you chose last wins: your Alt-click, or a quest you select.
 
 **👻 The way back to your body.** Die, release, and the line leads there by itself, straight over water, since ghosts
 don't mind. Once you're alive again, it picks up where you left off.
