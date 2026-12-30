@@ -14,7 +14,10 @@ local STRAY, AGAIN = 15, 3 -- yards off the walk that call for another, and seco
 local ELSEWHERE = 30 -- yards from where no way was found before looking again
 local FLOOR = 4 -- yards the walking floor may be from the terrain and still be the ground
 local CLOSE = 60 -- yards from the body within which a wrong height for it puts the line far off the ground
-local PER_YARD = 29 -- yards from it, for each the height may be wrong by, beyond which the tilt is out by 2 degrees at most
+-- Yards from it, for each the height may be wrong by, within which its marker is not read for the tilt: further off that
+-- is out by 8 degrees at most. A larger number carries an old tilt for longer, which on a walk recorded in the game was
+-- further out than the height ever made it.
+local PER_YARD = 7
 local DIED = 5 -- yards between where you died and the body's place as told, for the height there to be its own
 local NEARBY = 4 -- yards a floor at the body may be from the height you died at
 local FRESH = 0.5 -- seconds the height the line was drawn from stays that of your feet
@@ -116,15 +119,18 @@ local function Height(goal)
 		if real then Level(mine) end
 	end
 	if own then
-		goal.height, goal.unsure, goal.from = own, 0, "died"
+		goal.height, goal.unsure, goal.from, goal.sure = own, 0, "died", true
 	elseif high - low <= APART then
 		goal.height, goal.from = built or terrain or floors[1], built and "floor" or "terrain"
 		local off = goal.height and math.max(high - goal.height, goal.height - low) or 0
 		goal.unsure = math.max((pending or wet) and CLOSE or 0, PER_YARD * off)
+		-- one floor, and nothing that may put it elsewhere
+		goal.sure = goal.height ~= nil and not (pending or wet)
 	else
 		-- half way, it is out by the least it can be
 		goal.height, goal.from = (low + high) / 2, "between"
 		goal.unsure = math.max(CLOSE, PER_YARD * (high - low) / 2)
+		goal.sure = false
 	end
 	-- the models' floors may be yet to load
 	goal.settled = not pending and NaviPathData ~= nil and NaviPathData.floors ~= nil
@@ -132,7 +138,8 @@ local function Height(goal)
 end
 
 -- The height of the body over the feet of a ghost at a spot, or nothing and a guess where it is not known well enough to
--- draw by from there. The line knows the feet best, off the ground too, while it is drawn.
+-- draw by from there; the third value is true where the body's height is sure. The line knows the feet best, off the
+-- ground too, while it is drawn.
 local function Rise(goal, map, x, y)
 	local body, unsure = Height(goal)
 	goal.distance = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
@@ -141,7 +148,7 @@ local function Rise(goal, map, x, y)
 	local feet = floor and not (terrain and math.abs(floor - terrain) <= FLOOR) and floor or terrain
 	if Line.feet and math.abs(Line.feet - feet) <= FLOOR then feet = Line.feet end
 	if goal.distance < unsure then return nil, body - feet end
-	return body - feet
+	return body - feet, nil, goal.sure
 end
 
 local function Goal(map, x, y, door)

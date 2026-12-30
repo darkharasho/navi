@@ -137,6 +137,7 @@ local function Explain(s, dt, usable)
 	end
 end
 local Why = Navi.Extra("why")
+local Looking = Navi.Extra("look")
 
 ---------------------------------------------------------------- ending
 local function Try(label, fn, ...)
@@ -269,6 +270,7 @@ local function Keep(s, dt, off, usable, drawing)
 	if not ToBody() then Reminder(Flights.Remind) end
 	Measure(s, usable, drawing)
 	if ToBody() then Why(Explain, s, dt, usable) end
+	Looking(Navi.Look.Frame)
 end
 
 local function Frame(_, dt)

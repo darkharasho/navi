@@ -1094,9 +1094,9 @@ case("the farther its height may be out, the farther off the line on the ground 
 	dieInside("party", STOCKADE) -- floors 27 and 38 yards over the ground at the door
 	led()
 	local door = snap().goal
-	-- 2 degrees of tilt at most: half the 38 yards between the ground and the highest floor, seen from 550
-	is(door.Rise(0, door.x - 500, door.y), nil, "500 yards off:")
-	assert(door.Rise(0, door.x - 600, door.y), "600 yards off")
+	-- drawn half way between the ground and the highest floor, out by 19 yards at most either way
+	is(door.Rise(0, door.x - 100, door.y), nil, "100 yards off:")
+	assert(door.Rise(0, door.x - 200, door.y), "200 yards off")
 	clean()
 end)
 

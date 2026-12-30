@@ -93,6 +93,60 @@ case("drawn, by the corpse or by the waypoint: every second is accounted for", f
 	end
 end)
 
+-- a second of frames with a button held, the camera going down and up, each frame's mouse movement up read before it
+local function tilting(button, units)
+	local pitch, up = client.camera.pitch, 0
+	-- the mouse's movement in a frame, as the client would give it: up is more than 0
+	if units then GetCursorDelta = function() return 0, up end end
+	client.mouse[button] = true
+	for i = 1, 60 do
+		local now = 0.25 + 0.03 * math.sin(i * 1.3) -- quick, so that a frame early or late tells
+		up, pitch, client.camera.pitch = (pitch - now) * units, now, now
+		client.step(1)
+	end
+	client.mouse[button] = false
+	up = 0
+	run(0.5)
+end
+
+case("the mouse's movement against the change of tilt is recorded with a button held, by the button", function()
+	ghost()
+	run(1)
+	is(NaviDB.look.right.n, 0, "no button held:")
+	tilting("right", 1000)
+	local right, raw = NaviDB.look.right, NaviDB.look.right.raw
+	assert(right.n >= 55 and right.n <= 60, "frames " .. right.n)
+	assert(raw.some >= right.n - 3, "frames the mouse moved in " .. raw.some)
+	-- the marker shows the camera of the frame before: the movement of that frame goes with the change
+	assert(math.abs(raw.td1 / raw.dd + 0.001) < 0.00005, "radians a unit " .. raw.td1 / raw.dd)
+	is(right.scaled.some, 0, "not given:")
+	is(NaviDB.look.left.n, 0)
+	tilting("left", 500)
+	assert(NaviDB.look.left.n >= 55, NaviDB.look.left.n)
+	is(NaviDB.look.right.n, right.n)
+	is(h.errors()[1], nil)
+	GetCursorDelta = nil
+end)
+
+case("no mouse movement given, or a fault in reading it: the line is drawn all the same", function()
+	ghost()
+	tilting("right", 0)
+	GetCursorDelta = nil
+	ghost()
+	client.mouse.right = true
+	run(1)
+	assert(NaviDB.look.right.n > 0)
+	is(NaviDB.look.right.raw.some, 0)
+	mostly("drawn")
+	GetCursorDelta = function() error("no cursor here") end
+	run(1)
+	local before = why().drawn
+	run(2)
+	assert(why().drawn - before > 1.7, "drawn for " .. why().drawn - before)
+	GetCursorDelta = nil
+	client.mouse.right = false
+end)
+
 case("where the body and the ghost were, in whole yards, and no names", function()
 	ghost()
 	run(1)

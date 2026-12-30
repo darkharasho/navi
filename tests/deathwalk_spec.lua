@@ -185,7 +185,11 @@ end)
 -- Round Stonewatch: a floor over the terrain that the walking map lacks, and a spot with floors one over another
 local KEEP, TOWER = { -9416, -3048 }, { -9396, -3074 }
 local ROAD = { -9300, -2900 } -- the walk from here stays on the terrain, which the pretend ghost stands on
-local TWO = 2 -- degrees the tilt may be out
+local TWO = 2 -- degrees the tilt may be out with the height known
+-- And with it not known: the marker is read from 7 yd off for each the height may be wrong by, which was 3.9 degrees out
+-- here. Waiting until it could only be out by 2 carried old tilts for longer, and on a walk recorded in the game those
+-- were further out.
+local UNKNOWN = 4.5
 
 local function upstairs(name, body, z, known, pitch, swing)
 	local walked, hidden, jump, out = walk(body, ROAD, pitch, swing, nil, z, known)
@@ -194,7 +198,7 @@ local function upstairs(name, body, z, known, pitch, swing)
 		name, hidden, walked, jump, out, tostring(why.from), tostring(why.z), tostring(why.unsure)))
 	assert(hidden < walked * 0.02, name .. ": hidden for " .. hidden .. " of " .. walked .. " s")
 	assert(jump < JUMP, name .. ": a jump of " .. jump .. " px")
-	assert(out <= TWO, name .. ": the tilt " .. out .. " degrees out")
+	assert(out <= (known and TWO or UNKNOWN), name .. ": the tilt " .. out .. " degrees out")
 	return why
 end
 
