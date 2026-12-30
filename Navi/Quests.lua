@@ -11,6 +11,7 @@ local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
 local STOREY, LEFT = 10, 25 -- yards in height from a spot in a cave where it is reached, and beyond which it is left
 local READ, STEPPED = 2, 6 -- seconds a line waits for the walking map where you stand; yards after which it is asked again
 local OVER = 150 -- yards from a spot in a cave within which you may be on the hill over it
+local SAME = 1 -- yards: a place read back from disk is not to the last digit where it was
 local ABOVE = 4 -- levels over the player's that a quest may be and still be picked
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
@@ -407,7 +408,7 @@ local function Drive()
 	if mine and Trip.Active() and current.aimed then
 		if mine.brought and not mine.z then
 			local place, at = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
-			flat = at == 0 and place.z
+			flat = at and at < SAME and place.z
 		end
 		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
@@ -789,8 +790,9 @@ function Quests.SetOn(wanted)
 			aimed = saved.x ~= nil }
 	end
 	-- the walking maps tell the caves from the hills over them, and every trip needs them: loaded now, at the switch or
-	-- the loading screen, and not in the middle of a search
-	Engine.LoadMaps()
+	-- the loading screen, and not in the middle of a search. Not before a trip saved at logout is back, which loads them
+	-- itself: planned with them from the start, one to a hill over a cave takes many times as long to settle.
+	if not (type(NaviEngineCharDB) == "table" and NaviEngineCharDB.journey) then Engine.LoadMaps() end
 	for _, event in ipairs(EVENTS) do pcall(events.RegisterEvent, events, event) end
 	ticker = C_Timer.NewTicker(TICK, function() Guarded(Tick) end)
 	Hook()

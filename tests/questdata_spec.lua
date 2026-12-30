@@ -701,6 +701,40 @@ case("a trip to the hill saved by the version before: led by the mouth from the 
 	end
 end)
 
+case("the same save with its spot a little off Questie's: still renewed", function()
+	bounty()
+	follow()
+	run(4)
+	local disk = flatDisk()
+	disk.NaviCharDB.quest.x = disk.NaviCharDB.quest.x + 0.2
+	disk.NaviEngineCharDB.journey.x = disk.NaviCharDB.quest.x
+	local made = back(128, "Blackrock Bounty", { 0, -9200, -2214 }, disk)
+	run(10)
+	assert(assert(h.Trip.Goal(), "no trip").z, "still led to the hill over the spot")
+	run(30)
+	is(#made, 1, "trips made:")
+end)
+
+-- Not renewed, for its spot being a hair off, and planned with the walking maps from the start, such a trip took 9 s to
+-- settle here and longer in the game: the flight master's map was opened, and no flight was picked.
+case("a cave trip brought back at Stormwind's flight master is settled within 3 s", function()
+	bounty()
+	follow()
+	run(4)
+	local disk = flatDisk()
+	disk.NaviCharDB.quest.x = disk.NaviCharDB.quest.x + 1e-9
+	disk.NaviEngineCharDB.journey.x = disk.NaviCharDB.quest.x
+	disk.NaviEngineCharDB.taxi = { [2] = true, [5] = true }
+	back(128, "Blackrock Bounty", { 0, -8836, 490 }, disk)
+	local Engine = h.client.ns.Engine
+	run(3)
+	local plan = Engine.Plan()
+	assert(plan and not plan.provisional and not Engine.Status(), "not settled")
+	local modes = {}
+	for _, leg in ipairs(plan.legs) do modes[#modes + 1] = leg.mode end
+	is(table.concat(modes, " "), "walk flight walk")
+end)
+
 case("a surface trip brought back by a login is left alone", function()
 	start(1141, "The Family and the Fishing Pole", false, AUBERDINE)
 	follow()

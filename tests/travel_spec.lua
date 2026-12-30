@@ -590,13 +590,29 @@ case("the first settled answer is the last: a flight that turns up later is not 
 	end
 end)
 
-case("no settled answer within 15 s of the map opening: nothing is bought after", function()
+-- after a login the way may take most of a minute to be settled
+case("the way is settled 30 s after the map opened: the flight is bought", function()
 	start()
 	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
 	client.combat = true -- nothing is planned in a fight
 	atAstranaar()
 	openFlightMap(AT_ASTRANAAR)
-	run(20)
+	run(30)
+	is(#taken, 0, "unsettled:")
+	client.combat = false
+	client.fire("PLAYER_REGEN_ENABLED")
+	until_(15, function() return #taken > 0 end, "the flight")
+	again()
+	is(#taken, 1)
+end)
+
+case("no settled answer within a minute of the map opening: nothing is bought after", function()
+	start()
+	for _, slot in ipairs(AT_ASTRANAAR) do ns.SetTaxiKnown(slot[1], true) end
+	client.combat = true -- nothing is planned in a fight
+	atAstranaar()
+	openFlightMap(AT_ASTRANAAR)
+	run(65)
 	client.combat = false
 	client.fire("PLAYER_REGEN_ENABLED")
 	until_(120, function() return modes():find("flight") and not Engine.Status() end, "the flight in the plan")
