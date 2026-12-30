@@ -14,6 +14,11 @@ Most navigation addons give you an arrow and leave the rest to you. Arrows point
 Navi works out the whole trip, including the flight, the boat and the tram, and draws the way on the ground in front
 of your feet.
 
+<p align="center">
+  <img src="docs/images/in-game.jpg" alt="Navi in Stormwind: the route on the ground, the world map and the minimap">
+  <br><sub>In game, in Stormwind: one route on the ground, the world map and the minimap.</sub>
+</p>
+
 ## Three steps
 
 <p align="center">
@@ -69,7 +74,7 @@ Four looks for the message at the top of the screen. Choose one under **Top mess
   <img src="docs/images/styles.png" alt="The four message styles: Fairy, Plaque, GPS and Floating words">
 </p>
 
-<sub>Pictures on this page are drawings, not screenshots. The game uses its own lettering.</sub>
+<sub>Apart from the Stormwind screenshot, pictures on this page are drawings. The game uses its own lettering.</sub>
 
 ## Make it yours
 
