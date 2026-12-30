@@ -30,6 +30,9 @@ local CHOICES = {
 	zygor = false,
 	fojjicore = false,
 	mountbound = false,
+	-- Seconds the Hearthstone must save before it is spent: it takes an hour to be ready again. The engine's own 20 had
+	-- players use it to cross the city they stood in.
+	hearthMinimumSavings = 300,
 }
 
 -- A yard off the road costs as much as three on it, the most the engine offers.

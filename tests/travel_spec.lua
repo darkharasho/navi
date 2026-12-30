@@ -1263,7 +1263,7 @@ case("the Hearthstone counts only once its place is learned, and casting it move
 	place(GOLDSHIRE[1], GOLDSHIRE[2], GOLDSHIRE[3])
 	bound = "Goldshire"
 	client.fire("HEARTHSTONE_BOUND")
-	begin(WESTFALL, GOLDSHIRE)
+	begin(BEYOND, GOLDSHIRE)
 	until_(60, function() return modes():find("teleport") end, "the Hearthstone in the plan")
 	until_(10, function() return snap().text == "Use your Hearthstone" end, "the words")
 	local _, at = legNow()
@@ -1275,6 +1275,27 @@ case("the Hearthstone counts only once its place is learned, and casting it move
 		return not leg or leg.mode ~= "teleport" and (index > at or leg.mode == "walk")
 	end, "the next leg")
 	until_(20, function() return snap().text ~= "Use your Hearthstone" end, "the words gone")
+end)
+
+-- It takes an hour to be ready again, so what it is used for has to be worth that.
+case("the Hearthstone is not spent on crossing a city or on coming in from just outside it", function()
+	start()
+	C_Item.GetItemCount = function(id) return id == 6948 and 1 or 0 end
+	GetBindLocation = function() return "Stormwind City" end
+	client.fire("BAG_UPDATE_DELAYED")
+	ns.charDB.bind = { name = "Stormwind City", map = 0, x = -8867.5, y = 673.4 }
+	ns.TravelPolicyChanged()
+	local MAGE_QUARTER = { 0, -8999.4, 801.7 }
+	for name, from in pairs({ ["Dwarven District"] = { 0, -8480, 557 }, ["Old Town"] = { 0, -8760, 390 }, bridge = { 0, -9010, 480 } }) do
+		begin(from, MAGE_QUARTER)
+		routed()
+		run(12)
+		assert(not modes():find("teleport"), name .. ": " .. modes())
+		Trip.Cancel()
+		run(1)
+	end
+	begin(BEYOND, MAGE_QUARTER)
+	until_(60, function() return modes():find("teleport") end, "the Hearthstone from another continent")
 end)
 
 ---------------------------------------------------------------- reloading
