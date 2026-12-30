@@ -565,6 +565,9 @@ local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDrop
 local feetAt, feetFrom -- the height last given, and the last one given on the ground, on a floor known there
 local feetSure -- whether they came down on their floor: the walking map knows no roofs, and does not overrule that
 local feetUp -- whether they were off the ground in the last frame
+-- for Line.sure: when they left the ground; adrift, carried or in a fall, so that the floors they pass say nothing; and
+-- when the next look for a spot with one floor is due. One table: the file is at its limit of locals.
+local sure = { looked = 0, look = Navi.Extra("floors") }
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -608,6 +611,15 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	if falling then Line.fellAt = now end
 	local landed = going and feetUp and not falling
 	feetUp = falling
+	sure.fall = falling and (sure.fall or now) or nil
+	-- Line.sure says the feet are on the floor the line has them on: they have passed a spot with one floor, and nothing
+	-- since may have put them on another
+	-- more than a second off the ground is a fall, not a hop
+	sure.adrift = sure.fall and now - sure.fall > 1 or Air and (Air.Carried() or Air.Aloft()) or false
+	-- Not drawn for a moment, as when the camera is lost, the feet start over: still trusted if that is here, and at the
+	-- height they were.
+	if sure.adrift or not (moved and moved <= LEFT) then Line.sure = false end
+	sure.was = not going and Line.sure and feetAt or nil
 	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
 	-- come down from a glide, they are on the floor found there, and the line may still be up where it began
 	local down, floored, beside
@@ -1262,7 +1274,14 @@ function Line.Draw(x, y, feet, now, hidden)
 			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
 			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
 			Join(map, x, y, segment, fraction, distance, now)
+			if sure.was and abs(standing - sure.was) > 3 then Line.sure = false end
 			Ribbon(segment, fraction, standing, now)
+			Line.fedMap, Line.fedX, Line.fedY = map, x, y
+			if not (Line.sure or sure.adrift or feetUp) and now >= sure.looked then
+				sure.looked = now + 0.5
+				local ran, one = sure.look(Navi.Corpse.OneFloor, map, x, y, standing)
+				Line.sure = ran and one or false
+			end
 		end
 	end
 	HideFrom(used + 1)

@@ -885,20 +885,42 @@ local BRIDGE = { -9340, -2271 } -- Lakeshire's, high over the ground under it
 
 local function died() return NaviCharDB.died end
 
--- a line drawn on the bridge, and death on it
+local ROAD = { -9200, -2214 } -- the road from Lakeshire: one floor
+-- Stonewatch: a floor over the terrain that the walking map lacks, and a spot with floors one over another
+local KEEP, TOWER = { -9416, -3048 }, { -9396, -3074 }
+local OUTSIDE = { -9300, -2900 }
+
+-- walks along the trip's way, the line drawn under the feet, towards a spot at a height, stopping so many yards short
+-- of it, before the trip has arrived
+local function walkTo(x, y, z, short)
+	Trip.Start({ map = 0, x = x, y = y, z = z, label = "there" })
+	until_(20, function() return snap().path and #snap().path > 1 end, "a way there")
+	local px, py = client.player.x, client.player.y
+	for _, p in ipairs(snap().path) do
+		while (p.x - px) ^ 2 + (p.y - py) ^ 2 > 1 and (x - px) ^ 2 + (y - py) ^ 2 > short ^ 2 do
+			local yaw = math.atan2(p.y - py, p.x - px)
+			px, py = px + math.cos(yaw) * 0.5, py + math.sin(yaw) * 0.5
+			h.place(px, py)
+			client.player.facing, client.camera.yaw, client.camera.pitch = yaw, yaw, 0.3
+			client.step(4)
+		end
+	end
+	run(1)
+	assert(Navi.Line.fedAt and Navi.Line.fedAt > GetTime() - 0.5, "no line under the feet")
+end
+
+-- walked onto the bridge from the road
 local function dieOnBridge()
 	start()
-	h.place(BRIDGE[1], BRIDGE[2])
-	trip(at(124, -2400))
-	look(snap().path[#snap().path].x, snap().path[#snap().path].y)
-	until_(20, function() return quads() > 0 and Navi.Line.feet end, "a line on the bridge")
-	run(1)
+	h.place(ROAD[1], ROAD[2])
+	walkTo(BRIDGE[1], BRIDGE[2], 71.6, 12)
+	local under = Navi.Terrain.Height(0, client.player.x, client.player.y)
+	assert(Navi.Line.feet > under + 8, "not on the bridge: " .. Navi.Line.feet)
 end
 
 case("died on a bridge with a line drawn: its height is kept, through a reload, and gone when alive", function()
 	dieOnBridge()
 	local feet = Navi.Line.feet
-	assert(feet > Navi.Terrain.Height(0, BRIDGE[1], BRIDGE[2]) + 8, "not on the bridge: " .. feet)
 	client.die()
 	run(1.5)
 	assert(died() and math.abs(died().z - feet) < 1, "kept " .. tostring(died() and died().z) .. " of " .. feet)
@@ -932,6 +954,89 @@ case("died with nothing to tell the floor by, or off the ground: no height is ke
 		client.falling, client.swimming = false, false
 		is(h.errors()[1], nil, how .. ":")
 	end
+end)
+
+case("upstairs, walked to from outside: the height is kept, and the ghost's line drawn by it", function()
+	start()
+	h.place(OUTSIDE[1], OUTSIDE[2])
+	walkTo(TOWER[1], TOWER[2], 158, 10)
+	local x, y, feet = client.player.x, client.player.y, Navi.Line.feet
+	assert(feet > Navi.Terrain.Height(0, x, y) + 8, "not upstairs: " .. feet)
+	client.die()
+	run(1.5)
+	assert(died() and math.abs(died().z - feet) < 1, "kept " .. tostring(died() and died().z))
+	client.release(OUTSIDE[1], OUTSIDE[2])
+	look(x, y)
+	led()
+	run(3)
+	is(NaviDB.corpse.why.from, 1, "from the death:")
+	assert(math.abs(NaviDB.corpse.why.z - feet) < 1, "drawn by " .. NaviDB.corpse.why.z)
+	assert(quads() > 0, "no line")
+	clean()
+end)
+
+case("a line begun where floors lie one over another: which is yours is a guess, and no height is kept", function()
+	for _, spot in ipairs({ KEEP, TOWER, BRIDGE }) do
+		start()
+		h.place(spot[1], spot[2])
+		trip(at(124, -2400))
+		look(snap().path[#snap().path].x, snap().path[#snap().path].y)
+		until_(20, function() return quads() > 0 and Navi.Line.feet end, "a line")
+		run(2)
+		client.die()
+		run(1.5)
+		is(died(), nil, spot[1] .. " " .. spot[2] .. ":")
+		clean()
+	end
+end)
+
+-- what may have put you on another floor than the line has: a height again only after a spot with one floor
+local BREAKS = {
+	["a loading screen"] = function() client.fire("PLAYER_ENTERING_WORLD") end,
+	["a fall"] = function() client.falling = true run(1.5) client.falling = false end,
+	["swimming"] = function() client.swimming = true run(0.3) client.swimming = false end,
+	["a jump of place"] = function()
+		local x, y = client.player.x, client.player.y
+		h.place(x + 30, y)
+		run(0.1)
+		h.place(x, y)
+	end,
+	["a new trip"] = function() Trip.Start({ map = 0, x = ROAD[1], y = ROAD[2], label = "back" }) end,
+}
+case("on the bridge after a loading screen, a fall, a swim, a jump of place or a new trip: no height", function()
+	for name, happen in pairs(BREAKS) do
+		dieOnBridge()
+		client.die()
+		assert(died(), name .. ": none even before it")
+		client.revive()
+		run(0.5)
+		happen()
+		run(4)
+		assert(Navi.Line.fedAt > GetTime() - 0.5, name .. ": no line")
+		client.die()
+		run(1.5)
+		is(died(), nil, name .. ":")
+		clean()
+	end
+end)
+
+case("a hop on the bridge is no fall: the height is kept", function()
+	dieOnBridge()
+	client.falling = true
+	run(0.7)
+	client.falling = false
+	run(4)
+	client.die()
+	run(1.5)
+	assert(died(), "lost by a hop")
+end)
+
+case("moved by the game as you die: the height the line was drawn from is not of this place", function()
+	dieOnBridge()
+	h.place(client.player.x + 40, client.player.y)
+	client.die()
+	run(1.5)
+	is(died(), nil)
 end)
 
 case("a height kept from somewhere else than where the game says the body is, is not used", function()
