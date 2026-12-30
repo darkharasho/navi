@@ -46,22 +46,26 @@ local entry = dofile("tests/questieentry.lua")
 
 local data -- loaded once; the pretend client's globals it needs stay as they were given
 
-local function start(id, title, ready, from)
-	h.start({ quests = {}, places = {} })
-	data = data or load(GAME .. "QuestieDB/")
-	local quest, count = entry(data, id)
-	local log = { id = id, title = title, level = data.Quest.questLevel(id), ready = ready, objectives = {} }
-	for i = 1, count do log.objectives[i] = { text = "Objective " .. i, have = 0, need = 6 } end
-	h.client.quests[1], h.client.watches = log, { id }
-	local modules = h.questie.modules
-	modules.ActiveQuests = { GetAll = function() return { [id] = { questId = id, quest = quest } } end }
-	modules.QuestieDB = {
-		QueryNPCSingle = function(npc, field) return data.Npc[field](npc) end,
-		QueryObjectSingle = function(object, field) return data.Object[field](object) end,
-	}
-	modules.ZoneDB = zoneData()
-	h.client.level, h.client.class = 17, "DRUID"
-	h.place(from[2], from[3], from[1])
+-- `saved`: the files a session before left; `before`: run as the last thing before logging in
+local function start(id, title, ready, from, saved, before)
+	local function set()
+		data = data or load(GAME .. "QuestieDB/")
+		local quest, count = entry(data, id)
+		local log = { id = id, title = title, level = data.Quest.questLevel(id), ready = ready, objectives = {} }
+		for i = 1, count do log.objectives[i] = { text = "Objective " .. i, have = 0, need = 6 } end
+		h.client.quests[1], h.client.watches = log, { id }
+		local modules = h.questie.modules
+		modules.ActiveQuests = { GetAll = function() return { [id] = { questId = id, quest = quest } } end }
+		modules.QuestieDB = {
+			QueryNPCSingle = function(npc, field) return data.Npc[field](npc) end,
+			QueryObjectSingle = function(object, field) return data.Object[field](object) end,
+		}
+		modules.ZoneDB = zoneData()
+		h.client.level, h.client.class = 17, "DRUID"
+		h.place(from[2], from[3], from[1])
+		if before then before() end
+	end
+	h.start({ quests = {}, places = {}, saved = saved, before = set })
 end
 
 -- where the trip goes, in its zone's percentages
@@ -651,6 +655,61 @@ case("Skull Rock: the spots just outside the cave are left out, a camp farther o
 	assert(started[1], "no trip")
 	assert((started[1].x - camp.x) ^ 2 + (started[1].y - camp.y) ^ 2 <= 80 ^ 2, "led away from the camp")
 	is(#started, 1, "trips:")
+end)
+
+-- logs out, and takes the heights out of the trip as 0.1.0 and 0.1.1 saved it: they knew of none
+local function flatDisk()
+	local disk = h.disk()
+	local function strip(t)
+		if type(t) ~= "table" then return end
+		if t.x and t.y then t.z = nil end
+		for _, v in pairs(t) do strip(v) end
+	end
+	assert(disk.NaviCharDB.quest.x and disk.NaviEngineCharDB.journey, "no trip saved")
+	strip(disk.NaviEngineCharDB.journey)
+	return disk
+end
+
+-- logs back in; returns the trips made since, the one brought back not among them
+local function back(id, title, from, disk)
+	local made = {}
+	start(id, title, false, from, disk, function()
+		local Trip = h.client.ns.Trip
+		local real = Trip.Start
+		Trip.Start = function(point)
+			made[#made + 1] = point
+			return real(point)
+		end
+	end)
+	return made
+end
+
+case("a trip to the hill saved by the version before: led by the mouth from the login on", function()
+	-- on the road from Lakeshire, and already on the hill over the cave
+	for _, from in ipairs({ { 0, -9200, -2214 }, { 0, HILL[2][1], HILL[2][2] } }) do
+		bounty()
+		follow()
+		run(4)
+		local made = back(128, "Blackrock Bounty", from, flatDisk())
+		run(10)
+		local goal = assert(h.Trip.Goal(), "no trip")
+		assert(goal.z, "still led to the hill over the spot")
+		assert(h.Trip.Active(), "no line")
+		assert(byMouth(assert(h.Trip.Snapshot().path, "no line")), "the line does not go by the mouth")
+		run(30)
+		is(#made, 1, "trips made:")
+	end
+end)
+
+case("a surface trip brought back by a login is left alone", function()
+	start(1141, "The Family and the Fishing Pole", false, AUBERDINE)
+	follow()
+	run(4)
+	local disk = flatDisk()
+	local made = back(1141, "The Family and the Fishing Pole", AUBERDINE, disk)
+	run(30)
+	assert(h.Trip.Active() and not h.Trip.Goal().z, "no trip")
+	is(#made, 0, "trips made:")
 end)
 
 case("logged in inside the cave by the spot, its floor unknown: no line out to the mouth and back", function()

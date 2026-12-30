@@ -84,6 +84,7 @@ local function Adopt()
 	local goal = Trip.Goal()
 	if goal and saved and saved.x and goal.map == saved.map and goal.x == saved.x and goal.y == saved.y then
 		mine, saved = goal, nil
+		goal.brought = true -- from before the reload, not made since
 	end
 end
 
@@ -402,12 +403,19 @@ local function Drive()
 		or current.places[1]
 	-- a trip on its way to this objective is left alone, unless its end is no longer one of the places or another is
 	-- much nearer
+	local flat -- one brought back from a version that knew no caves: to the hill over its spot
 	if mine and Trip.Active() and current.aimed then
+		if mine.brought and not mine.z then
+			local place, at = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
+			flat = at == 0 and place.z
+		end
 		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
-		if off and off <= REAIM and not (d and walking - d > REAIM) then return Save() end
+		if not flat and off and off <= REAIM and not (d and walking - d > REAIM) then return Save() end
 	end
-	if mine and Trip.Active() and current.aimed and Sources.Key(mine) == Sources.Key(to) then return Save() end
+	if not flat and mine and Trip.Active() and current.aimed and Sources.Key(mine) == Sources.Key(to) then return Save() end
+	-- ended first, so that the engine is told where you are as before any new trip
+	if flat and not InCombatLockdown() then Abandon() end
 	-- planning waits out combat, so nothing new is begun in it
 	if not InCombatLockdown() and Grounded(current, to, map, x, y) then Go(to) end
 	Save()
