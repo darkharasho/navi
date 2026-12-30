@@ -11,6 +11,7 @@ local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
 local STOREY, LEFT = 10, 25 -- yards in height from a spot in a cave where it is reached, and beyond which it is left
 local READ, STEPPED = 2, 6 -- seconds a line waits for the walking map where you stand; yards after which it is asked again
 local OVER = 150 -- yards from a spot in a cave within which you may be on the hill over it
+local SAME = 1 -- yards: a place read back from disk is not to the last digit where it was
 local ABOVE = 4 -- levels over the player's that a quest may be and still be picked
 local TICK, AGAIN, MOVED = 1, 10, 10 -- seconds between looks; and between new searches while moved this many yards
 local DEBOUNCE, SETTLE, QUESTIE_WAIT = 0.5, 3, 15
@@ -407,7 +408,7 @@ local function Drive()
 	if mine and Trip.Active() and current.aimed then
 		if mine.brought and not mine.z then
 			local place, at = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
-			flat = at == 0 and place.z
+			flat = at and at < SAME and place.z
 		end
 		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
