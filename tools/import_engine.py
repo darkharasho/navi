@@ -256,7 +256,9 @@ local function HoldLine(planned)
 \t\t\t\tif new[at - 1].jump then
 \t\t\t\t\treturn
 \t\t\t\tend
-\t\t\t\tline[#line + 1] = p
+\t\t\t\tif p.x ~= new[at].x or p.y ~= new[at].y then
+\t\t\t\t\tline[#line + 1] = p
+\t\t\t\tend
 \t\t\t\tfor j = at, #new do
 \t\t\t\t\tline[#line + 1] = new[j]
 \t\t\t\tend
