@@ -1283,7 +1283,7 @@ local function Mended(st, line, known, about, careful)
 					if not asked then
 						way = Way(st, { map = st.map, x = ax, y = ay, z = a[2] }, { map = st.map, x = bx, y = by, z = b[2] },
 							lowX - room, highX + room, lowY - room, highY + room, known, line, ai, bi,
-							about and min(AGAIN, MANY[n]) or MANY[n], group.near, bare)
+							(about or bare) and min(AGAIN, MANY[n]) or MANY[n], group.near, bare)
 						if way then
 							way = Eased(st, Pulled(st, Middled(st, way, 1, 6, bare) or way, bare), nil, bare)
 							weight = Weigh((Climb.Check(st, way)), bare)
@@ -1304,9 +1304,10 @@ local function Mended(st, line, known, about, careful)
 					end
 				end
 			end
-			-- one round walls that does not lead there is no better, however few walls it meets (Climb.Short)
+			-- near the end one round walls that does not lead there is no better, however few walls it meets: the line would be
+			-- cut there (Climb.Short)
 			local steps, astray = 0, false
-			if best and group.near then steps, astray = Lost(st, best[1]) end
+			if best and group.near and group.to > along[#line] - SHORT then steps, astray = Lost(st, best[1]) end
 			if best and best[4] < group.weight * 0.7 and steps == 0 and not astray then
 				local way, from, to, new = Untoothed(st, best[1], bare), best[2], best[3], {}
 				for i = 1, #line do
