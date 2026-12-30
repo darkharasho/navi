@@ -509,6 +509,41 @@ function Engine.StandOn(stop, tries)
 	end
 end
 
+-- Portals, the ways out of the tram and teleports set you down at one spot each, whose height is known where the walking
+-- map has several floors: a hall and its roof, a city and the mountain over it.
+local SET_DOWN = 10 -- yards around that spot
+local function Arrive(tries)
+	local map, x, y = Engine.Position()
+	if not map then
+		if tries > 0 then C_Timer.After(0.1, function() Arrive(tries - 1) end) end
+		return
+	end
+	if map == TRAM then return end -- one floor, and no walking map to tell it by
+	local best, nearest
+	for _, list in ipairs({ ns.Portals, ns.Teleports }) do
+		for _, way in ipairs(list) do
+			local to = way.to
+			if to and to.map == map and to.z then
+				local d = (to.x - x) ^ 2 + (to.y - y) ^ 2
+				if d <= (nearest or SET_DOWN ^ 2) then best, nearest = to, d end
+			end
+		end
+	end
+	if not best then return end
+	Engine.StandOn(best)
+	-- the plan was made for the other side, and would stand for up to 5 s more
+	Engine.Restart()
+end
+local loads = CreateFrame("Frame")
+loads:RegisterEvent("PLAYER_ENTERING_WORLD")
+local loggedIn
+loads:SetScript("OnEvent", function()
+	-- The first one is the login's or the reload's, which keeps the floor saved at the logout. The engine forgets the
+	-- floor at the others, maybe after this.
+	if loggedIn then C_Timer.After(0, function() Arrive(20) end) end
+	loggedIn = true
+end)
+
 function Engine.KnowsFlights()
 	return next(ns.KnownTaxiNodes()) ~= nil
 end

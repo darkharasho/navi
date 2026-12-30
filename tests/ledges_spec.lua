@@ -1,6 +1,7 @@
 -- Stepping off a ledge is a fall and no glide: the line is not taken away, and once down it is on the ground stepped
 -- down to, not on the storey above. Navi whole, off real ledges 3 to 22 yd high. These are the steps of 112 taken at
--- random that came out right before gliding was looked for at all. Run with: luajit tests/ledges_spec.lua
+-- random that came out right before gliding was looked for at all; one goes over its edge at a slightly other angle
+-- than taken, since the way back from it led into the rock at the city's edge. Run with: luajit tests/ledges_spec.lua
 local abs = math.abs
 local fall = dofile("tests/ledges.lua")
 
@@ -11,7 +12,7 @@ local LEDGES = {
 		{ -8784.04, 750.46, 97.86, 0.129, 0.992 }, { -8921.35, 554.05, 94.2, -0.497, 0.868 } },
 	{ name = "the Old Town", map = 0,
 		{ -8773.87, 420.43, 103.9, -0.597, 0.802 }, { -8701.11, 476.95, 99.7, 0.872, -0.49 }, { -8776.93, 418.62, 103.95, -0.823, 0.568 },
-		{ -8688.68, 328.11, 98.2, -0.607, 0.795 }, { -8779.19, 415.41, 103.9, -0.433, 0.901 } },
+		{ -8688.68, 328.11, 98.2, -0.5, 0.866 }, { -8779.19, 415.41, 103.9, -0.433, 0.901 } },
 	{ name = "Stormwind Harbor", map = 0,
 		{ -8601.14, 1178.33, 22.1, 0.511, 0.859 }, { -8619.27, 1195.6, 18.65, 0.219, 0.976 }, { -8510.62, 1192.2, 17.2, 0.939, 0.345 },
 		{ -8597.44, 1180.31, 25.2, 0.922, 0.387 }, { -8506.21, 1156.13, 22.36, 0.496, -0.868 }, { -8533.6, 1155.08, 22.5, 0.963, -0.271 } },

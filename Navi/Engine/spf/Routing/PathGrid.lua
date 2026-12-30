@@ -223,6 +223,7 @@ local function State(map)
 			moves = {}, -- [k][lc + 1] = outgoing mask in format 4, open moves and step flags in older formats
 			z = {}, -- [k][node + 1] = height of a walkable node
 			ceiling = {},
+			buried = {}, -- [k] = true where a city's ground was taken out of the grid (Buried.lua)
 			terrain = {}, -- [k][cell + 1] = the cell's ground layer, or false when it has floors over no terrain
 			at = {}, -- [k][node + 1] = a floor's local cell; [k][-(lc + 1)] = the cell's first floor node
 			links = {}, -- [k][node + 1] = { link, ... } steps besides the base grid's
@@ -288,7 +289,7 @@ local function surface(st, k, lc, layer, h, values, heights, floors)
 	local first = at[-(lc + 1)]
 	if layer > 0 then
 		local node = first and first + layer - 1
-		return node and at[node + 1] == lc and node or nil
+		return node and at[node + 1] == lc and val[node + 1] ~= 0 and node or nil
 	end
 	local z = heights or st.z[k]
 	local best, gap
@@ -297,7 +298,7 @@ local function surface(st, k, lc, layer, h, values, heights, floors)
 	end
 	local node = first
 	while node and at[node + 1] == lc do
-		if not gap or abs(z[node + 1] - h) < gap then
+		if val[node + 1] ~= 0 and (not gap or abs(z[node + 1] - h) < gap) then
 			best, gap = node, abs(z[node + 1] - h)
 		end
 		node = node + 1
@@ -1126,6 +1127,9 @@ local function grid(st, k)
 		if not val then
 			return false
 		end
+		if ns.Buried then
+			st.buried[k] = ns.Buried(st.map, k, val)
+		end
 		trim(st, size)
 		st.val[k], st.moves[k], st.z[k], st.at[k], st.links[k] = val, m, z, at, links
 		st.linksIn[k] = back
@@ -1917,7 +1921,15 @@ local function standing(st, k, lc, h, x, y)
 		return nil
 	end
 	if h == nil then
-		return val[lc + 1] ~= 0 and lc or nil, 0
+		local node = val[lc + 1] ~= 0 and lc or nil
+		if not node and st.buried[k] then -- the street over it is a floor
+			local at = st.at[k]
+			node = at[-(lc + 1)]
+			while node and val[node + 1] == 0 do
+				node = at[node + 2] == lc and node + 1 or nil
+			end
+		end
+		return node, 0
 	end
 	local stands = x and st.links[k].stands
 	if stands then
@@ -1931,7 +1943,7 @@ local function standing(st, k, lc, h, x, y)
 			walled = walled or off
 			local gap = abs(z[node + 1] - h)
 			local cost = sqrt((sx - px) ^ 2 + (sy - py) ^ 2) * st.cs + 2 * gap
-			if not bestCost or cost < bestCost then
+			if val[node + 1] ~= 0 and (not bestCost or cost < bestCost) then
 				best, bestGap, bestCost = node, gap, cost
 			end
 			node = node == lc and at[-(lc + 1)] or node + 1

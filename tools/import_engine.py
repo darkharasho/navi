@@ -375,7 +375,67 @@ local RIDDEN_MOST = 4000
 \t\t\tend
 """),
     ),
+    # Buried.lua takes the ground under a city out of a grid by its value, which floors had not to be asked for before.
+    "Routing/Floor.lua": (
+        ("""\twhile node and at[node + 1] == lc do
+\t\tout[#out + 1] = { k = k, node = node, z = z[node + 1], gx = gx, gy = gy }
+""", """\twhile node and at[node + 1] == lc do
+\t\tif val[node + 1] ~= 0 then
+\t\t\tout[#out + 1] = { k = k, node = node, z = z[node + 1], gx = gx, gy = gy }
+\t\tend
+"""),
+    ),
     "Routing/PathGrid.lua": (
+        ("""\t\treturn node and at[node + 1] == lc and node or nil
+""", """\t\treturn node and at[node + 1] == lc and val[node + 1] ~= 0 and node or nil
+"""),
+        ("""\t\tif not gap or abs(z[node + 1] - h) < gap then
+""", """\t\tif val[node + 1] ~= 0 and (not gap or abs(z[node + 1] - h) < gap) then
+"""),
+        ("""\t\tif not val then
+\t\t\treturn false
+\t\tend
+\t\ttrim(st, size)
+""", """\t\tif not val then
+\t\t\treturn false
+\t\tend
+\t\tif ns.Buried then
+\t\t\tst.buried[k] = ns.Buried(st.map, k, val)
+\t\tend
+\t\ttrim(st, size)
+"""),
+        ("""\t\t\tceiling = {},
+\t\t\tterrain = {},""", """\t\t\tceiling = {},
+\t\t\tburied = {}, -- [k] = true where a city's ground was taken out of the grid (Buried.lua)
+\t\t\tterrain = {},"""),
+        ("""\tif h == nil then
+\t\treturn val[lc + 1] ~= 0 and lc or nil, 0
+\tend
+""", """\tif h == nil then
+\t\tlocal node = val[lc + 1] ~= 0 and lc or nil
+\t\tif not node and st.buried[k] then -- the street over it is a floor
+\t\t\tlocal at = st.at[k]
+\t\t\tnode = at[-(lc + 1)]
+\t\t\twhile node and val[node + 1] == 0 do
+\t\t\t\tnode = at[node + 2] == lc and node + 1 or nil
+\t\t\tend
+\t\tend
+\t\treturn node, 0
+\tend
+"""),
+        ("""\t\twhile node do
+\t\t\tlocal sx, sy, off = spot(st, k, node)
+\t\t\twalled = walled or off
+\t\t\tlocal gap = abs(z[node + 1] - h)
+\t\t\tlocal cost = sqrt((sx - px) ^ 2 + (sy - py) ^ 2) * st.cs + 2 * gap
+\t\t\tif not bestCost or cost < bestCost then
+""", """\t\twhile node do
+\t\t\tlocal sx, sy, off = spot(st, k, node)
+\t\t\twalled = walled or off
+\t\t\tlocal gap = abs(z[node + 1] - h)
+\t\t\tlocal cost = sqrt((sx - px) ^ 2 + (sy - py) ^ 2) * st.cs + 2 * gap
+\t\t\tif val[node + 1] ~= 0 and (not bestCost or cost < bestCost) then
+"""),
         # With roads preferred a pull is held near the road rather than to the walk's share of painted cells, which
         # refuses almost every straight line along a stair-stepped road and leaves the walk weaving from cell to cell.
         ("""\tlocal function clear(a, b)
@@ -625,6 +685,19 @@ local function roadEdges(st, id, strong)
 """),
     ),
     "Routing/Path.lua": (
+        ("""\t\t\t\t\t\twhile n and at[n + 1] == c do
+\t\t\t\t\t\t\tcandidates[#candidates + 1] = { n = n, r = r, wet = val[n + 1] == 2 }
+""", """\t\t\t\t\t\twhile n and at[n + 1] == c do
+\t\t\t\t\t\t\tif val[n + 1] ~= 0 then
+\t\t\t\t\t\t\t\tcandidates[#candidates + 1] = { n = n, r = r, wet = val[n + 1] == 2 }
+\t\t\t\t\t\t\tend
+"""),
+        ("""\t\t-- Every edge adds a nonnegative cost. This also rejects most back edges before testing their terrain.
+\t\tif previous and previous <= gu then
+""", """\t\t-- Every edge adds a nonnegative cost. This also rejects most back edges before testing their terrain.
+\t\t-- What has no value is buried ground.
+\t\tif previous and previous <= gu or val[i] == 0 then
+"""),
         # A drop costs only its yards, so a walk jumps off a bridge to save a few steps. A high one costs FALL_PRICE more,
         # inside a cluster here and between entrances in run.
         ("""local RETRIES = 8 -- other cells""", """-- A drop of 8 yd or more (heights are in steps of 2) costs FALL_PRICE yards more than it is long, on whatever ground.

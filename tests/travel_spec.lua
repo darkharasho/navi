@@ -927,6 +927,58 @@ case("inside the Deeprun Tram: told to take the tram, then to leave, never to fo
 	neverSaid("follow the map")
 end)
 
+-- Stormwind is built over ground at 60 and its tram's hall has a roof; over Ironforge's there is a mountain
+case("the whole tram ride, both ways: out at the other end on the right floor, the line with it", function()
+	for _, ride in ipairs({
+		{ from = { 0, -8440, 440 }, to = { 0, -4900, -960 }, city = "Ironforge", height = 501.9, low = 480, high = 530 },
+		{ from = { 0, -4880, -1290 }, to = { 0, -8817.30, 701.87 }, city = "Stormwind", height = 91.8, low = 80, high = 120 },
+	}) do
+		start()
+		begin(ride.from, ride.to)
+		routed()
+		assert(modes():find("tram"), "no tram: " .. modes())
+		until_(60, function() return snap().path ~= nil end, "a line")
+		walkPath()
+		said("waiting: Go into the Deeprun Tram")
+		local passage = legNow()
+		client.instance, client.instanceID = true, 369
+		place(369, passage.to.x, passage.to.y)
+		client.fire("PLAYER_ENTERING_WORLD")
+		run(5)
+		local platform
+		for _, l in ipairs(Engine.Plan().legs) do
+			if l.mode == "tram" then platform = l.from end
+		end
+		place(369, platform.x, platform.y)
+		until_(60, function()
+			return snap().text == "Take the tram to " .. ride.city and legNow() and legNow().mode == "tram"
+		end, "the tram")
+		local carry, leg = board()
+		carry()
+		place(leg.to.map, leg.to.x, leg.to.y)
+		until_(30, function() return snap().text == "Go through to " .. ride.city end, "the way out")
+		local out
+		for _, way in ipairs(ns.Portals) do
+			if way.name == "Passage to " .. ride.city then out = way.to end
+		end
+		client.instance, client.instanceID = false, 0
+		place(0, out.x, out.y)
+		client.fire("PLAYER_ENTERING_WORLD")
+		local seen
+		for _ = 1, 60 * 10 do
+			client.step(1)
+			local floor, feet = Engine.Feet(0, out.x, out.y), snap().path and Navi.Line.feet
+			assert(not floor or math.abs(floor - ride.height) <= 4, ("%s: the floor is taken for %s"):format(ride.city, tostring(floor)))
+			assert(not feet or math.abs(feet - ride.height) <= 4, ("%s: the feet are at %s"):format(ride.city, tostring(feet)))
+			seen = seen or floor and feet
+		end
+		assert(seen, ride.city .. ": no line, or the floor never known")
+		for _, p in ipairs(snap().path) do
+			assert(p.z >= ride.low and p.z <= ride.high, ("%s: the line is at %.1f"):format(ride.city, p.z))
+		end
+	end
+end)
+
 ---------------------------------------------------------------- at the stop
 -- Stormwind Harbor: where the boat to Auberdine is taken, and spots on its deck as offsets from one of them
 local HARBOR, DECK = { -8656.7, 1333.3 }, { -8646.8, 1344.1 }

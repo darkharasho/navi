@@ -81,6 +81,7 @@ Terrain.lua
 Floors.lua
 Ashore.lua
 Climb.lua
+Buried.lua
 Jumps.lua
 Line.lua
 Marker.lua
