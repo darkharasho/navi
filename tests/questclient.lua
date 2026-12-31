@@ -4,6 +4,9 @@ local h = {}
 
 local failures = {}
 function h.case(name, fn)
+	-- NAVI_CASES picks cases by a pattern of their names, and with a ! before it leaves those out
+	local wanted = os.getenv("NAVI_CASES")
+	if wanted and (name:find((wanted:gsub("^!", ""))) ~= nil) == (wanted:sub(1, 1) == "!") then return end
 	local ok, problem = pcall(fn)
 	if not ok then
 		failures[#failures + 1] = name

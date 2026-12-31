@@ -341,6 +341,11 @@ end
 -- reached on its own storey only. Where the storey is not known, being under a roof has to do, as it does for the
 -- engine's own arrival.
 local function There(near, d, map, x, y)
+	-- Past where a cave's map ends nothing says which storey you are on but having come that way, or a roof. The way
+	-- back to where it ends would start on the hill overhead.
+	if near.cave and Navi.Unmapped.Past(near.cave, map, x, y) and (current.there or not Outdoors()) then
+		return true, current.stood
+	end
 	local reach = current.there and (current.places[AREA] and not near.z and ABOUT or AWAY) or NEAR
 	if d > reach then
 		-- among spots in a cave only by those in the open, and by all of them where its storey is the player's
@@ -459,7 +464,7 @@ local function Drive()
 	if mine and Trip.Active() and current.aimed then
 		if mine.brought and not mine.z then
 			local place, at = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
-			flat = at and at < SAME and place.z
+			flat = at and at < (place.cave and REAIM or SAME) and place.z
 		end
 		local _, off = Sources.Nearest(current.places, mine.map, mine.x, mine.y)
 		local walking = mine.map == map and math.sqrt((mine.x - x) ^ 2 + (mine.y - y) ^ 2) or math.huge
@@ -577,7 +582,7 @@ local function Settle(goal, pause, map, x, y)
 	if not (goal and goal.groups) then return end
 	local near = Aim(goal.places, Failures(goal.quest, goal), map, x, y)
 	-- nor where it may be one just outside a cave, which is then not gone to at all
-	goal.later = near and Caves.Open(near) and not Caves.MayDrop(near, goal.groups, pause) or nil
+	goal.later = near and not near.z and Caves.Open(near) and not Caves.MayDrop(near, goal.groups, pause) or nil
 	if not goal.later then
 		Caves.Settle(goal.groups, pause, true)
 		goal.places = Caves.Held(goal.places, goal.groups, pause)

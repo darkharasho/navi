@@ -258,17 +258,20 @@ local function World(uiMap, x, y)
 	return f.map, f.x + f.ax * x + f.bx * y, f.y + f.ay * x + f.by * y
 end
 
--- a spot as Questie writes it: an area and percentages of its map
-local function Spot(places, zones, area, x, y, name, apart)
+-- a spot as Questie writes it, an area and percentages of its map, as a place in the world
+local function Placed(zones, area, x, y, name)
 	if type(x) ~= "number" or type(y) ~= "number" or x < 0 or y < 0 then return end
 	local ok, uiMap = pcall(zones.GetUiMapIdByAreaId, zones, area)
 	if not (ok and type(uiMap) == "number" and uiMap > 0) then return end
 	local map, wx, wy = World(uiMap, x / 100, y / 100)
 	if not map then return end
-	local place = { map = map, x = wx, y = wy, name = name }
+	return { map = map, x = wx, y = wy, name = name }
+end
+
+local function Add(places, place)
+	local map = place.map
 	places[#places + 1] = place
-	if apart then apart[#apart + 1] = place end
-	local cx, cy = math.floor(wx / CELL), math.floor(wy / CELL)
+	local cx, cy = math.floor(place.x / CELL), math.floor(place.y / CELL)
 	local key = map .. ":" .. cx .. ":" .. cy
 	local cell = places.index[key]
 	if not cell then
@@ -276,6 +279,14 @@ local function Spot(places, zones, area, x, y, name, apart)
 		places.index[key], places.cells[#places.cells + 1] = cell, cell
 	end
 	cell[#cell + 1] = place
+end
+
+-- where the map of a cave ends, once for all that is past it
+local function AddWayIn(places, cave, name)
+	places.ways = places.ways or {}
+	if places.ways[cave] then return end
+	places.ways[cave] = true
+	Add(places, { map = cave.map, x = cave.x, y = cave.y, z = cave.z, name = name, cave = cave })
 end
 
 local function Within(list, map, x, y, skip, open, best, least)
@@ -355,8 +366,7 @@ local function Convert(goal, zones, pause)
 	local places, seen = { cells = {}, index = {} }, 0
 	local groups = {}
 	for _, source in ipairs(goal.sources) do
-		local apart = {} -- this monster's or object's own places
-		groups[#groups + 1] = apart
+		local own = {} -- this monster's or object's own places
 		for area, spawns in pairs(source.spawns) do
 			if type(spawns) ~= "table" then
 				Surprise("Spawns of area " .. tostring(area) .. " is " .. type(spawns))
@@ -368,15 +378,28 @@ local function Convert(goal, zones, pause)
 						-- inside a dungeon: the way in
 						local ok, ways = pcall(zones.GetDungeonLocation, zones, area)
 						for _, way in pairs(ok and type(ways) == "table" and ways or {}) do
-							if type(way) == "table" then Spot(places, zones, way[1], way[2], way[3], source.name) end
+							local door = type(way) == "table" and Placed(zones, way[1], way[2], way[3], source.name)
+							local cave = door and Navi.Unmapped.Door(door.map, door.x, door.y)
+							if cave then AddWayIn(places, cave, source.name) elseif door then Add(places, door) end
 						end
 					else
-						Spot(places, zones, area, spawn[1], spawn[2], source.name, apart)
+						own[#own + 1] = Placed(zones, area, spawn[1], spawn[2], source.name)
 					end
 					seen = seen + 1
 					if seen % CHUNK == 0 then pause() end
 				end
 			end
+		end
+		local cave, apart = Navi.Unmapped.WayIn(own, pause), {}
+		groups[#groups + 1] = apart
+		for i, place in ipairs(own) do
+			if cave and Navi.Unmapped.Past(cave, place.map, place.x, place.y) then
+				AddWayIn(places, cave, place.name)
+			else
+				Add(places, place)
+				apart[#apart + 1] = place
+			end
+			if i % CHUNK == 0 then pause() end
 		end
 	end
 	-- which of them are in a cave is found for the goal that is chosen (Navi.Caves.Settle)

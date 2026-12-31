@@ -95,6 +95,7 @@ Core.lua
 Corpse.lua
 Coords.lua
 Caves.lua
+Unmapped.lua
 QuestSources.lua
 Quests.lua
 Preview.lua
