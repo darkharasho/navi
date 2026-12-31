@@ -19,6 +19,8 @@ local CAVES = {
 	-- the Sunken Temple, outside the dungeon: the pool at the bottom of the way in
 	{ map = 0, x = -10404, y = -3836, z = -41, cave = { -10420, -10270, -4080, -3835 },
 		past = { -10400, -10270, -4080, -3838 } },
+	-- the back of the cave at the top of Jintha'Alor
+	{ map = 0, x = -738, y = -3779, z = 234, cave = { -775, -740, -3800, -3770 }, past = { -775, -740, -3800, -3770 } },
 }
 
 local Unmapped = {}
