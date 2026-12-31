@@ -1138,6 +1138,10 @@ case("past the map: the deep end of Shadow Hold and the tunnels of the Sunken Te
 	follow()
 	run(20)
 	toWayIn(-10404, -3836, -41)
+	deepQuest(4787, "The Ancient Egg", 50, { 0, -400, -3700 })
+	follow()
+	run(20)
+	toWayIn(-738, -3779, 234)
 end)
 
 case("past the map: what lives outside keeps its spots over such a cave", function()
@@ -1150,6 +1154,45 @@ case("past the map: what lives outside keeps its spots over such a cave", functi
 	end
 	assert(sources({ x, y }, { x + 9, y }), "one that lives in the cave is not led into it")
 	is(sources({ x, y }, { 3600, 900 }, { 3650, 900 }), nil)
+end)
+
+---------------------------------------------------------------- heights the spawn data has
+-- the place the quest leads to nearest x, y, after a look from close by
+local function ledTo(id, title, level, map, x, y)
+	deepQuest(id, title, level, { map, x + 60, y + 60 })
+	follow()
+	run(12)
+	return assert(h.Trip.Goal(), title .. ": no trip: " .. tostring(h.lastNote()))
+end
+
+case("recorded: one that stands alone in a cave is led to on its own floor", function()
+	for _, q in ipairs({
+		{ 202, "Colonel Kurzen", 40, 0, -11337, -966, 30 },
+		{ 206, "Mai'Zoth", 46, 0, -12343, -1156, 2 },
+	}) do
+		local goal = ledTo(unpack(q, 1, 6))
+		assert(goal.z, q[2] .. ": led to the hill")
+	end
+end)
+
+case("recorded: the floor of each spot, the hill where it is on the hill, and the lower or upper of two", function()
+	h.start({ quests = {}, places = {} })
+	h.Navi.Engine.LoadMaps()
+	local function settled(map, x, y)
+		local place = { map = map, x = x, y = y }
+		local job = coroutine.create(function() h.Navi.Caves.Settle({ { place } }, function() end, true) end)
+		repeat assert(coroutine.resume(job)) until coroutine.status(job) == "dead"
+		return place.z
+	end
+	local function near(got, want, what)
+		assert(got and math.abs(got - want) <= 4, ("%s: %s, not %d"):format(what, tostring(got), want))
+	end
+	near(settled(0, -11337, -966), 30, "Colonel Kurzen")
+	near(settled(0, -12343, -1156), 2, "Mai'Zoth")
+	near(settled(0, -4766, -1187), 503, "Emrul Riknussun")
+	near(settled(0, -10573, -1499), 92, "Naraxis")
+	near(settled(0, -9788, 97), 28, "a miner on the upper of two floors")
+	is(settled(0, -9784, 85), nil, "a tunneler on the hill")
 end)
 
 h.finish()

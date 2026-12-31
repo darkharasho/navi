@@ -1,6 +1,7 @@
 -- Which quest spots are under the ground. Questie says where a spot is but not how high, and the walk to a point with no
--- height ends on whichever storey is cheapest to reach, so a spot in a cave is led to on the hill over it. A spot gets a
--- floor to be led to on evidence only, taken one monster or object at a time:
+-- height ends on whichever storey is cheapest to reach, so a spot in a cave is led to on the hill over it. For most spots
+-- with another floor over or under them the engine's data has the height they really have (ns.SpawnHeights, Navi.Heights). Any other gets
+-- a floor to be led to on evidence only, taken one monster or object at a time:
 --   it is surely below when a walkable floor lies deep under the terrain and nothing can be walked on at the top;
 --   with both, it is below when nearly all of the monster's spots about it lie over a floor too, as they do in a mine
 --   under a gentle hill, and the monster is one of the cave: a good part of all its spots lie over floors;
@@ -40,11 +41,54 @@ local function Deep(map, x, y)
 	end
 end
 
+local noted, taken = {}, {} -- the heights the data has: by map and whole yards; which clusters were taken in
+
+local function Spot(map, x, y) return (map * 1e5 + x + 5e4) * 1e5 + y + 5e4 end
+
+local function Take(map, list)
+	for i = 1, #list, 3 do noted[Spot(map, list[i], list[i + 1])] = list[i + 2] end
+end
+
+-- the height a spot is known to have; the walking maps must be loaded
+local function Height(place)
+	local map, grid = place.map, NaviPathData.ns.PathGrid
+	local st = grid.State(map)
+	if not st then return end
+	if not taken[map] then
+		taken[map] = {}
+		Take(map, Navi.Heights[map] or {})
+	end
+	local heights = NaviPathData.ns.SpawnHeights[map]
+	local x, y = math.floor(place.x + 0.5), math.floor(place.y + 0.5)
+	local best, least
+	for dx = -1, 1 do -- one either way for the rounding, which may also put it in the next cluster
+		for dy = -1, 1 do
+			local k = grid.locate(st, x + dx, y + dy)
+			if k and not taken[map][k] then
+				taken[map][k] = true
+				local list = {}
+				for v in (heights and heights[k + 1] or ""):gmatch("%S+") do list[#list + 1] = tonumber(v) end
+				Take(map, list)
+			end
+			local z = noted[Spot(map, x + dx, y + dy)]
+			local off = math.abs(x + dx - place.x) + math.abs(y + dy - place.y)
+			if z and (not least or off < least) then best, least = z, off end
+		end
+	end
+	return best
+end
+
 local function Ground(place)
 	local key = Navi.QuestSources.Key(place)
 	if grounds[key] == nil then
 		if not Terrain.Has(place.map) then return end
-		grounds[key] = Deep(place.map, place.x, place.y) or false
+		local ground = Deep(place.map, place.x, place.y)
+		if not ground then
+			local z = Height(place)
+			ground = z and Terrain.Height(place.map, place.x, place.y)
+			if ground and z > ground - DEEP then ground = nil end
+		end
+		grounds[key] = ground or false
 	end
 	return grounds[key] or nil
 end
@@ -154,11 +198,12 @@ local function Index(spots, pause)
 end
 
 -- the floor under a spot that nearly all the spots about it have too
-local function Shared(near, place, seen)
+local function Shared(near, place, seen, top)
 	local count, others = 0, {}
 	near(place, ABOUT, function(other)
 		count = count + 1
-		others[#others + 1] = looked[Navi.QuestSources.Key(other)] or nil
+		local key = Navi.QuestSources.Key(other)
+		others[#others + 1] = not top[key] and looked[key] or nil
 	end)
 	if count < FEW then return end
 	for _, floor in ipairs(seen) do
@@ -178,22 +223,30 @@ end
 -- the floors of one monster's or object's spots, by place key
 local function Judge(spots, pause)
 	local floors, below, open, waiting = {}, {}, {}, {}
+	local top = {} -- those known to be on the ground
 	local function Below(place, z)
 		floors[Navi.QuestSources.Key(place)] = z
 		below[#below + 1] = place
 	end
 	local over = 0
 	for _, place in ipairs(spots) do
-		local seen = looked[Navi.QuestSources.Key(place)]
-		if seen and seen[1] then over = over + 1 end
+		local key = Navi.QuestSources.Key(place)
+		local seen = looked[key]
+		local z = seen and Height(place)
+		if z and z > grounds[key] - DEEP then
+			top[key] = true
+		else
+			if z then Below(place, z) end
+			if seen and (z or seen[1]) then over = over + 1 end
+		end
 		pause()
 	end
 	local near = over >= LIVES * #spots and Index(spots, pause) -- none for a monster that roams the surface
 	for _, place in ipairs(spots) do
 		local key = Navi.QuestSources.Key(place)
 		local seen = looked[key]
-		if seen and seen[1] and not floors[key] then
-			local z = not seen.top and seen[1] or near and Shared(near, place, seen)
+		if seen and seen[1] and not floors[key] and not top[key] then
+			local z = not seen.top and seen[1] or near and Shared(near, place, seen, top)
 			if z then
 				Below(place, z)
 			else
@@ -221,7 +274,7 @@ local function Judge(spots, pause)
 end
 
 -- what was found out is kept only while quests are followed
-function Caves.Forget() judged, looked, grounds = {}, {}, {} end
+function Caves.Forget() judged, looked, grounds, noted, taken = {}, {}, {}, {}, {} end
 
 -- what was seen at a spot, for the specs and sweeps
 function Caves.Looked(key) return looked[key] end

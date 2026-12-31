@@ -94,6 +94,7 @@ Minimap.lua
 Core.lua
 Corpse.lua
 Coords.lua
+Heights.lua
 Caves.lua
 Unmapped.lua
 QuestSources.lua
