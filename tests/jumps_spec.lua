@@ -24,7 +24,7 @@ local function world(ground)
 	ns.Record = function(message) w.problem = message end
 	ns.Terrain = { Has = function() return true end, Blocked = function() return false end,
 		Height = function(_, x) return ground(x - X) + w.lift end }
-	for _, file in ipairs({ "Air", "Camera", "Extras", "Jumps", "Line" }) do client.load("Navi/" .. file .. ".lua") end
+	for _, file in ipairs({ "Air", "Camera", "Extras", "Jumps", "Sweep", "Line" }) do client.load("Navi/" .. file .. ".lua") end
 	local driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", function(_, dt) w.usable = w.ns.Camera.Update(dt) end)
 	local p = client.player

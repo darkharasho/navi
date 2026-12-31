@@ -8,6 +8,8 @@ local Sweep = {}
 Navi.Sweep = Sweep
 
 local STAIR = 0.8 -- yards one can step up at once
+local STEP = 1.2 -- yards the ground may rise or fall in half a yard along the line
+local BANK = 0.9 -- and along the softer line, which has the route to keep to instead
 local WALL = 2 -- how near a wall is (Walls.Near) where there can be one in the way
 
 ---------------------------------------------------------------- the softer line
@@ -21,9 +23,10 @@ local ONWARD = 0.55 -- of the yards averaged over, how many the route gets on: l
 local AHEAD = 16 -- samples ahead that have a say in a sample's width
 local SETTLED = 24 -- samples behind the last one tried that nothing changes any more
 local AT_ONCE = 45 -- samples ahead of the player that come before all else
-local FIRST, LATER = 90, 8 -- samples worked out in a frame: for those, and for the rest
 local TAPER = 8 -- samples over which it goes back to the route where it is not worked out yet
+local FIRST, LATER = AT_ONCE + TAPER + AHEAD + SETTLED, 8 -- samples worked out in a frame: so far past the player at once, and the rest
 
+Sweep.needs = 0 -- yards past the end of the line that its heights have to be known for all this
 local version = 0 -- of the widths: another makes the softer line anew
 
 local function Average(path, i, width)
@@ -44,8 +47,8 @@ local function Average(path, i, width)
 	return sx / all, sy / all
 end
 
--- whether a wall is between two spots half a yard apart, next to one: in small steps, or it may slip past a wall's end aslant
-local FINE = 4
+-- whether a wall is between two spots half a yard apart at most, next to one: in small steps, or it may slip past a wall's end aslant
+local FINE = 4 -- parts
 local function Blocked(map, x, y, h, x2, y2, h2)
 	local Between = Navi.Walls.Between
 	local dx, dy, dh = (x2 - x) / FINE, (y2 - y) / FINE, (h2 - h) / FINE
@@ -60,21 +63,29 @@ end
 local function Walk(map, x, y, h, x2, y2)
 	local Terrain, Walls = Navi.Terrain, Navi.Walls
 	local walls = Walls and Walls.Has(map)
-	local n = max(1, ceil(sqrt((x2 - x) ^ 2 + (y2 - y) ^ 2) / 0.5))
-	local dx, dy = (x2 - x) / n, (y2 - y) / n
+	local n = max(1, ceil(sqrt((x2 - x) ^ 2 + (y2 - y) ^ 2) / 0.25))
+	local dx, dy, before = (x2 - x) / n, (y2 - y) / n, h
 	for _ = 1, n do
 		local x1, y1 = x + dx, y + dy
 		local to = Terrain.Floor(map, x1, y1, h, STAIR)
-		if not to or abs(to - h) > STAIR then return end
+		if not to or abs(to - h) > STAIR or abs(to - before) > BANK then return end
 		if walls and (Walls.Near(map, x, y, h) >= WALL or Walls.Near(map, x1, y1, to) >= WALL)
 			and Blocked(map, x, y, h, x1, y1, to) then return end
-		x, y, h = x1, y1, to
+		x, y, h, before = x1, y1, to, h
 	end
 	return h
 end
 
 -- whether the floors under the path are known; elsewhere there is nothing to go by
 local function Floored(path) return path.ground and Navi.Terrain.Floor and true or false end
+
+-- The floor at a spot of the line's, or its own height where the ground may be a floor's that is missing from the data.
+local function Known(map, x, y, z)
+	local Floor = Navi.Terrain.Floor
+	if not Floor then return z end
+	local height, sure, own = Floor(map, x, y, z, STAIR)
+	return height and (sure or own) and height or z
+end
 
 -- the floor under the route at sample i
 local function Under(path, map, i)
@@ -101,7 +112,8 @@ local function Fits(path, map, i, x, y, width)
 		local by = Walls.Near(map, x, y, h)
 		if by >= WALL and by > Walls.Near(map, px, py, under) then return false end
 	end
-	return true, h - under
+	local _, sure, own = Navi.Terrain.Floor(map, x, y, h, 0.01)
+	return true, (sure or own) and h - under or 0
 end
 
 -- the widths next to one that was lowered follow it; the first sample changed
@@ -146,6 +158,18 @@ local function Put(path, soft, map, i)
 	return h ~= nil and abs(h - here - rise) <= STAIR
 end
 
+-- Whether there is nothing in the way, and no ledge, for a yard to either side of the softer line at sample i.
+local function Open(path, map, i)
+	local height = path.ground and path.ground[i]
+	if not (height and Floored(path)) then return false end
+	local Terrain, Walls = Navi.Terrain, Navi.Walls
+	local x, y, nx, ny = path.sx[i], path.sy[i], path.snx[i], path.sny[i]
+	height = height + path.rises[i]
+	if Walls and Walls.Has(map) and Walls.Near(map, x, y, height) > 0 then return false end
+	local left, right = Terrain.Floor(map, x + nx, y + ny, height, STAIR), Terrain.Floor(map, x - nx, y - ny, height, STAIR)
+	return left and right and abs(left - height) <= STAIR and abs(right - height) <= STAIR or false
+end
+
 -- Works more of it out, a little a frame. True once there is enough for the player's place at sample `segment`.
 function Sweep.Soften(path, map, segment)
 	local ground = path.ground
@@ -153,7 +177,7 @@ function Sweep.Soften(path, map, segment)
 	local start = ground and path.lo or max(stretch.start, segment - AHEAD)
 	if not start then return false end
 	if not soft or soft.version ~= version or soft.stretch ~= stretch or segment < soft.from or (ground and soft.from ~= path.lo) or segment > soft.tried + AT_ONCE then
-		if not path.sx then path.sx, path.sy, path.rises, path.snx, path.sny = {}, {}, {}, {}, {} end
+		if not path.sx then path.sx, path.sy, path.rises, path.snx, path.sny, path.open = {}, {}, {}, {}, {}, {} end
 		start = max(start, stretch.start)
 		soft = { version = version, stretch = stretch, from = start, tried = start - 1, put = start - 1, ready = start - 1, whole = start - 1, wide = {} }
 		path.soft = soft
@@ -167,7 +191,7 @@ function Sweep.Soften(path, map, segment)
 		top = min(top, path.hi)
 	end
 	local wide = soft.wide
-	local budget = soft.ready < min(segment + AT_ONCE, stretch.stop) and FIRST or LATER
+	local budget = soft.ready < min(segment + AT_ONCE + TAPER, stretch.stop) and max(LATER, min(FIRST + AHEAD, segment + FIRST - soft.tried)) or LATER
 	while budget > 0 and soft.tried < top do
 		local i = soft.tried + 1
 		local width, length = 0, stretch.stop - stretch.start
@@ -208,9 +232,10 @@ function Sweep.Soften(path, map, segment)
 		local dx, dy = path.sx[b] - path.sx[a], path.sy[b] - path.sy[a]
 		local n = sqrt(dx * dx + dy * dy)
 		if n > 1e-3 then path.snx[i], path.sny[i] = -dy / n, dx / n else path.snx[i], path.sny[i] = path.nx[i], path.ny[i] end
+		path.open[i] = Open(path, map, i)
 	end
 	soft.ready, soft.whole = ready, all and ready or ready - TAPER
-	return all or ready >= min(segment + AT_ONCE, stretch.stop)
+	return all or ready >= min(segment + AT_ONCE + TAPER, stretch.stop)
 end
 
 -- how much of the way over to the softer line sample i is drawn at
@@ -248,7 +273,9 @@ end
 function Sweep.Softness(yards)
 	for i, part in ipairs({ 1, 0.81, 0.63, 0.44, 0.31, 0.19 }) do WIDTHS[i] = yards > 0 and max(1, yards * part) or nil end
 	STRAYS, AHEAD = max(1.5, yards * 0.375), max(4, ceil(yards * 2))
-	SETTLED, version = AHEAD + 8, version + 1
+	SETTLED, version = min(24, AHEAD + 8), version + 1
+	FIRST = AT_ONCE + TAPER + AHEAD + SETTLED
+	Sweep.needs = AHEAD + SETTLED - 10 -- the last few fade out
 end
 
 ---------------------------------------------------------------- the sweep
@@ -261,11 +288,11 @@ local LEAST = 1.5 -- and at least
 local WIDER = 1.2 -- times as long a one has to be clear too, so that it is shortened before it comes to a wall
 local LEAD = 1 -- yards ahead at which the player's own place beside the line is looked at, for the same reason
 local GROW, SHRINK, HURRY = 4, 12, 24 -- yards a second it may move by as its length changes; the last where it is in a wall
-local STEP = 1.2 -- yards the ground may rise or fall in half a yard along it
 local TRIED = 0.1 -- seconds between looks for whether it can be longer
 local REST = 1 -- yards of route there have to be left for it
 local TOWARDS = 3 -- a second: how fast it comes over to the player once it can
 local LEAVES = 20 -- yards a second it goes back to the line at where a wall or a ledge is between
+local BACK = 12 -- the same while there is another way past it
 local HOLD = 0.5 -- seconds it stays there then
 local AWAY = 0.5 -- seconds without a frame after which it starts over
 local LEFT = 10 -- yards between frames that are a jump, not a walk
@@ -278,7 +305,7 @@ local MOVES = 0.89 -- yards at most it moves for each yard off, as its length ch
 function Sweep.Length(yards)
 	for i, part in ipairs({ 1, 0.78, 0.58, 0.42, 0.28, 0.17 }) do LONGS[i] = yards * part end
 	AT_ONCE = max(45, yards + 10)
-	FIRST = 2 * AT_ONCE
+	FIRST = AT_ONCE + TAPER + AHEAD + SETTLED
 end
 
 local pull = 1 -- how much of the way over to the player its near end comes
@@ -287,6 +314,7 @@ function Sweep.Pull(part) pull = part end
 local anchor, long, offX, offY = 0, 0, 0, 0 -- where along the path it begins, its length, and the yards it is moved there
 local lastPath, lastX, lastY, lastTime
 local share, barred, want, tried = 0, nil, nil, nil -- how much of the way over it is, when it could not, the length it goes to
+local leaving = false -- whether it is on its way back to the line: that is seen through, not begun again in every other frame
 
 local function Fade(u)
 	if u >= 1 then return 0 end
@@ -299,30 +327,36 @@ local function Clear(path, map, segment, length, lead)
 	local Terrain, Walls, heights = Navi.Terrain, Navi.Walls, path.ground
 	if not (heights and Terrain and Terrain.Floor and Terrain.Has(map)) then return true end
 	local walls, arc, last = Walls and Walls.Has(map), path.arc, path.stretch[segment].stop
+	local soft = path.soft
+	local open, from, whole, off = path.open, soft and soft.from or 0, soft and soft.whole or 0, sqrt(offX * offX + offY * offY)
 	local x, y, z, line, by
 	tight = false
 	local i, s = segment, anchor
 	while s < anchor + lead + length do
 		while i < last and arc[i + 1] <= s do i = i + 1 end
 		if i >= last then break end
-		if not (heights[i] and heights[i + 1]) then return false end
-		local t = (s - arc[i]) / (arc[i + 1] - arc[i])
-		local x2, y2, rise = Softly(path, i, t)
 		local fade = Fade((s - anchor - lead) / length)
-		x2, y2 = x2 + offX * fade, y2 + offY * fade
-		local line2 = heights[i] + (heights[i + 1] - heights[i]) * t + rise
-		local z2 = Terrain.Floor(map, x2, y2, line2, STAIR)
-		if not z2 or abs(z2 - line2) > FLOOR then return false end
-		local by2 = walls and Walls.Near(map, x2, y2, z2) or 0
-		if x then
-			-- the line itself may take a step there
-			if abs(z2 - z) > STEP and abs(z2 - z - line2 + line) > STEP then return false end
-			if by >= WALL or by2 >= WALL then
-				tight = true
-				if Blocked(map, x, y, z, x2, y2, z2) then return false end
+		if off * fade <= 1 and i >= from and i < whole and open[i] and open[i + 1] then
+			x = nil -- nothing to look for, nor on the way to the next spot
+		else
+			if not (heights[i] and heights[i + 1]) then return false end
+			local t = (s - arc[i]) / (arc[i + 1] - arc[i])
+			local x2, y2, rise = Softly(path, i, t)
+			x2, y2 = x2 + offX * fade, y2 + offY * fade
+			local line2 = heights[i] + (heights[i + 1] - heights[i]) * t + rise
+			local z2 = Terrain.Floor(map, x2, y2, line2, STAIR)
+			if not z2 or abs(z2 - line2) > FLOOR then return false end
+			local by2 = walls and Walls.Near(map, x2, y2, z2) or 0
+			if x then
+				-- the line itself may take a step there
+				if abs(z2 - z) > STEP and abs(z2 - z - line2 + line) > STEP then return false end
+				if by >= WALL or by2 >= WALL then
+					tight = true
+					if Blocked(map, x, y, z, x2, y2, z2) then return false end
+				end
 			end
+			x, y, z, line, by = x2, y2, z2, line2, by2
 		end
-		x, y, z, line, by = x2, y2, z2, line2, by2
 		s = s + 0.5
 	end
 	return true
@@ -351,7 +385,7 @@ function Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 	local dt = lastTime and now - lastTime or 0
 	local moved = lastX and sqrt((x - lastX) ^ 2 + (y - lastY) ^ 2) or 0
 	local going = lastTime and dt >= 0 and dt <= AWAY and moved <= LEFT
-	if not going then share, barred, want, tried, long, dt = 1, nil, nil, nil, 0, 0 end
+	if not going then share, barred, want, tried, long, dt, leaving = 1, nil, nil, nil, 0, 0, false end
 	if going and lastPath == path.x and abs(at - anchor) <= SKIPS then
 		local most = CHASE * dt + 1.5 * moved
 		anchor = max(arc[stretch.start], min(arc[stretch.stop], anchor + max(-most, min(most, at - anchor))))
@@ -368,17 +402,19 @@ function Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 	local rest = arc[stretch.stop] - anchor
 	if distance > JOIN or rest < REST then
 		if distance > JOIN then share = 0 end
+		leaving = false
 		return segment, fraction
 	end
 	if barred and now - barred < HOLD and now >= barred then return segment, fraction end
 	local px, py = Softly(path, segment, fraction)
-	offX, offY = x - px, y - py
+	-- what is looked at is what is drawn: only so much of the way over to the player
+	offX, offY = (x - px) * pull, (y - py) * pull
 	local off = sqrt(offX * offX + offY * offY)
 	if off < 1e-3 then
-		share, want, long = 1, 1, LONGS[1]
+		share, want, long, leaving = 1, 1, LONGS[1], false
 		return segment, fraction
 	end
-	local short = max(LEAST, off * BENDS)
+	local short = max(LEAST, off / pull * BENDS)
 	if want and not (LONGS[want] and LONGS[want] > short) then want = #LONGS + 1 end
 	if not want then
 		want = Longest(path, map, segment, 1, rest, short)
@@ -389,17 +425,19 @@ function Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 		tried = now
 		if LONGS[want - 1] > short and Will(path, map, segment, rest, LONGS[want - 1]) then want = want - 1 end
 	end
-	if want then
+	leaving = leaving or not want
+	local held = share
+	if not leaving then
 		share = min(1, share + TOWARDS * dt)
 	else
 		share = max(0, share - (going and LEAVES * dt / off or 1))
 		if share == 0 then
-			barred = now
+			barred, leaving = now, false
 			return segment, fraction
 		end
 	end
-	local part = share * pull
-	offX, offY, off = offX * part, offY * part, off * part
+	local fullX, fullY, full = offX, offY, off
+	offX, offY, off = fullX * share, fullY * share, full * share
 	local goal = LONGS[want] or short
 	if before > 0 then
 		-- so much shorter or longer moves it by so many yards
@@ -409,15 +447,27 @@ function Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 		else
 			long = min(goal, before * (1 + GROW * part))
 		end
-		-- on the way there may be a wall that neither end of it has: it waits before one, and hurries out of one
-		if long ~= goal and not Clear(path, map, segment, min(rest, long), 0) then
-			if before > goal then
-				long = max(goal, before * max(0, 1 - HURRY * part))
-			elseif Clear(path, map, segment, min(rest, before), 0) then
-				long = before
-			else
-				long = min(goal, before * (1 + HURRY * part))
+		-- On the way there may be a wall that neither end of it has. It waits before one, or goes a little way back to the
+		-- line; and hurries through where nothing else is left.
+		if (long ~= goal or share < 1) and not Clear(path, map, segment, min(rest, long), 0) then
+			local next, less = long, max(0, min(held, share) - BACK * dt / full)
+			local hurried = before > goal and max(goal, before * max(0, 1 - HURRY * part)) or min(goal, before * (1 + HURRY * part))
+			local found = false
+			for try = leaving and 3 or 1, 5 do
+				local part
+				if try == 1 then part, long = held, before
+				elseif try == 2 then part, long = less, before
+				elseif try == 3 then part, long = share, hurried
+				elseif try == 4 then part, long = less, next
+				else part, long = less, hurried end
+				offX, offY = fullX * part, fullY * part
+				if Clear(path, map, segment, min(rest, long), 0) then
+					share, found = part, true
+					break
+				end
 			end
+			if not found then long = hurried end
+			offX, offY = fullX * share, fullY * share
 		end
 	else
 		long = goal
@@ -439,14 +489,14 @@ function Sweep.Place(path, i, t)
 		local by = Fade(u)
 		x, y = x + offX * by, y + offY * by
 		if path.ground and z and offX * offX + offY * offY > 1e-4 then
-			z = z + ((Navi.Terrain.Floor and Navi.Terrain.Floor(path.map[i], x, y, z, STAIR) or z) - z) * min(1, by * 4)
+			z = z + (Known(path.map[i], x, y, z) - z) * min(1, by * 4)
 		end
 		-- it runs aslant to the line there
 		local falls = u > 0 and -6 * u * (1 - u) / long or 0
 		local dx, dy = ny + offX * falls, -nx + offY * falls
 		local n = sqrt(dx * dx + dy * dy)
 		if n > 1e-6 then nx, ny = -dy / n, dx / n end
-		lean = lean * (1 - by)
+		lean = lean * (1 - min(1, by * sqrt(offX * offX + offY * offY))) -- it is another ground that far over
 	end
 	return x, y, z, nx, ny, lean
 end

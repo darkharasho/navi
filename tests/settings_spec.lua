@@ -200,7 +200,7 @@ end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
 	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating",
-	minimapPin = "navi" }
+	minimapPin = "navi", curve = 36, softness = 8, pull = 35 }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -306,6 +306,7 @@ case("the panel: words, order, tooltips, defaults", function()
 	is(table.concat({ opacity.low, opacity.high, opacity.value, thickness.low, thickness.high, thickness.value }, " "),
 		"20 100 100 50 250 100")
 	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
+		control("Slider", "Curve from you"), control("Slider", "Corner softness"), control("Slider", "Pull towards you"),
 		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"), style("Navi"),
 		control("CheckButton", "Friend of Fishes"), control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
 		control("Button", "Reset") }
@@ -387,7 +388,7 @@ end)
 
 case("damaged saves fall back to the defaults", function()
 	for _, settings in ipairs({ "nonsense", 7, {}, { lineColor = { 1, "x", 0 }, opacity = 5, thickness = 0 / 0,
-		hideInCombat = "yes", friendOfFishes = 1, minimap = 0, minimapPin = 1 }, { minimapPin = "plaque" }, { minimapPin = false }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
+		hideInCombat = "yes", friendOfFishes = 1, minimap = 0, minimapPin = 1, curve = 81, softness = -1, pull = "35" }, { curve = 0 / 0, softness = {}, pull = 101 }, { minimapPin = "plaque" }, { minimapPin = false }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
 		session({ settings = settings, preferRoads = "no", button = "x", panel = { "x" } })
 		defaults()
 		near(Line.BLUE[2], 0.65)
@@ -464,6 +465,48 @@ case("colour, opacity and thickness change the drawn quads at once, and Reset pu
 	assert(math.abs(w2 / width - 1) < 0.02, "width " .. w2 / width)
 	near(g2[1].color[2], 0.65)
 	is(control("Slider", "Thickness").value, 100)
+end)
+
+-- what the line is drawn with: the sweep's yards, the corners' and the part of the way over to the player
+local function shape()
+	local function held(fn, name)
+		for i = 1, 20 do
+			local n, value = debug.getupvalue(fn, i)
+			if n == name then return value end
+		end
+		error("no " .. name)
+	end
+	local sweep = Navi.Sweep
+	return table.concat({ held(sweep.Length, "LONGS")[1], held(sweep.Softness, "WIDTHS")[1] or 0, held(sweep.Pull, "pull") * 100 }, " ")
+end
+
+case("Curve from you, Corner softness and Pull towards you shape the line at once, are saved, and Reset puts them back", function()
+	session()
+	is(shape(), "36 8 35")
+	local curve, softness, pull = control("Slider", "Curve from you"), control("Slider", "Corner softness"), control("Slider", "Pull towards you")
+	is(table.concat({ curve.low, curve.high, curve.value, softness.low, softness.high, softness.value, pull.low, pull.high, pull.value }, " "),
+		"4 80 36 0 20 8 0 100 35")
+	walk()
+	-- each end of each, with the line on the ground
+	for _, ends in ipairs({ { 4, 0, 0 }, { 80, 20, 100 }, { 80, 0, 100 }, { 4, 20, 0 } }) do
+		curve:SetValue(ends[1])
+		softness:SetValue(ends[2])
+		pull:SetValue(ends[3])
+		is(shape(), table.concat(ends, " "))
+		dims()
+		assert(#quads() > 0, "no line")
+	end
+	curve:SetValue(50)
+	softness:SetValue(3)
+	pull:SetValue(60)
+	session(NaviDB)
+	is(shape(), "50 3 60", "after a reload")
+	is(control("Slider", "Curve from you").value, 50)
+	click(control("Button", "Reset"))
+	defaults()
+	is(shape(), "36 8 35", "after Reset")
+	is(control("Slider", "Corner softness").value, 8)
+	is(control("Slider", "Pull towards you").value, 35)
 end)
 
 case("the map's route and dot take the colour, drawn already or not", function()

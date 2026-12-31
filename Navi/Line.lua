@@ -517,7 +517,7 @@ local function Prepare(segment, map, now)
 	end
 	Ease(now)
 	Retry(map, now)
-	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stretch[segment].stop, FILL
+	local need, last, budget = path.arc[segment] + REACH + max(LEAD, Sweep.needs), path.stretch[segment].stop, FILL
 	while path.hi < last and (path.hi < segment or path.arc[path.hi] < need) do
 		local leg = path.legs[path.leg[path.hi + 1]]
 		if not leg.done then return end -- still being cut into samples
