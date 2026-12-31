@@ -3,7 +3,7 @@
 ## Notes: Alt-click the map and follow the line on the ground.
 ## IconTexture: Interface\AddOns\Navi\Media\Fairy
 ## Author: darkharasho
-## Version: 0.1.3
+## Version: 0.1.4
 ## SavedVariables: NaviDB, NaviEngineDB
 ## SavedVariablesPerCharacter: NaviCharDB, NaviEngineCharDB
 ## X-License: GPL-3.0-or-later
@@ -78,6 +78,7 @@ Flights.lua
 
 Air.lua
 Camera.lua
+Look.lua
 Terrain.lua
 Floors.lua
 Ashore.lua
@@ -85,6 +86,7 @@ Walls.lua
 Climb.lua
 Buried.lua
 Jumps.lua
+Sweep.lua
 Line.lua
 Marker.lua
 Map.lua
@@ -95,5 +97,6 @@ Coords.lua
 Caves.lua
 QuestSources.lua
 Quests.lua
+Preview.lua
 Settings.lua
 Button.lua

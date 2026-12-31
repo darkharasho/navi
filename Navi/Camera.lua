@@ -162,6 +162,11 @@ function Camera.Look()
 	return view.yaw, view.pitch, view.pivot, view.dist, lately.zoom, lately.facing, lately.read, lately.moved
 end
 
+-- how far down the newest frame's marker has the camera look, nil where it was not read from it
+function Camera.Tilt()
+	if lately.read then return lately.tilt end
+end
+
 -- the size of the picture, and the focal length in the same units
 function Camera.Lens() return view.w, view.h, view.focal end
 
@@ -313,6 +318,7 @@ local blocked, unreadable = false, false
 local placed, newest = {}, 0 -- our recent pins, in map terms
 -- Whether a tracked waypoint goes before the corpse is decided inside the client, so it is asked for and seen.
 local body -- the player's corpse while they are a ghost: map, x, y, and Rise, its height over the feet at a spot
+local own -- the last such, which the tilt has been levelled for
 local onBody = false -- the marker stays on it whatever is tracked, so it is read there
 local patience = 0 -- frames the waypoint is still given to take the marker
 local known = false -- the camera is known, from the marker
@@ -636,7 +642,10 @@ local offset, lastPitch, pull = 0, nil, nil
 local sinceSolve = 0
 local tries = 0 -- places looked at without reading the waypoint
 local settled -- the pitch last seen with nothing in the way
-local kept -- the camera's tilt as last known in this session, never above level: a line in the sky is worse than none
+-- The camera's tilt as last known in this session. A line in the sky is worse than none, so it is never above level,
+-- but for a reading from a height that is sure, and no further up than that one.
+local kept
+local raised = 0 -- how far up the last reading lets it be carried, 0 or less
 local crept = 0 -- how far short the distance has been of late, added up
 local strayed = 0 -- how far it was lately made to look from where it could
 local lack -- yards the distance fell short of the zoom at the last look, where the camera swings
@@ -835,7 +844,7 @@ local function KeepOut(sx, sy, high, right, part)
 		local t = (side == "top" and 1 or -1) * Edge(side) * view.h / view.focal
 		local a, b = along + t * z, z - t * along
 		local s = t * last.drawn / sqrt(a * a + b * b)
-		if abs(s) <= 1 then kept = max(0, min(1.5, kept + Wrap(asin(s) - atan2(b, a) - kept) * part)) end
+		if abs(s) <= 1 then kept = max(raised, min(1.5, kept + Wrap(asin(s) - atan2(b, a) - kept) * part)) end
 	elseif not (right or beyond) then
 		if side == "right" and across > Edge("right") or side == "left" and across < -Edge("left") then return end
 		local to = YawFor((side == "right" and 1 or -1) * Edge(side) * view.w / view.focal, kept)
@@ -877,8 +886,8 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 			end
 			if not spot then sx = nil end
 			if spot and not sx then unread, stateSeen = "invalid", C_Navigation.GetTargetState() end
-			local rise, near = 0, nil
-			if anchor.body and last then rise, near = anchor.body.Rise(transform.continent, last.x, last.y) end
+			local rise, near, sure = 0, nil, nil
+			if anchor.body and last then rise, near, sure = anchor.body.Rise(transform.continent, last.x, last.y) end
 			if sx and clamped then unread = "away" elseif sx and not rise then unread = "height" end
 			if sx and not clamped and last and rise then
 				seen.ax, seen.ay, seen.az = spot.x - last.x, spot.y - last.y, rise
@@ -889,7 +898,9 @@ local function Track(px, py, transform, facing, drawn, dt, key, guess, corpse)
 					known, anchor.blind = true, false
 					unclear = not keepYaw
 					if keepPitch then settled = pitch end
-					kept = max(0, pitch)
+					raised = sure and min(0, pitch) or 0
+					kept = sure and pitch or max(0, pitch)
+					lately.tilt = pitch
 					if last.right then
 						offset = 0 -- held, the camera is behind the player, pushed in or not
 					elseif keepYaw and not dist then
@@ -1106,7 +1117,8 @@ end
 function Camera.Corpse(spot)
 	if not started or spot == body then return end
 	body = spot
-	if body and not kept then kept = SavedTilt() end
+	-- a tilt that looks up was read by the body before: not carried to another
+	if body and body ~= own then own, raised, kept = body, 0, kept and max(0, kept) or SavedTilt() end
 	if onBody then onBody, anchor = false, nil end
 end
 

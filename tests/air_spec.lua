@@ -24,6 +24,7 @@ local function world(ground, fps, mounted)
 	client.load("Navi/Air.lua")
 	client.load("Navi/Camera.lua")
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local Camera, Line = ns.Camera, ns.Line
 	local driver = CreateFrame("Frame")

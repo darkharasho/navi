@@ -200,7 +200,7 @@ end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
 	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating",
-	minimapPin = "navi" }
+	minimapPin = "navi", curve = 36, softness = 8, pull = 35 }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -245,7 +245,7 @@ case("Top message: four names, one chosen, saved, and Reset puts it back", funct
 	is(Navi.Prompt.frame:IsShown(), true, "no sample:")
 	session(NaviDB)
 	is(chosen(), "Plaque")
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	is(chosen(), "Floating words")
 	is(Settings.Get("topMessage"), "floating")
 end)
@@ -272,7 +272,7 @@ case("Minimap pin: Navi or a dot, one chosen, beside Show on minimap, and Reset 
 	Settings.Set("minimapPin", "fairy")
 	is(Settings.Get("minimapPin"), "dot", "nonsense was taken:")
 	is(Settings.Get("topMessage"), "floating")
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	is(chosen(), "Navi")
 end)
 
@@ -305,14 +305,104 @@ case("the panel: words, order, tooltips, defaults", function()
 	local opacity, thickness = control("Slider", "Opacity"), control("Slider", "Thickness")
 	is(table.concat({ opacity.low, opacity.high, opacity.value, thickness.low, thickness.high, thickness.value }, " "),
 		"20 100 100 50 250 100")
-	local order = { control("CheckButton", "Prefer roads"), control("Button", "Line color"), opacity, thickness,
-		control("CheckButton", "Hide in combat"), control("CheckButton", "Show on minimap"), style("Navi"),
-		control("CheckButton", "Friend of Fishes"), control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"), style("Floating words"),
-		control("Button", "Reset") }
-	for i, c in ipairs(order) do
-		is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)
-		is(c.point[2], p, "anchored to the panel " .. i)
-		if i > 1 then assert(c.point[5] < order[i - 1].point[5], "order " .. i) end
+	local columns = {
+		{ control("Button", "Line color"), opacity, thickness, control("Slider", "Curve from you"),
+			control("Slider", "Corner softness"), control("Slider", "Pull towards you"), control("Button", "Reset curve") },
+		{ control("CheckButton", "Prefer roads"), control("CheckButton", "Hide in combat"),
+			control("CheckButton", "Show on minimap"), style("Navi"), control("CheckButton", "Friend of Fishes"),
+			control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"),
+			style("Floating words") },
+	}
+	for n, order in ipairs(columns) do
+		for i, c in ipairs(order) do
+			is(c.point[1] .. " " .. c.point[3], "TOPLEFT TOPLEFT", "anchor " .. i)
+			is(c.point[2], p, "anchored to the panel " .. i)
+			assert((c.point[4] > 235) == (n == 2), "in the other column: " .. i)
+			assert(c.point[5] < -185, "over the picture: " .. i)
+			if i > 1 then assert(c.point[5] < order[i - 1].point[5], "order " .. i) end
+		end
+	end
+end)
+
+case("Reset curve puts back the curve's three, and nothing else", function()
+	session()
+	panel()
+	Settings.Set("curve", 60) Settings.Set("softness", 2) Settings.Set("pull", 90) Settings.Set("opacity", 40)
+	click(control("Button", "Reset curve"))
+	is(table.concat({ Settings.Get("curve"), Settings.Get("softness"), Settings.Get("pull"), Settings.Get("opacity") }, " "),
+		"36 8 35 40")
+	is(control("Slider", "Curve from you").value, 36, "its slider")
+end)
+
+-- the picture's strokes now: how many, and the first of the line itself
+local function picture()
+	local count, first = 0, nil
+	for _, f in ipairs(NaviSettingsFrame.children) do
+		for _, scene in ipairs(f.clips and f.children or {}) do
+			for _, l in ipairs(scene.lines or {}) do
+				if l.shown ~= false then
+					count = count + 1
+					first = first or l
+				end
+			end
+		end
+	end
+	return count, first
+end
+
+case("the picture: it moves while the panel is open, and has the line as it is set", function()
+	session()
+	panel()
+	client.step(10)
+	local count, first = picture()
+	assert(count > 60, "strokes: " .. count .. " " .. tostring(NaviDB.errors and (NaviDB.errors[1].text or NaviDB.errors[1])))
+	is(table.concat({ first.color[1], first.color[2], first.color[3] }, " "), "0.1 0.65 1", "colour")
+	local x, thick = first.from[3], first.thickness
+	client.step(30)
+	local _, later = picture()
+	assert(later.from[3] ~= x, "it stands still")
+	Settings.Set("thickness", 200)
+	Settings.Set("lineColor", { 1, 0, 0 })
+	client.step(4)
+	_, later = picture()
+	assert(later.thickness > thick * 1.8, "thickness " .. later.thickness .. " after " .. thick)
+	is(later.color[1], 1, "red")
+	for _, curve in ipairs({ 4, 80 }) do
+		for _, softness in ipairs({ 0, 1, 20 }) do
+			Settings.Set("curve", curve)
+			Settings.Set("softness", softness)
+			client.step(4)
+		end
+	end
+	is(NaviDB.errors, nil, "errors")
+end)
+
+case("the picture's line is the one Sweep draws on open ground", function()
+	session()
+	local Place, Sweep = Navi.Preview.Place, Navi.Sweep
+	for _, set in ipairs({ { 36, 8, 0.35 }, { 36, 0, 1 }, { 70, 14, 0.5 }, { 10, 4, 0 } }) do
+		local curve, softness, pull = set[1], set[2], set[3]
+		local path = { x = {}, y = {}, z = {}, nx = {}, ny = {}, arc = {}, stretch = {}, map = {}, n = 200 }
+		local stretch = { start = 1, stop = 200 }
+		for i = 1, 200 do
+			path.x[i], path.y[i] = Place(i - 1, 0, 1, 0, 0)
+			path.z[i], path.nx[i], path.ny[i], path.map[i], path.stretch[i] = 0, 0, 1, 0, stretch
+			path.arc[i] = i == 1 and 0 or path.arc[i - 1]
+				+ math.sqrt((path.x[i] - path.x[i - 1]) ^ 2 + (path.y[i] - path.y[i - 1]) ^ 2)
+		end
+		Sweep.Length(curve) Sweep.Softness(softness) Sweep.Pull(pull)
+		for _ = 1, 40 do Sweep.Soften(path, 0, 61) end
+		local px, py = Place(60, 0, 1, 0, 1)
+		local off = math.sqrt((px - path.x[61]) ^ 2 + (py - path.y[61]) ^ 2)
+		for f = 1, 200 do Sweep.Lay(path, 0, px, py, 61, 0, off, 5000 + f / 60) end
+		local worst = 0
+		for ahead = 1, 40 do
+			local x, y = Sweep.Place(path, 61 + ahead, 0)
+			local wx, wy = Place(60, ahead, curve, softness, pull)
+			worst = math.max(worst, math.sqrt((x - wx) ^ 2 + (y - wy) ^ 2))
+		end
+		print(string.format("     curve %d, softness %d, pull %.2f: %.2f yd apart at most", curve, softness, pull, worst))
+		assert(worst < 0.6, "apart " .. worst)
 	end
 end)
 
@@ -387,7 +477,7 @@ end)
 
 case("damaged saves fall back to the defaults", function()
 	for _, settings in ipairs({ "nonsense", 7, {}, { lineColor = { 1, "x", 0 }, opacity = 5, thickness = 0 / 0,
-		hideInCombat = "yes", friendOfFishes = 1, minimap = 0, minimapPin = 1 }, { minimapPin = "plaque" }, { minimapPin = false }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
+		hideInCombat = "yes", friendOfFishes = 1, minimap = 0, minimapPin = 1, curve = 81, softness = -1, pull = "35" }, { curve = 0 / 0, softness = {}, pull = 101 }, { minimapPin = "plaque" }, { minimapPin = false }, { lineColor = { 2, 0, 0 }, opacity = "50", thickness = 9000 } }) do
 		session({ settings = settings, preferRoads = "no", button = "x", panel = { "x" } })
 		defaults()
 		near(Line.BLUE[2], 0.65)
@@ -456,7 +546,7 @@ case("colour, opacity and thickness change the drawn quads at once, and Reset pu
 	assert(math.abs(wide / width - 2) < 0.05, "width " .. wide / width)
 
 	Settings.Set("lineColor", { 0, 1, 0 })
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	defaults()
 	local a2, c2, w2, g2 = dims()
 	near(a2, alpha)
@@ -464,6 +554,48 @@ case("colour, opacity and thickness change the drawn quads at once, and Reset pu
 	assert(math.abs(w2 / width - 1) < 0.02, "width " .. w2 / width)
 	near(g2[1].color[2], 0.65)
 	is(control("Slider", "Thickness").value, 100)
+end)
+
+-- what the line is drawn with: the sweep's yards, the corners' and the part of the way over to the player
+local function shape()
+	local function held(fn, name)
+		for i = 1, 20 do
+			local n, value = debug.getupvalue(fn, i)
+			if n == name then return value end
+		end
+		error("no " .. name)
+	end
+	local sweep = Navi.Sweep
+	return table.concat({ held(sweep.Length, "LONGS")[1], held(sweep.Softness, "WIDTHS")[1] or 0, held(sweep.Pull, "pull") * 100 }, " ")
+end
+
+case("Curve from you, Corner softness and Pull towards you shape the line at once, are saved, and Reset puts them back", function()
+	session()
+	is(shape(), "36 8 35")
+	local curve, softness, pull = control("Slider", "Curve from you"), control("Slider", "Corner softness"), control("Slider", "Pull towards you")
+	is(table.concat({ curve.low, curve.high, curve.value, softness.low, softness.high, softness.value, pull.low, pull.high, pull.value }, " "),
+		"4 80 36 0 20 8 0 100 35")
+	walk()
+	-- each end of each, with the line on the ground
+	for _, ends in ipairs({ { 4, 0, 0 }, { 80, 20, 100 }, { 80, 0, 100 }, { 4, 20, 0 } }) do
+		curve:SetValue(ends[1])
+		softness:SetValue(ends[2])
+		pull:SetValue(ends[3])
+		is(shape(), table.concat(ends, " "))
+		dims()
+		assert(#quads() > 0, "no line")
+	end
+	curve:SetValue(50)
+	softness:SetValue(3)
+	pull:SetValue(60)
+	session(NaviDB)
+	is(shape(), "50 3 60", "after a reload")
+	is(control("Slider", "Curve from you").value, 50)
+	click(control("Button", "Reset all"))
+	defaults()
+	is(shape(), "36 8 35", "after Reset")
+	is(control("Slider", "Corner softness").value, 8)
+	is(control("Slider", "Pull towards you").value, 35)
 end)
 
 case("the map's route and dot take the colour, drawn already or not", function()
@@ -544,7 +676,7 @@ case("Show on minimap takes the minimap's route away and back at once, and Reset
 	client.step(1)
 	assert(minimapLines() > 0, "not back")
 	tick("Show on minimap")
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	client.step(1)
 	assert(minimapLines() > 0, "Reset did not bring it back")
 	is(control("CheckButton", "Show on minimap"):GetChecked(), true)
@@ -566,7 +698,7 @@ case("changing roads or swims plans again, and an unchanged one does not", funct
 	local ns, plans = NaviPathData.ns, 0
 	local changed = ns.TravelPolicyChanged
 	ns.TravelPolicyChanged = function() plans = plans + 1 return changed() end
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	is(plans, 0, "nothing changed")
 	tick("Prefer roads")
 	is(plans, 1)
@@ -585,7 +717,7 @@ case("Follow my quests: off, turned on by its box or a right-click, remembered p
 	tick("Follow my quests")
 	is(NaviCharDB.followQuests, true)
 	is(NaviDB and NaviDB.settings and NaviDB.settings.followQuests, nil, "saved for the account:")
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	is(NaviCharDB.followQuests, false)
 	panel():Hide()
 	b.mouseOver = true
@@ -625,7 +757,7 @@ case("the minimap button: its name, place, tooltip, click and drag", function()
 	x, y = at()
 	near(x, 0)
 	near(y, 75)
-	click(control("Button", "Reset"))
+	click(control("Button", "Reset all"))
 	near(select(2, at()), 75, "Reset leaves it")
 end)
 

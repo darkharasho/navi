@@ -275,6 +275,7 @@ local function synthetic()
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	return client.ns.Line, client.ns.Camera
 end
@@ -359,6 +360,7 @@ end)
 local function scene(height, points, feet)
 	local T = hills(height)
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local Line, Camera = client.ns.Line, client.ns.Camera
 	Camera.Body = function() return 0, 0 end
@@ -475,6 +477,7 @@ local function made(terrain, floor)
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local seen = {}
 	client.ns.Camera.View = function(x, _, z)
@@ -799,6 +802,7 @@ for _, case in ipairs({ { 5, 0.3 }, { 6, 0.6 }, { 7, 1 }, { 6, 0 } }) do
 		client.load("Navi/Camera.lua")
 		client.ns.Camera.Body = function() return 0, 0 end
 		client.load("Navi/Extras.lua")
+		client.load("Navi/Sweep.lua")
 		client.load("Navi/Line.lua")
 		local line, seen = client.ns.Line, {}
 		client.ns.Camera.View = function(x, y, z)
@@ -927,6 +931,7 @@ for _, late in ipairs({ 0.3, 3, 10 }) do
 		client.load("Navi/Camera.lua")
 		client.ns.Camera.Body = function() return 0, 0 end
 		client.load("Navi/Extras.lua")
+		client.load("Navi/Sweep.lua")
 		client.load("Navi/Line.lua")
 		local line, seen = client.ns.Line, {}
 		client.ns.Camera.View = function(x, _, z)
@@ -1115,6 +1120,7 @@ test("in a cave under a hill the line and feet stay on the cave's floor", functi
 	client.load("Navi/Camera.lua")
 	client.ns.Camera.Body = function() return 0, 0 end
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local line, seen = client.ns.Line, {}
 	client.ns.Camera.View = function(x, _, z)

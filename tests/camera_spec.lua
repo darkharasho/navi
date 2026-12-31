@@ -1192,7 +1192,7 @@ local function ghost(which, ahead, rise, off)
 	local body = { map = 0, x = c.player.x + ahead * cos(1.2), y = c.player.y + ahead * sin(1.2) }
 	c.ghost, c.corpse, c.ghostMarker = true, body, which
 	c.ground = function(_, x, y) return x == body.x and y == body.y and rise or 0 end
-	w.body = { map = 0, x = body.x, y = body.y, Rise = function() return rise + (off or 0) end }
+	w.body = { map = 0, x = body.x, y = body.y, Rise = function() return rise + (off or 0), nil, w.sure end }
 	w.start = function()
 		w.Camera.Start()
 		w.Camera.Corpse(w.body)
@@ -1305,26 +1305,66 @@ test("a body off the screen that the camera carried on would show: turned just f
 	end
 end)
 
-test("a camera carried on never looks up, whatever it last saw or the marker says", function()
-	-- looking up when last seen, then the marker gone
+test("a camera carried on looks up only as far as a sure height read it, and not at all from another", function()
+	for _, sure in ipairs({ false, true }) do
+		-- looking up when last seen, then the marker gone
+		local w = ghost("corpse", 300, 60)
+		w.sure = sure
+		w.start()
+		set(w.client, 1.2, -0.2)
+		w.client.step(60)
+		assert(abs(off(w)) < 0.01, "read as it is while it is seen")
+		w.client.markerHidden = true
+		w.client.step(120)
+		local tilt = w.client.camera.pitch - off(w)
+		if sure then
+			assert(abs(tilt + 0.2) < 0.01, "not carried as read: " .. tilt)
+		else
+			assert(tilt >= -0.001, "looks up by " .. -tilt)
+		end
+		-- a body below the bottom of a camera that looks up: the marker says so, and no reading
+		w = ghost("corpse", 45, -30)
+		w.sure = sure
+		w.start()
+		set(w.client, 1.2, 0.7)
+		w.client.step(60)
+		w.client.camera.pitch = -0.4
+		w.client.step(120)
+		tilt = w.client.camera.pitch - off(w)
+		assert(tilt >= -0.001 and tilt < 0.2, "at " .. tilt)
+	end
+end)
+
+test("a wrong height reads a tilt that looks up: it is not carried above level", function()
+	-- the body 20 yd lower than it is taken to be, so the marker has the camera look up when it looks level
+	local w = ghost("corpse", 100, 0, 20)
+	w.start()
+	set(w.client, 1.2, 0.05)
+	w.client.step(60)
+	local read = w.client.camera.pitch - off(w)
+	assert(read < -0.1, "not read as looking up: " .. read)
+	w.client.markerHidden = true
+	w.client.step(120)
+	local tilt = w.client.camera.pitch - off(w)
+	assert(tilt >= -0.001, "looks up by " .. -tilt)
+end)
+
+test("a tilt that looks up is not carried to another body", function()
 	local w = ghost("corpse", 300, 60)
+	w.sure = true
 	w.start()
 	set(w.client, 1.2, -0.2)
 	w.client.step(60)
-	assert(abs(off(w)) < 0.01, "read as it is while it is seen")
 	w.client.markerHidden = true
+	local body = w.body
+	w.Camera.Corpse(body)
+	w.client.step(2)
+	assert(abs(w.client.camera.pitch - off(w) + 0.2) < 0.01, "the same body told of again: kept as read")
+	w.Camera.Corpse(nil)
+	w.Camera.Corpse({ map = body.map, x = body.x + 50, y = body.y, corpse = true, Rise = body.Rise })
 	w.client.step(120)
-	local tilt = off(w)
-	assert(w.client.camera.pitch - tilt >= -0.001, "looks up by " .. tilt - w.client.camera.pitch)
-	-- a body below the bottom of a camera that looks up
-	w = ghost("corpse", 45, -30)
-	w.start()
-	set(w.client, 1.2, 0.7)
-	w.client.step(60)
-	w.client.camera.pitch = -0.4
-	w.client.step(120)
-	tilt = off(w)
-	assert(w.client.camera.pitch - tilt >= -0.001 and w.client.camera.pitch - tilt < 0.2, "at " .. w.client.camera.pitch - tilt)
+	local tilt = w.client.camera.pitch - off(w)
+	assert(tilt >= -0.001, "looks up by " .. -tilt)
 end)
 
 test("the body off the wrong edge of a camera carried on: put right too", function()

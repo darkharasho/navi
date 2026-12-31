@@ -24,6 +24,7 @@ local function world()
 	local client = dofile("tests/client.lua")
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	return { client = client, Camera = ns.Camera, Line = ns.Line }
 end
@@ -312,7 +313,7 @@ test("a frame allocates nothing", function()
 	w.Line.SetPath(route({ { 0, 0, 1 }, { 80, 10, 4 }, { 150, 0, 2 } }), 1)
 	jit.off()
 	jit.flush()
-	for _ = 1, 3 do w.Line.Draw(X, Y, 0, 5) end
+	for _ = 1, 30 do w.Line.Draw(X, Y, 0, 5) end -- until the line is worked out to its far end
 	collectgarbage()
 	collectgarbage("stop")
 	local before = collectgarbage("count")
@@ -723,6 +724,7 @@ test("a 20,000 yd route over real terrain: every frame under 3 ms, the median un
 	local ns = client.load("Navi/Camera.lua")
 	client.load("Navi/Terrain.lua")
 	client.load("Navi/Extras.lua")
+	client.load("Navi/Sweep.lua")
 	client.load("Navi/Line.lua")
 	local Camera, Line = ns.Camera, ns.Line
 	client.player.facing, client.camera.yaw = 0, 0
@@ -778,7 +780,8 @@ test("beside the route: the line begins at the player and comes over to it", fun
 			if at < 0.01 then back = back or n end
 			last = at
 		end
-		assert(back and back <= 50 + 2 * off + 2, "back on the route at " .. tostring(back))
+		assert(back and back <= 50 + 37, "back on the route at " .. tostring(back))
+		assert(back >= 50 + 25, "a short, sharp bend, back at " .. back)
 	end
 end)
 

@@ -7,6 +7,10 @@ local Caves, Terrain = Navi.Caves, Navi.Terrain
 local Usable = Engine.Usable
 
 local NEAR, AWAY = 30, 80 -- yards from a spawn where the line goes, and beyond which it comes back
+local AREA, SPREAD = 3, 100 -- spawns that make an area of an objective; yards within which they lie all round you in it
+local ABOUT = 120 -- and how far from all of those the line comes back
+local STEPS = 25 -- yards out of the area before it counts as left
+local EDGE = 150 -- yards from a spawn within which the game's own word for the quest's area is taken
 local REAIM = 100 -- yards a spawn must be nearer than the one being walked to
 local STOREY, LEFT = 10, 25 -- yards in height from a spot in a cave where it is reached, and beyond which it is left
 local READ, STEPPED = 2, 6 -- seconds a line waits for the walking map where you stand; yards after which it is asked again
@@ -306,11 +310,45 @@ end
 
 local function Outdoors() return IsOutdoors and IsOutdoors() or false end
 
--- Whether the player is at the nearest of the places, `d` yards off. A spot in a cave is reached on its own storey
--- only. Where the storey is not known, being under a roof has to do, as it does for the engine's own arrival.
+-- the game's own word for whether the player is in the quest's area
+local function Inside(quest)
+	local inside = C_Minimap and C_Minimap.IsInsideQuestBlob and C_Minimap.IsInsideQuestBlob(quest)
+	return Usable(inside) and inside == true
+end
+
+-- Whether the player is in the area an objective is spread over, though no spawn is close by: spawns all round them, or
+-- the game's own area for the quest. That one is for all its objectives, so it counts only with a spawn not far off; but
+-- where the one place known is the game's own pin, it is all there is to go by.
+local function InArea(d, map, x, y, open)
+	local places = current.places
+	if current.key == "turnin" then return false end
+	local within
+	if current.pinned then
+		within = Inside(current.quest)
+	else
+		within = places[AREA] ~= nil and d <= EDGE and (Sources.Among(places, map, x, y, SPREAD, open) or Inside(current.quest))
+	end
+	local was = current.within
+	if within then
+		current.within = { map = map, x = x, y = y }
+	elseif current.there and was and was.map == map and (was.x - x) ^ 2 + (was.y - y) ^ 2 <= STEPS ^ 2 then
+		return true -- to and fro over its edge
+	end
+	return within
+end
+
+-- Whether the player is at the nearest of the places, `d` yards off, or in the area they make up. A spot in a cave is
+-- reached on its own storey only. Where the storey is not known, being under a roof has to do, as it does for the
+-- engine's own arrival.
 local function There(near, d, map, x, y)
-	local reach = current.there and AWAY or NEAR
-	if d > reach then return false end
+	local reach = current.there and (current.places[AREA] and not near.z and ABOUT or AWAY) or NEAR
+	if d > reach then
+		-- among spots in a cave only by those in the open, and by all of them where its storey is the player's
+		local below = near.z and not current.stood
+		if below then d = select(2, Sources.Nearest(current.places, map, x, y, nil, true)) end
+		local within = d ~= nil and InArea(d, map, x, y, below)
+		return within, within and not below and near.z ~= nil or nil
+	end
 	if not near.z then return true end
 	local feet = Engine.Feet(map, x, y)
 	if feet and math.abs(feet - near.z) <= (current.there and LEFT or STOREY) then return true, true end
@@ -338,11 +376,24 @@ local function Grounded(followed, place, map, x, y)
 	return Engine.Feet(map, x, y) ~= nil or GetTime() >= asked.till
 end
 
+-- For the next report of a line where none is wanted: the last lines begun near a quest's own places.
+local NOTED = 8
+local function Note(place, map, x, y)
+	local d = place.map == map and math.sqrt((place.x - x) ^ 2 + (place.y - y) ^ 2) or math.huge
+	if d > 2 * EDGE or type(NaviDB) ~= "table" then return end
+	local list = type(NaviDB.nearby) == "table" and NaviDB.nearby or {}
+	NaviDB.nearby = list
+	table.insert(list, 1, { quest = current.quest, key = current.key, yards = math.floor(d), places = #current.places,
+		pinned = current.pinned, inside = Inside(current.quest), x = math.floor(x), y = math.floor(y) })
+	for i = #list, NOTED + 1, -1 do list[i] = nil end
+end
+
 local function Go(place)
 	mine = { map = place.map, x = place.x, y = place.y, z = place.z }
 	local map, x, y = Engine.Position()
 	mine.quiet = map and Told(map, x, y) or nil
 	saved, current.aimed, current.grounding = nil, true, nil
+	Note(place, map, x, y)
 	Trip.Start(mine)
 end
 
@@ -433,7 +484,7 @@ end
 
 local function Make(quest, goal)
 	return { quest = quest.id, key = goal.key, title = quest.title, words = goal.words, places = goal.places,
-		once = goal.once, only = goal.only, groups = goal.groups }
+		once = goal.once, only = goal.only, groups = goal.groups, pinned = goal.pinned }
 end
 
 -- whether the objective being followed is still to be done
@@ -456,7 +507,7 @@ local function Keep(followed, quest, scan, pause)
 	end
 	if fresh then
 		followed.title, followed.words, followed.places = quest.title, fresh.words, fresh.places
-		followed.once, followed.only, followed.groups = fresh.once, fresh.only, fresh.groups
+		followed.once, followed.only, followed.groups, followed.pinned = fresh.once, fresh.only, fresh.groups, fresh.pinned
 	elseif type(followed.key) == "string" and followed.key:find("^special") or not followed.title then
 		return
 	end

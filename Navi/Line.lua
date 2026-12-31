@@ -25,7 +25,7 @@ local STALE = 0.1 -- seconds after which the ground line's last place for the pl
 local Line = { BLUE = { 0.10, 0.65, 1 }, opacity = 1, thickness = 1 }
 Navi.Line = Line
 
-local Camera, Terrain, Engine, Air, Hills = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air, Navi.Hills
+local Camera, Terrain, Engine, Air, Hills, Sweep = Navi.Camera, Navi.Terrain, Navi.Engine, Navi.Air, Navi.Hills, Navi.Sweep
 local BLUE = Line.BLUE
 local frame = CreateFrame("Frame", nil, Camera.overlay)
 frame:SetAllPoints(Camera.overlay)
@@ -67,11 +67,6 @@ local MOST, EASE = 0.15, 4 -- yards the feet move in a frame at most, and a seco
 local LEFT = 10 -- yards between frames that are a jump, not a walk
 local AWAY = 0.5 -- seconds without a frame after which the feet start over
 local SLACK = 6 -- yards at most that the feet are still settling by
-local JOIN = 15 -- yards off the line within which it is drawn from the player on: past that the trip is planned again
-local BENDS = 2 -- yards it takes to get back to the route for each yard off it
-local REST = 1 -- yards of route there have to be left for that
-local TOWARDS = 3 -- a second: how fast it comes over to the player once it can
-local HOLD = 0.5 -- seconds it keeps to the route after a wall or a ledge was found between
 local SWAP = 1 -- seconds the old line is kept at most while a new one is worked out
 
 ---------------------------------------------------------------- the path, a sample a yard
@@ -522,7 +517,7 @@ local function Prepare(segment, map, now)
 	end
 	Ease(now)
 	Retry(map, now)
-	local need, last, budget = path.arc[segment] + REACH + LEAD, path.stretch[segment].stop, FILL
+	local need, last, budget = path.arc[segment] + REACH + max(LEAD, Sweep.needs), path.stretch[segment].stop, FILL
 	while path.hi < last and (path.hi < segment or path.arc[path.hi] < need) do
 		local leg = path.legs[path.leg[path.hi + 1]]
 		if not leg.done then return end -- still being cut into samples
@@ -565,6 +560,9 @@ local feetMap, feetX, feetY, feetTime, feetSource, feetTarget, feetOff, feetDrop
 local feetAt, feetFrom -- the height last given, and the last one given on the ground, on a floor known there
 local feetSure -- whether they came down on their floor: the walking map knows no roofs, and does not overrule that
 local feetUp -- whether they were off the ground in the last frame
+-- for Line.sure: when they left the ground; adrift, carried or in a fall, so that the floors they pass say nothing; and
+-- when the next look for a spot with one floor is due. One table: the file is at its limit of locals.
+local sure = { looked = 0, kept = 5, astray = 4, look = Navi.Extra("floors") }
 
 local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	local terrain = Terrain and Terrain.Height(map, x, y)
@@ -605,8 +603,18 @@ local function Feet(map, x, y, walk, segment, fraction, distance, now)
 	-- The true floor, where the floors are known: the walking map only says which, or the line where it goes on from
 	-- the floor the feet are on. Where there is no walking map the line says which to start on.
 	local falling = Air ~= nil and Air.Falling()
+	if falling then Line.fellAt = now end
 	local landed = going and feetUp and not falling
 	feetUp = falling
+	sure.fall = falling and (sure.fall or now) or nil
+	-- Line.sure says the feet are on the floor the line has them on: they have passed a spot with one floor, and nothing
+	-- since may have put them on another
+	-- more than a second off the ground is a fall, not a hop
+	sure.adrift = sure.fall and now - sure.fall > 1 or Air and (Air.Carried() or Air.Aloft()) or false
+	-- Not drawn for a moment, as when the camera is lost, the feet start over: still trusted if that is here, and at the
+	-- height they were.
+	if sure.adrift or not (moved and moved <= LEFT) or now - feetTime > sure.kept then Line.sure = false end
+	sure.was = not going and Line.sure and feetAt or nil
 	local by = line and feetAt and distance <= BY and abs(line - feetAt) <= FLOOR -- a line on their floor to go by
 	-- come down from a glide, they are on the floor found there, and the line may still be up where it began
 	local down, floored, beside
@@ -774,104 +782,15 @@ local function HideFrom(first)
 	shown = first - 1
 end
 
----------------------------------------------------------------- the near end
--- The route begins where it is nearest, which may be the other side of the street. What is drawn begins at the player:
--- beside them it is moved over to them, and less and less so on from there. Only the drawing: nothing is planned anew.
-local joinX, joinY, joinAt, joinLong = 0, 0, 0, 0 -- yards it is moved, from where along the path, and over how many
-local joinShare, joinTime, joinBarred = 0, nil, nil -- how much of the way it has come over, when, and when it could not
-
--- the part of that at `arc` yards along the path, and how fast that falls a yard
-local function Joined(arc)
-	local u = (arc - joinAt) / joinLong
-	if u >= 1 then return 0, 0 end
-	if u <= 0 then return 1, 0 end
-	return 1 - u * u * (3 - 2 * u), -6 * u * (1 - u) / joinLong
-end
-
--- the height of the ground where the line is moved to, from the height it has on the route
-local function Beside(map, x, y, height)
-	return Terrain and Terrain.Floor and Terrain.Floor(map, x, y, height, STAIR) or height
-end
-
--- whether one can walk along the line so moved: no wall between, no ledge, and the ground is known to go on
-local function Passable(map, segment)
-	local Walls, heights, walls = Navi.Walls, path.ground, nil
-	if not (heights and Terrain and Terrain.Floor and Terrain.Has(map)) then return true end
-	walls = Walls and Walls.Has(map)
-	local x, y, z
-	local i, last = segment, path.stretch[segment].stop
-	while i <= last and path.arc[i] < joinAt + joinLong + 1 do
-		-- a yard at a time is too far for a wall: half way between two samples as well
-		for half = 0, i < last and 1 or 0 do
-			local j = i + half
-			local by = Joined((path.arc[i] + path.arc[j]) / 2)
-			local x2, y2 = (path.x[i] + path.x[j]) / 2 + joinX * by, (path.y[i] + path.y[j]) / 2 + joinY * by
-			local height = heights[i]
-			if not height then return false end
-			local z2 = Terrain.Floor(map, x2, y2, height, 2)
-			if not z2 or abs(z2 - height) > FLOOR then return false end
-			if x then
-				if abs(z2 - z) > APART then return false end
-				if walls and Walls.Between(map, x, y, z, x2, y2, z2) then return false end
-			end
-			x, y, z = x2, y2, z2
-		end
-		i = i + 1
-	end
-	return true
-end
-
-local function Join(map, x, y, segment, fraction, distance, now)
-	local dt = joinTime and now - joinTime or 0
-	if not joinTime or dt < 0 or dt > AWAY then joinShare, joinBarred, dt = 1, nil, 0 end
-	joinTime = now
-	local arc, rest = path.arc[segment], path.arc[path.stretch[segment].stop]
-	joinAt, joinLong = arc, 0
-	if fraction > 0 then joinAt = arc + fraction * (path.arc[segment + 1] - arc) end
-	if distance > JOIN or distance < 1e-3 or rest - joinAt < REST then
-		if distance > JOIN then joinShare = 0 end
-		return
-	end
-	if joinBarred and now - joinBarred < HOLD and now >= joinBarred then return end
-	joinShare = min(1, joinShare + TOWARDS * dt)
-	if joinShare <= 0 then return end
-	local px, py = path.x[segment], path.y[segment]
-	if fraction > 0 then
-		px, py = px + (path.x[segment + 1] - px) * fraction, py + (path.y[segment + 1] - py) * fraction
-	end
-	joinX, joinY = (x - px) * joinShare, (y - py) * joinShare
-	joinLong = min(rest - joinAt, max(START, distance * BENDS))
-	if not Passable(map, segment) then joinLong, joinShare, joinBarred = 0, 0, now end
-end
-
+---------------------------------------------------------------- the ribbon
 -- a cross-section of the ribbon in camera terms: its middle, and one yard to the left of it; and its middle in the world
 local nearer, farther = {}, {}
 local width, height = 0, 0 -- of the screen
 
 -- the section at t of the way from sample i to the next
 local function Section(s, i, t, feet)
-	local j = t > 0 and i + 1 or i
-	local x, y = path.x[i] + (path.x[j] - path.x[i]) * t, path.y[i] + (path.y[j] - path.y[i]) * t
-	local nx, ny = path.nx[i] + (path.nx[j] - path.nx[i]) * t, path.ny[i] + (path.ny[j] - path.ny[i]) * t
-	local heights = path.ground or path.z
-	local z = heights[i] and heights[i] + (heights[j] - heights[i]) * t - feet or 0
-	local across = path.lean
-	local lean = across and across[i] and across[i] + ((across[j] or across[i]) - across[i]) * t or 0
-	if joinLong > 0 then
-		local by, falls = Joined(path.arc[i] + (path.arc[j] - path.arc[i]) * t)
-		if by > 0 then
-			x, y = x + joinX * by, y + joinY * by
-			if path.ground and heights[i] then
-				local own = z + feet
-				z = z + (Beside(path.map[i], x, y, own) - own) * min(1, by * 4)
-			end
-			-- it runs aslant to the route there
-			local dx, dy = ny + joinX * falls, -nx + joinY * falls
-			local n = sqrt(dx * dx + dy * dy)
-			if n > 1e-6 then nx, ny = -dy / n, dx / n end
-			lean = lean * (1 - by)
-		end
-	end
+	local x, y, z, nx, ny, lean = Sweep.Place(path, i, t)
+	z = z and z - feet or 0
 	local r, u, d = Camera.View(x, y, z)
 	local lr, lu, ld = Camera.View(x + nx, y + ny, z + lean)
 	s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8] = r, u, d, lr - r, lu - u, ld - d, nx, ny
@@ -1135,7 +1054,7 @@ local function Paint(i, mid, from, to, now)
 end
 
 local function Ribbon(segment, fraction, feet, now)
-	Line.feet = feet -- the height the line is drawn from
+	Line.feet, Line.fedAt = feet, now -- the height the line is drawn from, and when
 	Style()
 	local arc, last = path.arc, path.stretch[segment].stop
 	local at = arc[segment]
@@ -1194,6 +1113,7 @@ local function Swap(x, y, now)
 		else
 			ready = true
 		end
+		ready = Sweep.Soften(path, map, (Nearest(i, x, y))) and ready
 	end
 	coming.since = coming.since or now
 	if ready or now - coming.since > SWAP or now < coming.since then
@@ -1247,6 +1167,7 @@ function Line.Draw(x, y, feet, now, hidden)
 				path.lean, path.rise, path.goal = {}, {}, {} end
 				Prepare(segment, map, now)
 			end
+			Sweep.Soften(path, map, segment)
 			if hidden then
 				feetMap = nil
 				HideFrom(1)
@@ -1257,11 +1178,20 @@ function Line.Draw(x, y, feet, now, hidden)
 			if Navi.Jumps then
 				Navi.Watched(Navi.Jumps.See, path, segment, map, x, y, standing, feetSource, feetDoubt ~= nil, feet, now)
 			end
+			local first, part = Sweep.Lay(path, map, x, y, segment, fraction, distance, now)
 			Stand(x, y)
 			local onTerrain = path.ground and (feetSource == "terrain" or feetSource == "floor")
 			if not Hills(Look, segment, map, standing, now, onTerrain) then path.hidden = nil end
-			Join(map, x, y, segment, fraction, distance, now)
-			Ribbon(segment, fraction, standing, now)
+			-- drawn from the player on, and without the route's corners
+			Ribbon(first, part, standing, now)
+			if sure.was and abs(standing - sure.was) > 3 then Line.sure = false end
+			Line.fedMap, Line.fedX, Line.fedY = map, x, y
+			-- so far from the line the feet are not led up a stair by it: sure only where there is one floor
+			if Navi.Corpse and not (Line.sure and distance <= sure.astray or sure.adrift or feetUp) and now >= sure.looked then
+				sure.looked = now + 0.5
+				local ran, one = sure.look(Navi.Corpse.OneFloor, map, x, y, standing)
+				Line.sure = ran and one or false
+			end
 		end
 	end
 	HideFrom(used + 1)

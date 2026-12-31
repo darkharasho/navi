@@ -3,6 +3,7 @@ local _, Navi = ...
 
 local Engine, Line, Camera, Map = Navi.Engine, Navi.Line, Navi.Camera, Navi.Map
 
+local LEFT, RIGHT = 20, 250 -- the panel's two columns: how the line looks, and the rest
 local ASIDE = 200 -- how far right of the middle the panel opens, clear of the line ahead of the character
 
 local DEFAULTS = {
@@ -10,6 +11,9 @@ local DEFAULTS = {
 	lineColor = { Line.BLUE[1], Line.BLUE[2], Line.BLUE[3] },
 	opacity = 100, -- percent
 	thickness = 100, -- percent
+	curve = 36, -- yards
+	softness = 8, -- yards
+	pull = 35, -- percent
 	hideInCombat = false,
 	minimap = true,
 	minimapPin = "navi",
@@ -18,9 +22,10 @@ local DEFAULTS = {
 	wayToBody = true,
 	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
-local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 } } -- lowest, highest, step
+local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 }, curve = { 4, 80, 2 }, softness = { 0, 20, 1 }, pull = { 0, 100, 5 } } -- lowest, highest, step
+local UNITS = { curve = " yd", softness = " yd" }
 local PINS = { navi = "Navi", dot = "Dot", order = { "navi", "dot" } }
-local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "hideInCombat", "minimap",
+local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "curve", "softness", "pull", "hideInCombat", "minimap",
 	"minimapPin", "friendOfFishes", "followQuests", "wayToBody", "topMessage" }
 
 local Settings = {}
@@ -79,6 +84,9 @@ local APPLY = {
 	lineColor = Colour,
 	opacity = function() Line.opacity = Settings.Get("opacity") / 100 end,
 	thickness = function() Line.thickness = Settings.Get("thickness") / 100 end,
+	curve = function() Navi.Sweep.Length(Settings.Get("curve")) end,
+	softness = function() Navi.Sweep.Softness(Settings.Get("softness")) end,
+	pull = function() Navi.Sweep.Pull(Settings.Get("pull") / 100) end,
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
 	minimapPin = function() end, -- read as the pin is covered, in every frame
@@ -137,7 +145,7 @@ end
 local function Checkbox(key, words, tip, y)
 	local box = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 	box:SetSize(26, 26)
-	box:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, y)
+	box:SetPoint("TOPLEFT", panel, "TOPLEFT", RIGHT - 4, y)
 	box.Text:SetText(words)
 	Tooltip(box, tip)
 	box:SetScript("OnClick", function(self) Settings.Set(key, self:GetChecked() and true or false) end)
@@ -159,7 +167,7 @@ end
 local function Swatch(y)
 	local button = CreateFrame("Button", nil, panel)
 	button:SetSize(200, 22)
-	button:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y)
+	button:SetPoint("TOPLEFT", panel, "TOPLEFT", LEFT, y)
 	local rim = button:CreateTexture(nil, "BACKGROUND")
 	rim:SetColorTexture(1, 1, 1, 1)
 	rim:SetSize(18, 18)
@@ -179,7 +187,7 @@ local function Slider(key, words, y)
 	local low, high, step = unpack(RANGES[key])
 	local slider = CreateFrame("Slider", nil, panel, "UISliderTemplate")
 	slider:SetSize(200, 17)
-	slider:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y)
+	slider:SetPoint("TOPLEFT", panel, "TOPLEFT", LEFT, y)
 	slider:SetMinMaxValues(low, high)
 	slider:SetValueStep(step)
 	slider:SetObeyStepOnDrag(true)
@@ -194,7 +202,7 @@ local function Slider(key, words, y)
 		showing = true
 		slider:SetValue(value)
 		showing = false
-		amount:SetText(value .. "%")
+		amount:SetText(value .. (UNITS[key] or "%"))
 	end
 end
 
@@ -213,19 +221,30 @@ local function Choice(key, order)
 end
 
 local function Styles(y)
-	Label(panel, "Top message", "TOPLEFT", 20, y)
+	Label(panel, "Top message", "TOPLEFT", RIGHT, y)
 	for i, button in ipairs(Choice("topMessage", Navi.Styles.order)) do
-		button:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, y - 20 * i)
+		button:SetPoint("TOPLEFT", panel, "TOPLEFT", RIGHT, y - 20 * i)
 		button.text:SetText(Navi.Styles[Navi.Styles.order[i]].name)
 	end
 end
 
 local function Pins(y)
-	Label(panel, "Minimap pin", "TOPLEFT", 20, y)
+	Label(panel, "Minimap pin", "TOPLEFT", RIGHT, y)
 	for i, button in ipairs(Choice("minimapPin", PINS.order)) do
-		button:SetPoint("TOPLEFT", panel, "TOPLEFT", 56 + 56 * i, y + 2)
+		button:SetPoint("TOPLEFT", panel, "TOPLEFT", RIGHT + 36 + 56 * i, y + 2)
 		button.text:SetText(PINS[PINS.order[i]])
 	end
+end
+
+-- a button that puts some of the settings back
+local function Reset(words, x, keys)
+	local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	button:SetSize(95, 22)
+	button:SetPoint("TOPLEFT", panel, "TOPLEFT", x, -456)
+	button:SetText(words)
+	button:SetScript("OnClick", function()
+		for _, key in ipairs(keys) do Settings.Set(key, DEFAULTS[key]) end
+	end)
 end
 
 local function SavePlace(self)
@@ -249,7 +268,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(240, 508)
+	panel:SetSize(470, 505)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -260,25 +279,28 @@ local function Build()
 	panel.TitleText:SetText("Navi")
 	Restore()
 
-	Checkbox("preferRoads", "Prefer roads", "Keep to roads, even where cutting across is a good deal shorter.", -32)
-	Swatch(-64)
-	Slider("opacity", "Opacity", -112)
-	Slider("thickness", "Thickness", -156)
-	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -186)
-	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -214)
-	Pins(-246)
-	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -270)
-	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -298)
-	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -326)
-	Styles(-358)
+	-- the panel does without its picture if need be
+	local drawn, picture = pcall(Navi.Preview.Make, panel, 430, 150)
+	if drawn then picture:SetPoint("TOPLEFT", panel, "TOPLEFT", LEFT, -32) else Navi.Record("preview: " .. tostring(picture)) end
 
-	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-	reset:SetSize(100, 22)
-	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", 70, -468)
-	reset:SetText("Reset")
-	reset:SetScript("OnClick", function()
-		for _, key in ipairs(ORDER) do Settings.Set(key, DEFAULTS[key]) end
-	end)
+	Swatch(-196)
+	Slider("opacity", "Opacity", -240)
+	Slider("thickness", "Thickness", -284)
+	Slider("curve", "Curve from you", -328)
+	Slider("softness", "Corner softness", -372)
+	Slider("pull", "Pull towards you", -416)
+
+	Checkbox("preferRoads", "Prefer roads", "Keep to roads, even where cutting across is a good deal shorter.", -192)
+	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -220)
+	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -248)
+	Pins(-280)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -304)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -332)
+	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -360)
+	Styles(-392)
+
+	Reset("Reset curve", LEFT, { "curve", "softness", "pull" })
+	Reset("Reset all", LEFT + 105, ORDER)
 
 	UISpecialFrames[#UISpecialFrames + 1] = "NaviSettingsFrame" -- Escape closes it
 end

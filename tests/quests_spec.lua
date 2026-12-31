@@ -228,6 +228,87 @@ case("there: the line goes, stays away around the spawns, and comes back beyond 
 	is(#h.notes, 1, "the same objective is not announced again")
 end)
 
+-- one objective spread over spawns 85 yd to every side of a middle that has none
+local function spread(places, setup)
+	local o = world()
+	o.quests, o.watches = { o.quests[1] }, { 1 }
+	o.places = { [1] = { objectives = { places } } }
+	o.before = setup
+	h.start(o)
+	follow()
+end
+local RING = { { at(415, 0) }, { at(500, 85) }, { at(500, -85) }, { at(585, 0) } }
+
+case("in a large area the line is gone between its spawns too, and back outside", function()
+	spread(RING)
+	assert(h.Trip.Active(), "no line on the way there")
+	h.place(at(500, 0))
+	run(3)
+	is(h.Trip.Active(), false, "85 yd from every spawn, among them:")
+	h.place(at(460, 45))
+	run(3)
+	is(h.Trip.Active(), false, "at the edge of them:")
+	h.place(at(285, 0))
+	run(3)
+	is(h.Trip.Active(), true, "130 yd outside:")
+end)
+
+case("to and fro over the edge of the game's area: no line until it is left", function()
+	local edge = 300
+	spread(RING, function() C_Minimap.IsInsideQuestBlob = function()
+		return h.client.player.x >= h.at(edge, 0)
+	end end)
+	h.place(at(edge + 1, 0))
+	run(3)
+	for i = 1, 10 do
+		h.place(at(edge + (i % 2 == 0 and 1 or -1), 0))
+		run(2)
+		is(h.Trip.Active(), false, "step " .. i .. ":")
+	end
+	h.place(at(edge - 40, 0))
+	run(3)
+	is(h.Trip.Active(), true, "40 yd out:")
+end)
+
+case("a quest known only by the game's pin: no line anywhere in the game's area for it", function()
+	local inside = false
+	local o = world()
+	o.quests = { { id = 1, title = "Kobold Candles", level = 5, objectives = { { text = "Candle: 0/8" } },
+		pin = { h.ELWYNN, at(500, 0) } } }
+	o.places, o.watches = {}, { 1 }
+	o.before = function() C_Minimap.IsInsideQuestBlob = function() return inside end end
+	h.start(o)
+	follow()
+	assert(h.Trip.Active(), "no line on the way there")
+	h.place(at(300, 0))
+	inside = true
+	run(3)
+	is(h.Trip.Active(), false, "in it, 200 yd from the pin:")
+	inside = false
+	h.place(at(200, 0))
+	run(3)
+	is(h.Trip.Active(), true, "out of it:")
+end)
+
+case("the game's own area for the quest counts, but not far from this objective's spawns nor for a single one", function()
+	local function inside() C_Minimap.IsInsideQuestBlob = function(id) return id == 1 end end
+	spread(RING, inside)
+	h.place(at(300, 0))
+	run(3)
+	is(h.Trip.Active(), false, "in the area, 115 yd off:")
+	h.place(at(200, 0))
+	run(3)
+	is(h.Trip.Active(), true, "215 yd off, by another objective of it:")
+	spread({ { at(500, 0) } }, inside)
+	h.place(at(400, 0))
+	run(3)
+	is(h.Trip.Active(), true, "one spawn, 100 yd off:")
+	spread(RING, function() C_Minimap.IsInsideQuestBlob = function() return h.client.hidden() end end)
+	h.place(at(300, 0))
+	run(3)
+	is(h.Trip.Active(), true, "the game does not say:")
+end)
+
 case("there and done: on to the next", function()
 	with()
 	follow()

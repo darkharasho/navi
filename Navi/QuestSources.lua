@@ -319,6 +319,38 @@ function Sources.Nearest(places, map, x, y, skip, open)
 	return best, least and math.sqrt(least)
 end
 
+local turns = {} -- of the places about the player, which way each lies
+
+-- Whether a spot is among the places: some within `reach` yards on every side of it, so that no half of the way round is
+-- without one. `open` leaves out those in a cave.
+function Sources.Among(places, map, x, y, reach, open)
+	local n = 0
+	local function Look(list)
+		for i = 1, #list do
+			local place = list[i]
+			local dx, dy = place.x - x, place.y - y
+			if place.map == map and dx * dx + dy * dy <= reach * reach and not (open and place.z) then
+				n = n + 1
+				turns[n] = math.atan2(dy, dx)
+			end
+		end
+	end
+	if places.cells then
+		for _, cell in ipairs(places.cells) do
+			if cell.map == map and cell.x - x <= reach and x - cell.x - CELL <= reach and cell.y - y <= reach
+				and y - cell.y - CELL <= reach then Look(cell) end
+		end
+	else
+		Look(places)
+	end
+	for i = #turns, n + 1, -1 do turns[i] = nil end
+	if n < 3 then return false end
+	table.sort(turns)
+	local gap = turns[1] + 2 * math.pi - turns[n]
+	for i = 2, n do gap = math.max(gap, turns[i] - turns[i - 1]) end
+	return gap < math.pi
+end
+
 local function Convert(goal, zones, pause)
 	local places, seen = { cells = {}, index = {} }, 0
 	local groups = {}
@@ -421,7 +453,7 @@ local function FromGame(quest, scan, pause)
 		point = Point(uiMap, x, y)
 	end
 	if not point then return {} end
-	return { { key = key, words = words, places = { point } } }
+	return { { key = key, words = words, places = { point }, pinned = true } }
 end
 
 -- What is left to do of a quest and where. `scan` is a table shared by the quests of one look; `pause` is called
