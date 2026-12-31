@@ -449,12 +449,12 @@ local function walk(seconds, until_)
 				local q = path[at]
 				local d = math.sqrt((q.x - p.x) ^ 2 + (q.y - p.y) ^ 2)
 				if d <= left then
-					h.place(q.x, q.y)
+					h.place(q.x, q.y, p.map)
 					left, at = left - d, at + 1
-					local ground = h.Navi.Terrain.Height(0, q.x, q.y)
+					local ground = h.Navi.Terrain.Height(p.map, q.x, q.y)
 					h.client.indoors = q.z ~= nil and (not ground or q.z < ground - 8)
 				else
-					h.place(p.x + (q.x - p.x) / d * left, p.y + (q.y - p.y) / d * left)
+					h.place(p.x + (q.x - p.x) / d * left, p.y + (q.y - p.y) / d * left, p.map)
 					left = 0
 				end
 			end
@@ -1051,6 +1051,105 @@ case("on the surface, a spot close by: there, with no line, as before", function
 		run(12)
 		is(h.Trip.Active(), false, "there:")
 	end
+end)
+
+---------------------------------------------------------------- caves the walking maps have not got
+local ZORAM = { 1, 3950, 930 }
+-- the quest is above the druid's own level
+local function deepQuest(id, title, level, from)
+	start(id, title, false, from, nil, function() h.client.level = level end)
+	h.client.indoors = false
+end
+
+-- the line goes to where the map of the cave ends, and gets there
+local function toWayIn(x, y, z)
+	local goal = assert(h.Trip.Goal(), "no trip: " .. tostring(h.lastNote()))
+	assert(math.abs(goal.x - x) < 1 and math.abs(goal.y - y) < 1 and goal.z and math.abs(goal.z - z) < 1,
+		("led to %.0f, %.0f, %s"):format(goal.x, goal.y, tostring(goal.z)))
+	local path = assert(h.Trip.Snapshot().path, "no line")
+	local last = path[#path]
+	assert(math.sqrt((last.x - x) ^ 2 + (last.y - y) ^ 2) < 12 and math.abs(last.z - z) < 4,
+		("the line ends at %.0f, %.0f, %.0f"):format(last.x, last.y, last.z))
+end
+
+case("past the map: Researching the Corruption: to the pool in Blackfathom's cave, from the shore and from the hill over it", function()
+	for _, from in ipairs({ ZORAM, { 1, 4144.8, 668.2 }, { 1, 4255.7, 665.5 } }) do
+		deepQuest(1275, "Researching the Corruption", 24, from)
+		follow()
+		run(12)
+		local goal = assert(h.Trip.Goal(), "no trip: " .. tostring(h.lastNote()))
+		is(goal.z, -17)
+		-- a first look from far off may end at the pool's edge; walked, the line goes on into it
+		local path = assert(h.Trip.Snapshot().path, "no line")
+		assert(path[#path].z < -10, "the line ends up at " .. path[#path].z)
+		assert(walk(400, function() return not h.Trip.Active() end), "never there")
+		local p = h.client.player
+		local feet = h.Navi.Engine.Feet(1, p.x, p.y)
+		print(("     from %.0f, %.0f: there at %.0f, %.0f, feet %s"):format(from[2], from[3], p.x, p.y, tostring(feet)))
+		assert(math.sqrt((p.x - 4151) ^ 2 + (p.y - 896) ^ 2) <= 30 and feet and feet < -5, "the line ended elsewhere")
+		run(20)
+		is(h.Trip.Active(), false, "a line again, there:")
+	end
+end)
+
+case("past the map: in Blackfathom's cave, beyond the map: no line back to the hill, and one again once outside", function()
+	deepQuest(1275, "Researching the Corruption", 24, ZORAM)
+	follow()
+	run(12)
+	assert(walk(300, function() return not h.Trip.Active() end), "never there")
+	-- on down the tunnel and through the halls, which the client may call outdoors
+	for _, indoors in ipairs({ true, false }) do
+		h.client.indoors = indoors
+		for _, spot in ipairs({ { 4168, 916 }, { 4203, 920 }, { 4265, 900 }, { 4281, 851 }, { 4226, 770 }, { 4256, 666 } }) do
+			h.place(spot[1], spot[2], 1)
+			run(6)
+			is(h.Trip.Active(), false, "a line in the cave:")
+		end
+	end
+	h.client.indoors = false
+	h.place(ZORAM[2], ZORAM[3], 1)
+	run(12)
+	toWayIn(4151, 896, -17)
+end)
+
+case("past the map: a trip up the hill saved by an earlier version is led to the cave instead", function()
+	deepQuest(1275, "Researching the Corruption", 24, { 1, 4144.8, 668.2 })
+	h.client.level = 24
+	follow()
+	run(12)
+	local files = h.disk()
+	local goal = h.Trip.Goal()
+	for _, spot in ipairs({ { 4255.739826464844, 665.5415887451172 }, { 4187.9, 934.1 } }) do
+		local quest = files.NaviCharDB.quest
+		quest.x, quest.y = spot[1], spot[2]
+		files.NaviEngineCharDB.journey = { map = 1, x = spot[1], y = spot[2] }
+		start(1275, "Researching the Corruption", false, { 1, 4144.8, 668.2 }, files, function() h.client.level = 24 end)
+		run(30)
+		toWayIn(goal.x, goal.y, -17)
+	end
+end)
+
+case("past the map: the deep end of Shadow Hold and the tunnels of the Sunken Temple: to where their maps end", function()
+	deepQuest(5242, "A Final Blow", 58, { 1, 5100, -340 })
+	follow()
+	run(20)
+	toWayIn(5260, -656, 259)
+	deepQuest(1475, "Into The Temple of Atal'Hakkar", 52, { 0, -10440, -3600 })
+	follow()
+	run(20)
+	toWayIn(-10404, -3836, -41)
+end)
+
+case("past the map: what lives outside keeps its spots over such a cave", function()
+	deepQuest(1275, "Researching the Corruption", 24, ZORAM)
+	local x, y = 4300, 900
+	local function sources(...)
+		local list = {}
+		for i, spot in ipairs({ ... }) do list[i] = { map = 1, x = spot[1], y = spot[2] } end
+		return h.Navi.Unmapped.WayIn(list, function() end)
+	end
+	assert(sources({ x, y }, { x + 9, y }), "one that lives in the cave is not led into it")
+	is(sources({ x, y }, { 3600, 900 }, { 3650, 900 }), nil)
 end)
 
 h.finish()
