@@ -92,7 +92,7 @@ Click the fairy on your minimap, or type `/navi settings`.
 | **Follow my quests** | Leads you from one quest objective to the next. Off until you turn it on |
 | **Show the way to your body** | Leads you back after you die. On unless you'd rather wander |
 | **Top message** | Fairy, Plaque, GPS or Floating words |
-| **Reset** | Puts it all back |
+| **Reset all** | Puts everything back |
 
 ## Install
 
