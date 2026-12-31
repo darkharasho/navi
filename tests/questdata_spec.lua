@@ -856,7 +856,8 @@ local function ledInAndOn(id, from, far)
 end
 
 case("The Grizzled Den: led in and walked on to its far end with no line, the next starts on your floor", function()
-	ledInAndOn(313, { -5719, -95 }, { -5359, -230, 362 })
+	-- from the side of its mouth: up the hill the cave of Old Icebeard, who drops the same, is nearer
+	ledInAndOn(313, { -5760, -240 }, { -5359, -230, 362 })
 end)
 
 case("Night Web's Hollow: led in and walked on to its far end with no line, the next starts on your floor", function()
