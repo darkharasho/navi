@@ -613,6 +613,20 @@ case("the flight map opened while a long way is still being weighed: the flight 
 	is(ns.Path.budget, usual, "with the map closed, a frame:")
 end)
 
+-- Most of it a swim up the coast, where nothing is ever out of sight: it took 150 s, and a trip waited for it.
+case("the whole way from Stormwind to Silverpine on foot is found in seconds", function()
+	start()
+	assert(Engine.LoadMaps())
+	run(5)
+	local function at(x, y) return { map = 0, x = x, y = y, z = Navi.Terrain.Height(0, x, y) } end
+	local from, to = at(-8354, 524), at(KEEP[2], KEEP[3])
+	local began = os.clock()
+	local path = ns.Path.FindSync(0, from, to, nil, ns.Hazards.Profile(from, to))
+	local took = os.clock() - began
+	assert(path and #path > 100, "no way")
+	assert(took < 30, ("took %.0f s"):format(took))
+end)
+
 -- A teleport that saves a minute would only turn you round, on a way already begun.
 case("a class teleport has to save five minutes, as the Hearthstone does", function()
 	druid()
