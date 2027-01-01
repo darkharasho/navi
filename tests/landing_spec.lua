@@ -354,6 +354,27 @@ local function beyond(point)
 	return best
 end
 
+-- The ledge on the face of Stonewrought Dam, 12 yards under its deck, has no way off it. The walking map's cells there
+-- have the deck too: a line went straight up the wall to it.
+case("on the ledge of Stonewrought Dam no line goes up to the deck", function()
+	start()
+	for id in pairs({ [7] = true, [14] = true, [6] = true }) do ns.charDB.taxi[id] = true end
+	place(0, -4722.4, -3358)
+	client.ground = function() return 298.6 end
+	Trip.Start({ map = 0, x = -712.69, y = -1675.95 })
+	for _ = 1, 60 do
+		run(0.25)
+		local path = Trip.Snapshot().path
+		assert(not path, "a line that starts at " .. tostring(path and (path[1].z or path[1].ground)))
+	end
+	-- on the deck itself there is a way
+	place(0, -4745, -3354.3)
+	client.ground = function() return 310.3 end
+	Trip.Start({ map = 0, x = -712.69, y = -1675.95 })
+	run(15)
+	close(Trip.Snapshot().path[1].z or Trip.Snapshot().path[1].ground, 310, 2, "the line from the deck")
+end)
+
 case("every boat and zeppelin stop: the line starts on its height", function()
 	start()
 	local stops = {}
