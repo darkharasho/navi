@@ -78,6 +78,7 @@ local function End()
 	who, visiting, shifted, shut, open, bought, asking, answered = nil, nil, nil, nil, nil, nil, nil, nil
 	if ticker then ticker:Cancel() end
 	ticker = nil
+	Engine.Hurry(false)
 end
 
 local function Meet()
@@ -104,6 +105,12 @@ local function Buy()
 	end
 end
 
+-- a look at the open flight map; the planning hurries while the answer is waited for
+local function Look()
+	Buy()
+	Engine.Hurry(open and not (bought or answered or shifted) and Trip.Active())
+end
+
 local visits = CreateFrame("Frame")
 for _, event in ipairs({ "GOSSIP_SHOW", "GOSSIP_CLOSED", "TAXIMAP_OPENED", "TAXI_NODE_STATUS_CHANGED",
 	"TAXIMAP_CLOSED", "MODIFIER_STATE_CHANGED" }) do
@@ -119,10 +126,10 @@ visits:SetScript("OnEvent", function(_, event, arg, down)
 	elseif event == "TAXIMAP_OPENED" then
 		Meet()
 		if not open then open, asking = true, GetTime() end
-		ticker = ticker or C_Timer.NewTicker(TRY, Buy)
-		Buy()
+		ticker = ticker or C_Timer.NewTicker(TRY, Look)
+		Look()
 	elseif event == "TAXI_NODE_STATUS_CHANGED" then
-		Buy()
+		Look()
 	elseif event == "TAXIMAP_CLOSED" then
 		End()
 	elseif arg == "LSHIFT" or arg == "RSHIFT" then
