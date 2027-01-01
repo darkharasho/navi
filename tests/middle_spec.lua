@@ -276,6 +276,17 @@ for _, here in ipairs({ { 9907, 2533 }, { 9880, 2527 }, { 9700, 2525 }, { 9938, 
 	end
 end
 
+-- A mound of dirt on a ledge in Stonetalon that no floor is mapped on, its height not known: from the top it was led 988
+-- yards down and round to the foot of its cliff, 40 yards under it.
+do
+	local a, b = { map = 1, x = 1207, y = 1254, z = 212 }, { map = 1, x = 1294.4, y = 1311.06 }
+	local points, yards = ns.Path.FindSync(1, a, b, nil, ns.Hazards.Profile(a, b)), 0
+	for i = 2, #points do yards = yards + math.sqrt((points[i].x - points[i - 1].x) ^ 2 + (points[i].y - points[i - 1].y) ^ 2) end
+	local last = points[#points]
+	expect(yards < 150 and (last.z or last.ground) > 195, ("ledge: %.0f yards, ending at height %.0f"):format(yards,
+		last.z or last.ground))
+end
+
 table.sort(all)
 print(("middle: all walks, median/95%% in yards: %d samples on a deck %.2f/%.2f"):format(#all, at(all, 0.5), at(all, 0.95)))
 

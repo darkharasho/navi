@@ -51,6 +51,11 @@ end)
 -- searches so much of the map that the clusters pushed each other out, and were decoded 20 times each.
 ns.Path.graphKB = 24576
 
+-- The height of the open ground, for a place given without one. Terrain.lua is loaded after this.
+function ns.GroundHeight(map, x, y)
+	return Navi.Terrain and Navi.Terrain.Height(map, x, y)
+end
+
 local CHOICES = {
 	journey = true,
 	autoTaxi = false, -- the gossip line only; Flights.lua turns it on while there is a trip

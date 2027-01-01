@@ -470,6 +470,39 @@ local RIDDEN_MOST = 4000
 """),
     ),
     "Routing/PathGrid.lua": (
+        ("""-- takes the least of the same cost among all surfaces.
+local function snap(st, k, lc, x, y, h)
+""", """-- takes the least of the same cost among all surfaces.
+local function nearest(st, k, lc, x, y, h)
+"""),
+        ("""\treturn best or any
+end
+
+-- Global grid helpers""", """\treturn best or any
+end
+
+-- A point without a height whose own cell has no floor, as a ledge too small to be mapped, took whatever is walked
+-- nearest to it: the foot of its cliff rather than the top. It takes the nearest about level with the ground at the
+-- point instead. A floor lying under the ground, as in a cave, is kept: the ground over it says nothing.
+local function snap(st, k, lc, x, y, h)
+\tlocal node = nearest(st, k, lc, x, y, h)
+\tlocal at = st.at[k]
+\tif h ~= nil or not node or not ns.GroundHeight or standing(st, k, lc) or at and at[-(lc + 1)] then
+\t\treturn node
+\tend
+\tlocal level, z = ns.GroundHeight(st.map, x, y), st.z[k][node + 1]
+\tif not level or abs(z - level) <= ZTOL then
+\t\treturn node
+\tend
+\tlocal sx, sy = spot(st, k, node)
+\tlocal over = ns.GroundHeight(st.map, st.x0 + sx * st.cs, st.y0 + sy * st.cs)
+\tif not over or abs(z - over) > 2 * ZTOL then
+\t\treturn node
+\tend
+\treturn nearest(st, k, lc, x, y, level)
+end
+
+-- Global grid helpers"""),
         ("""\t\treturn node and at[node + 1] == lc and node or nil
 """, """\t\treturn node and at[node + 1] == lc and val[node + 1] ~= 0 and node or nil
 """),
