@@ -2,7 +2,7 @@
 ## Title: Navi Maps
 ## Notes: Walking maps for Navi, loaded when a trip needs them.
 ## Author: darkharasho
-## Version: 0.1.4
+## Version: 0.1.5
 ## LoadOnDemand: 1
 ## Dependencies: Navi
 ## X-License: GPL-3.0-or-later
