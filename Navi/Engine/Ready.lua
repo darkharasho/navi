@@ -56,6 +56,41 @@ function ns.GroundHeight(map, x, y)
 	return Navi.Terrain and Navi.Terrain.Height(map, x, y)
 end
 
+-- Nobody stands higher than the highest floor there really is at their spot. The walking map's cells are 8 yards wide: on
+-- a ledge under the edge of a deck it has the deck there too, and the way began up on it. Where the floors are known,
+-- what is higher is left out of the heights a search may start from.
+local HIGH, ASIDE = 5000, 1.5 -- yards: over everything; round the spot
+local SAME, NEAR, FAR = 2, 3.5, 7 -- yards: a floor of the walking map is the highest one; over it, with such a floor; without
+local function Off(fn, unit) -- also when the game keeps it to itself
+	if not fn then return false end
+	local is = fn(unit)
+	return not canaccessvalue(is) or is == true
+end
+local function Highest(map, x, y)
+	local Floor = Navi.Terrain and Navi.Terrain.Floor
+	if not Floor or Off(IsFalling) or Off(IsSwimming) or Off(IsFlying) or Off(UnitOnTaxi, "player") then return end
+	local top, _, own = Floor(map, x, y, HIGH, 0)
+	if not (top and own) then return end -- the ground alone: a floor the data lacks may be over it
+	for _, off in ipairs({ { ASIDE, 0 }, { -ASIDE, 0 }, { 0, ASIDE }, { 0, -ASIDE } }) do
+		top = math.max(top, Floor(map, x + off[1], y + off[2], HIGH, 0) or top)
+	end
+	return top
+end
+
+local held = ns.Floor.Band
+function ns.Floor.Band(map, x, y)
+	local band = held(map, x, y)
+	local top = Highest(map, x, y)
+	if not top then return band end
+	local high = top + FAR
+	for _, z in ipairs(Engine.Floors(map, x, y) or {}) do
+		if math.abs(z - top) <= SAME then high = top + NEAR end
+	end
+	if band and band.hi <= high then return band end
+	local low = band and band.lo <= top and band.lo or -HIGH
+	return { map = map, lo = low, hi = high, anchors = {} }
+end
+
 local CHOICES = {
 	journey = true,
 	autoTaxi = false, -- the gossip line only; Flights.lua turns it on while there is a trip
