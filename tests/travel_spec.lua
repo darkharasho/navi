@@ -613,6 +613,28 @@ case("the flight map opened while a long way is still being weighed: the flight 
 	is(ns.Path.budget, usual, "with the map closed, a frame:")
 end)
 
+-- With 2.4 ms a frame it took 11 s, and far longer in a game that draws fewer frames.
+case("a long way: the first line is there within 5 s, in a hurry only until then and not in a fight", function()
+	druid()
+	local usual = ns.Path.budget
+	begin({ 0, -8872.3, 641.1 }, KEEP)
+	run(0.5)
+	assert(not Engine.Plan(), "a plan at once")
+	assert(ns.Path.budget > usual, "no hurry")
+	client.combat = true
+	run(0.1)
+	is(ns.Path.budget, usual, "in a fight, a frame:")
+	client.combat = false
+	client.fire("PLAYER_REGEN_ENABLED")
+	until_(5, function() return Engine.Plan() end, "the first way")
+	run(0.1)
+	is(ns.Path.budget, usual, "with a way, a frame:")
+	begin({ 0, -8872.3, 641.1 }, KEEP)
+	Trip.Cancel()
+	run(0.1)
+	is(ns.Path.budget, usual, "given up, a frame:")
+end)
+
 -- Most of it a swim up the coast, where nothing is ever out of sight: it took 150 s, and a trip waited for it.
 case("the whole way from Stormwind to Silverpine on foot is found in seconds", function()
 	start()
