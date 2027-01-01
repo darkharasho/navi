@@ -3,7 +3,7 @@
 ## Notes: Alt-click the map and follow the line on the ground.
 ## IconTexture: Interface\AddOns\Navi\Media\Fairy
 ## Author: darkharasho
-## Version: 0.1.7
+## Version: 0.1.8
 ## SavedVariables: NaviDB, NaviEngineDB
 ## SavedVariablesPerCharacter: NaviCharDB, NaviEngineCharDB
 ## X-License: GPL-3.0-or-later
