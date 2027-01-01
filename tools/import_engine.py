@@ -601,6 +601,21 @@ end"""),
 \t\treturn sees(a, b) and not (P.refuses and P.refuses(X[a], Y[a], PZ[at[a] or 1], X[b], Y[b], PZ[at[b] or n]))
 \tend
 \t-- Nodes are reached in order, so best[b] already holds"""),
+        ("""\t\t\tlocal d = best[a] + sqrt((X[a] - X[b]) ^ 2 + (Y[a] - Y[b]) ^ 2)
+\t\t\tif d < best[b] - 1e-9 then""",
+         """\t\t\tlocal straight = sqrt((X[a] - X[b]) ^ 2 + (Y[a] - Y[b]) ^ 2)
+\t\t\tif straight > FARTHEST and b > a + 1 then
+\t\t\t\tbreak
+\t\t\tend
+\t\t\tlocal d = best[a] + straight
+\t\t\tif d < best[b] - 1e-9 then"""),
+        ("""local REFUSALS = 2
+""",
+         """local REFUSALS = 2
+-- Cells one straight segment may be long. Each entry is checked along the whole segment to it, so across open sea, where
+-- nothing is ever out of sight, a line of 3,000 yards took minutes, and no other search of the trip went on meanwhile.
+local FARTHEST = 64
+"""),
         ("""local GRAPH_DIAGONAL = sqrt(2)
 """,
          """local GRAPH_DIAGONAL = sqrt(2)

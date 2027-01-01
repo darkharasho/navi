@@ -8,6 +8,19 @@ local Engine = Navi.Engine
 -- Upstream plans 2.5 ms a slice and up to 12 while there is no route yet; Navi keeps a frame under 3 ms,
 -- with or without one. Upstream's own 2.5 would be read as leaving the choice to it.
 ns.Path.budget = 2.4
+local HURRY = 10 -- ms a frame while the player stands waiting for the answer
+local usual
+
+-- Plans faster for as long as it is on. For when the player stands still: it costs frames.
+function Engine.Hurry(on)
+	if on then
+		usual = usual or ns.Path.budget
+		ns.Path.budget = HURRY
+	elseif usual then
+		ns.Path.budget, usual = usual, nil
+	end
+end
+
 -- Entrance graphs kept decoded, in KB, while a trip is searched for; upstream keeps 16384. A walk round a mountain range
 -- searches so much of the map that the clusters pushed each other out, and were decoded 20 times each.
 ns.Path.graphKB = 24576
@@ -33,6 +46,9 @@ local CHOICES = {
 	-- Seconds the Hearthstone must save before it is spent: it takes an hour to be ready again. The engine's own 20 had
 	-- players use it to cross the city they stood in.
 	hearthMinimumSavings = 300,
+	-- And a class teleport: the whole way is weighed only after the first line is up, and one that saves less than this
+	-- would turn the player round on a way already begun.
+	teleportMinimumSavings = 300,
 }
 
 -- A yard off the road costs as much as three on it, the most the engine offers.

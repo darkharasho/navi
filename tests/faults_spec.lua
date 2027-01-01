@@ -343,7 +343,7 @@ case("an engine's save that is whole is left as it is", function()
 	saved.NaviEngineDB.flownTimes = { [paths[1].from .. ":" .. paths[1].to] = 100 }
 	saved.NaviEngineDB.anchors = { [1] = { epoch = 5, seen = 5 } }
 	saved.NaviEngineDB.somethingNew = "kept"
-	saved.NaviEngineDB.teleportMinimumSavings = 3
+	saved.NaviEngineDB.flightAllowance = 3
 	saved.NaviEngineCharDB.taxi = { [2] = true, [6] = true }
 	saved.NaviEngineCharDB.taxiNames = { [2] = "Here" }
 	saved.NaviEngineCharDB.avoided = { { kind = "flight", name = "F", ids = { "2:6" } } }
@@ -361,7 +361,7 @@ case("an engine's save that is whole is left as it is", function()
 		same(saved.NaviEngineDB.flownTimes, NaviEngineDB.flownTimes, "flownTimes")
 		same(saved.NaviEngineDB.anchors, NaviEngineDB.anchors, "anchors")
 		is(NaviEngineDB.somethingNew, "kept")
-		is(NaviEngineDB.teleportMinimumSavings, 3)
+		is(NaviEngineDB.flightAllowance, 3)
 		same(saved.NaviEngineCharDB, NaviEngineCharDB, "NaviEngineCharDB")
 	end })
 	assert(seen)

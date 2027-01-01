@@ -575,6 +575,72 @@ local function learn(slots)
 	end
 end
 
+-- Shadowfang Keep from Westfall: everything from flights to Moonglade and boats has to be weighed, which takes long.
+local KEEP = { 0, -240.5, 1538.1 }
+local WESTFALL_FLIGHTS = { { 2, "REACHABLE" }, { 4, "CURRENT" }, { 5, "REACHABLE" }, { 6, "REACHABLE" }, { 12, "REACHABLE" } }
+
+local function druid()
+	start()
+	client.level, client.class, client.raceID = 25, "DRUID", 4
+	local function knows(id) return id == 18960 end
+	C_SpellBook.IsSpellKnown, C_Spell.IsSpellUsable = knows, knows
+	client.fire("SPELLS_CHANGED")
+	for _, id in ipairs({ 33, 26, 27, 28, 4, 49, 19, 2, 6, 12, 5 }) do ns.SetTaxiKnown(id, true) end
+	ns.TravelPolicyChanged()
+end
+
+local function settled()
+	local plan = Engine.Plan()
+	return plan and not plan.provisional and not Engine.Status()
+end
+
+case("the flight map opened while a long way is still being weighed: the flight is bought in good time", function()
+	druid()
+	local usual = ns.Path.budget / 3 -- a game that draws 20 frames a second and not 60
+	ns.Path.budget = usual
+	local master = ns.TaxiNodes[4]
+	begin({ 0, master.x + 10, master.y }, KEEP)
+	routed()
+	assert(not settled(), "settled before the map was opened")
+	is(ns.Path.budget, usual, "on the way, a frame:")
+	openFlightMap(WESTFALL_FLIGHTS)
+	until_(30, function() return #taken > 0 end, "the flight")
+	run(1)
+	is(ns.Path.budget, usual, "once bought, a frame:")
+	closeFlightMap()
+	openFlightMap(WESTFALL_FLIGHTS)
+	closeFlightMap()
+	is(ns.Path.budget, usual, "with the map closed, a frame:")
+end)
+
+-- Most of it a swim up the coast, where nothing is ever out of sight: it took 150 s, and a trip waited for it.
+case("the whole way from Stormwind to Silverpine on foot is found in seconds", function()
+	start()
+	assert(Engine.LoadMaps())
+	run(5)
+	local function at(x, y) return { map = 0, x = x, y = y, z = Navi.Terrain.Height(0, x, y) } end
+	local from, to = at(-8354, 524), at(KEEP[2], KEEP[3])
+	local began = os.clock()
+	local path = ns.Path.FindSync(0, from, to, nil, ns.Hazards.Profile(from, to))
+	local took = os.clock() - began
+	assert(path and #path > 100, "no way")
+	assert(took < 30, ("took %.0f s"):format(took))
+end)
+
+-- A teleport that saves a minute would only turn you round, on a way already begun.
+case("a class teleport has to save five minutes, as the Hearthstone does", function()
+	druid()
+	begin({ 0, -11326, 1668 }, KEEP)
+	until_(150, settled, "a settled plan")
+	assert(not modes():find("teleport"), modes())
+	assert(modes():find("^walk flight"), modes())
+	Trip.Cancel()
+	run(1)
+	begin({ 0, -11326, 1668 }, { 1, 7794, -2403 })
+	until_(150, settled, "a settled plan")
+	assert(modes():find("^teleport"), "to Moonglade itself: " .. modes())
+end)
+
 case("the first settled answer is the last: a flight that turns up later is not bought", function()
 	for _, later in ipairs({ 5, 120 }) do
 		start()
@@ -750,7 +816,8 @@ case("a crossing within one continent: the boat is behind you on landing", funct
 	is(snap().state, "waiting")
 	is(leg.from.map, leg.to.map, "not within one continent:")
 	carry()
-	run(4)
+	-- 4 to 6 s, as the planning goes
+	until_(10, function() return legNow() and legNow().mode == "walk" and snap().path end, "the walk on landing")
 	local now = legNow()
 	is(now and now.mode, "walk", "the step on landing:")
 	assert(snap().path, "no line on landing: " .. tostring(snap().text))

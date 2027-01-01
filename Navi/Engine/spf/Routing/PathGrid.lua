@@ -2906,6 +2906,9 @@ end
 -- How many entries that would shorten the line but are out of sight the pull looks past from each entry. More shorten
 -- the line by under 0.3%.
 local REFUSALS = 2
+-- Cells one straight segment may be long. Each entry is checked along the whole segment to it, so across open sea, where
+-- nothing is ever out of sight, a line of 3,000 yards took minutes, and no other search of the trip went on meanwhile.
+local FARTHEST = 64
 
 -- Collapse a node path to its turns, then pull the string: the shortest line through the turns in which each pulled
 -- segment is in sight (#1024). Joining the furthest point in sight from each anchor is not the shortest line.
@@ -3090,7 +3093,11 @@ local function smooth(st, P, ends)
 	for a = 1, N - 1 do
 		local refused = 0
 		for b = a + 1, N do
-			local d = best[a] + sqrt((X[a] - X[b]) ^ 2 + (Y[a] - Y[b]) ^ 2)
+			local straight = sqrt((X[a] - X[b]) ^ 2 + (Y[a] - Y[b]) ^ 2)
+			if straight > FARTHEST and b > a + 1 then
+				break
+			end
+			local d = best[a] + straight
 			if d < best[b] - 1e-9 then
 				if b == a + 1 or clear(a, b) then
 					best[b], from[b] = d, a
