@@ -200,7 +200,7 @@ end
 
 local DEFAULTS = { preferRoads = true, lineColor = { 0.10, 0.65, 1 }, opacity = 100, thickness = 100,
 	hideInCombat = false, minimap = true, friendOfFishes = false, topMessage = "floating",
-	minimapPin = "navi", curve = 36, softness = 8, pull = 35 }
+	minimapPin = "navi", curve = 36, softness = 8, pull = 35, convenience = 5 }
 
 local function defaults()
 	for key, want in pairs(DEFAULTS) do
@@ -308,7 +308,7 @@ case("the panel: words, order, tooltips, defaults", function()
 	local columns = {
 		{ control("Button", "Line color"), opacity, thickness, control("Slider", "Curve from you"),
 			control("Slider", "Corner softness"), control("Slider", "Pull towards you"), control("Button", "Reset curve") },
-		{ control("CheckButton", "Prefer roads"), control("CheckButton", "Hide in combat"),
+		{ control("CheckButton", "Prefer roads"), control("Slider", "Efficiency"), control("CheckButton", "Hide in combat"),
 			control("CheckButton", "Show on minimap"), style("Navi"), control("CheckButton", "Friend of Fishes"),
 			control("CheckButton", "Show the way to your body"), style("Fairy"), style("Plaque"), style("GPS"),
 			style("Floating words") },
@@ -321,6 +321,21 @@ case("the panel: words, order, tooltips, defaults", function()
 			assert(c.point[5] < -185, "over the picture: " .. i)
 			if i > 1 then assert(c.point[5] < order[i - 1].point[5], "order " .. i) end
 		end
+	end
+end)
+
+case("Efficiency or convenience: minutes the engine is told, saved, and said in the tooltip", function()
+	session()
+	local ns = NaviPathData.ns
+	is(ns.Convenience(), 300000, "at first")
+	local slider = control("Slider", "Efficiency")
+	is(table.concat({ slider.low, slider.high, slider.value }, " "), "0 10 5")
+	for minutes, words in pairs({ [0] = "Always the quickest way", [1] = "saves 1 minute or more", [8] = "saves 8 minutes or more" }) do
+		slider:SetValue(minutes)
+		is(ns.Convenience(), minutes * 60000)
+		is(Settings.Get("convenience"), minutes)
+		slider.scripts.OnEnter(slider)
+		assert(GameTooltip.lines_[#GameTooltip.lines_]:find(words, 1, true), GameTooltip.lines_[#GameTooltip.lines_])
 	end
 end)
 

@@ -87,6 +87,55 @@ function Savings.PreferFlight(walk, allowance, search)
 	return flight
 end
 
+-- The flights, boats, trams and teleports of a plan: each is one more thing to find, wait for and get off.
+---@param plan SPFPlan
+---@return number
+local function Rides(plan)
+	local rides = 0
+	for _, leg in ipairs(plan.legs) do
+		if leg.mode ~= "walk" and leg.mode ~= "passage" and leg.mode ~= "lift" then
+			rides = rides + 1
+		end
+	end
+	return rides
+end
+
+---@param plan SPFPlan
+---@return number ms on foot
+local function OnFoot(plan)
+	local walking = 0
+	for _, leg in ipairs(plan.legs) do
+		if leg.mode == "walk" then
+			walking = walking + leg.arrive - leg.depart
+		end
+	end
+	return walking
+end
+
+-- A flight the whole way is less to do than a tram and then a flight, so it is taken unless the rest saves `minimum`.
+-- Half of that is the most it may add on foot.
+---@param planned SPFPlan?
+---@param minimum number ms
+---@param search fun(cutoff: number, maxWalking: number): SPFPlan?
+---@return SPFPlan?
+function Savings.PreferSimple(planned, minimum, search)
+	if not planned or Rides(planned) < 2 then
+		return nil
+	end
+	local simple = search(planned.arrive + minimum, OnFoot(planned) + minimum / 2)
+	if not simple or Rides(simple) >= Rides(planned) then
+		return nil
+	end
+	simple.preferred = true
+	-- The quicker way still needs to settle before committing to the preference.
+	simple.needsStart = simple.needsStart or planned.needsStart
+	simple.needsGoal = simple.needsGoal or planned.needsGoal
+	for _, pending in ipairs(planned.pendingWalks) do
+		simple.pendingWalks[#simple.pendingWalks + 1] = pending
+	end
+	return simple
+end
+
 -- Explain when charging for yards in the goal zone makes a ride win over the direct walk.
 ---@param plan SPFPlan
 ---@param walkTime number? direct walking time with the long-walk margin, in milliseconds

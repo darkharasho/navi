@@ -11,19 +11,50 @@ ns.Path.budget = 2.4
 local HURRY = 10 -- ms a frame while the player stands waiting for the answer
 local usual
 
--- Plans faster for as long as it is on. For when the player stands still: it costs frames.
-function Engine.Hurry(on)
-	if on then
+-- Plans faster for as long as anyone asks for it: it costs frames. why: who asks, "flight" unless said.
+local hurried = {}
+function Engine.Hurry(on, why)
+	hurried[why or "flight"] = on and true or nil
+	if next(hurried) then
 		usual = usual or ns.Path.budget
 		ns.Path.budget = HURRY
 	elseif usual then
-		ns.Path.budget, usual = usual, nil
+		if ns.Path.budget == HURRY then ns.Path.budget = usual end
+		usual = nil
 	end
 end
+
+-- Nothing to follow yet: the first way is looked for in a hurry, and then better ones at the usual pace. Not in a
+-- fight, and not for ever: where there is no way the search goes through everything. Runs only until there is a way.
+local USUAL, FIRST = ns.Path.budget, 20 -- ms a frame; seconds
+local since
+local first = CreateFrame("Frame")
+first:Hide()
+first:SetScript("OnUpdate", function(self)
+	local waiting = ns.JourneyGoal() and not ns.JourneyPlan() and not ns.Corpse.Active() -- dead, it waits
+	local fighting = InCombatLockdown()
+	since = not fighting and (since or GetTime()) or nil
+	if not waiting or since and GetTime() - since > FIRST then
+		self:Hide()
+		return Engine.Hurry(false, "first")
+	end
+	local on = not fighting
+	if on ~= (hurried.first or false) and (not on or ns.Path.budget == USUAL) then Engine.Hurry(on, "first") end
+end)
+
+hooksecurefunc(ns, "StartJourney", function()
+	since = nil
+	if ns.JourneyGoal() and not ns.JourneyPlan() then first:Show() end
+end)
 
 -- Entrance graphs kept decoded, in KB, while a trip is searched for; upstream keeps 16384. A walk round a mountain range
 -- searches so much of the map that the clusters pushed each other out, and were decoded 20 times each.
 ns.Path.graphKB = 24576
+
+-- The height of the open ground, for a place given without one. Terrain.lua is loaded after this.
+function ns.GroundHeight(map, x, y)
+	return Navi.Terrain and Navi.Terrain.Height(map, x, y)
+end
 
 local CHOICES = {
 	journey = true,
@@ -620,6 +651,16 @@ function Engine.LongSwims(on)
 	on = on and true or false
 	if on == longSwims then return end
 	longSwims = on
+	ns.TravelPolicyChanged()
+end
+
+local convenience = 0 -- ms
+function ns.Convenience() return convenience end
+
+-- How many minutes a trip with more to change between has to save over one flight all the way. 0: only time counts.
+function Engine.Convenience(minutes)
+	if minutes * 60000 == convenience then return end
+	convenience = minutes * 60000
 	ns.TravelPolicyChanged()
 end
 

@@ -62,15 +62,17 @@ end
 do
 	local best = math.huge
 	for _ = 1, 3 do
-		local client, Engine = start(true)
+		local client, Engine, ns = start(true)
 		client.step(5)
 		local p = client.player
 		p.map, p.x, p.y = 1, -6110, -1140
 		Engine.Go({ map = 1, x = -4517, y = -780 })
 		local worst, last = 0, Engine.PlanningTime()
 		for _ = 1, 600 do
+			local hurry = ns.Path.budget > 3 -- before the first way is there
 			client.step(1)
-			worst, last = math.max(worst, Engine.PlanningTime() - last), Engine.PlanningTime()
+			if not hurry then worst = math.max(worst, Engine.PlanningTime() - last) end
+			last = Engine.PlanningTime()
 		end
 		best = math.min(best, worst)
 	end
