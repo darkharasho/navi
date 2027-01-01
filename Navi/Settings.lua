@@ -17,15 +17,16 @@ local DEFAULTS = {
 	hideInCombat = false,
 	minimap = true,
 	minimapPin = "navi",
+	convenience = 5, -- minutes
 	friendOfFishes = false,
 	topMessage = "floating",
 	wayToBody = true,
 	followQuests = false, -- per character: saved as NaviCharDB.followQuests
 }
-local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 }, curve = { 4, 80, 2 }, softness = { 0, 20, 1 }, pull = { 0, 100, 5 } } -- lowest, highest, step
-local UNITS = { curve = " yd", softness = " yd" }
+local RANGES = { opacity = { 20, 100, 5 }, thickness = { 50, 250, 10 }, curve = { 4, 80, 2 }, softness = { 0, 20, 1 }, pull = { 0, 100, 5 }, convenience = { 0, 10, 1 } } -- lowest, highest, step
+local UNITS = { curve = " yd", softness = " yd", convenience = " min" }
 local PINS = { navi = "Navi", dot = "Dot", order = { "navi", "dot" } }
-local ORDER = { "preferRoads", "lineColor", "opacity", "thickness", "curve", "softness", "pull", "hideInCombat", "minimap",
+local ORDER = { "preferRoads", "convenience", "lineColor", "opacity", "thickness", "curve", "softness", "pull", "hideInCombat", "minimap",
 	"minimapPin", "friendOfFishes", "followQuests", "wayToBody", "topMessage" }
 
 local Settings = {}
@@ -90,6 +91,7 @@ local APPLY = {
 	hideInCombat = Combat,
 	minimap = function() Navi.Minimap.Refresh() end,
 	minimapPin = function() end, -- read as the pin is covered, in every frame
+	convenience = function() Engine.Convenience(Settings.Get("convenience")) end,
 	friendOfFishes = function() Engine.LongSwims(Settings.Get("friendOfFishes")) end,
 	wayToBody = function() Navi.Corpse.SetOn(Settings.Get("wayToBody")) end,
 	topMessage = function() return Navi.Prompt.SetStyle(Settings.Get("topMessage")) end,
@@ -183,16 +185,18 @@ local function Swatch(y)
 	end
 end
 
-local function Slider(key, words, y)
+-- most: what the far end is called, for a choice between two things
+local function Slider(key, words, y, x, most)
 	local low, high, step = unpack(RANGES[key])
 	local slider = CreateFrame("Slider", nil, panel, "UISliderTemplate")
 	slider:SetSize(200, 17)
-	slider:SetPoint("TOPLEFT", panel, "TOPLEFT", LEFT, y)
+	slider:SetPoint("TOPLEFT", panel, "TOPLEFT", x or LEFT, y)
 	slider:SetMinMaxValues(low, high)
 	slider:SetValueStep(step)
 	slider:SetObeyStepOnDrag(true)
 	Label(slider, words, "TOPLEFT", 0, 16)
-	local amount = Label(slider, "", "TOPRIGHT", 0, 16)
+	if most then Label(slider, most, "TOPRIGHT", 0, 16) end
+	local amount = Label(slider, "", most and "TOP" or "TOPRIGHT", most and -6 or 0, 16)
 	local showing
 	slider:SetScript("OnValueChanged", function(_, value)
 		if not showing then Settings.Set(key, math.floor(value / step + 0.5) * step) end
@@ -204,6 +208,7 @@ local function Slider(key, words, y)
 		showing = false
 		amount:SetText(value .. (UNITS[key] or "%"))
 	end
+	return slider
 end
 
 -- one button of each style, the chosen one marked
@@ -268,7 +273,7 @@ end
 local function Build()
 	panel = CreateFrame("Frame", "NaviSettingsFrame", UIParent, "BasicFrameTemplateWithInset")
 	panel:Hide()
-	panel:SetSize(470, 505)
+	panel:SetSize(470, 555)
 	panel:SetFrameStrata("HIGH")
 	panel:SetClampedToScreen(true)
 	panel:SetMovable(true)
@@ -291,13 +296,24 @@ local function Build()
 	Slider("pull", "Pull towards you", -416)
 
 	Checkbox("preferRoads", "Prefer roads", "Keep to roads, even where cutting across is a good deal shorter.", -192)
-	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -220)
-	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -248)
-	Pins(-280)
-	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -304)
-	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -332)
-	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -360)
-	Styles(-392)
+	local ease = Slider("convenience", "Efficiency", -240, RIGHT, "Convenience")
+	ease:SetScript("OnEnter", function(self)
+		local minutes = Settings.Get("convenience")
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Efficiency or convenience")
+		GameTooltip:AddLine(minutes == 0 and "Always the quickest way, however many changes it has."
+			or ("One flight all the way, unless changing on the way saves %d minute%s or more."):format(minutes, minutes == 1 and "" or "s"),
+			1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	ease:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	Checkbox("hideInCombat", "Hide in combat", "Hides the line while you're fighting.", -270)
+	Checkbox("minimap", "Show on minimap", "Shows your route on the minimap too.", -298)
+	Pins(-330)
+	Checkbox("friendOfFishes", "Friend of Fishes", "Lets Navi send you on long swims when they're quicker.", -354)
+	Checkbox("followQuests", "Follow my quests", "Draws the way to the quest you focus, or your nearest watched one.", -382)
+	Checkbox("wayToBody", "Show the way to your body", "When you die, draws the line back to your body.", -410)
+	Styles(-442)
 
 	Reset("Reset curve", LEFT, { "curve", "softness", "pull" })
 	Reset("Reset all", LEFT + 105, ORDER)

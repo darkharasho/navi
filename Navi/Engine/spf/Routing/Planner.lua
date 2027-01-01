@@ -647,6 +647,7 @@ local function Solve(options, cache, check, weigh)
 			discarded = {},
 		}
 	end
+	local flightsOnly = false -- leaves out trams, boats and zeppelins (Savings.PreferSimple); a lift is part of a walk
 	local function Search(withoutHearth, withoutTeleports, cutoff, ridden, assumeKnown, ownLabels, maxWalking)
 		local labels
 		if ownLabels then
@@ -746,6 +747,9 @@ local function Solve(options, cache, check, weigh)
 						canLeave = false
 					end
 					if withoutTeleports and edge.teleport and not edge.partyPortal and not edge.teleport.bind then
+						canLeave = false
+					end
+					if flightsOnly and edge.route and edge.mode ~= "lift" then
 						canLeave = false
 					end
 					if walked and edge.mode == "walk" and not edge.transfer then
@@ -1001,6 +1005,17 @@ local function Solve(options, cache, check, weigh)
 	planned, withoutHearth, withoutTeleports = ns.Savings.Apply(planned, function(hearth, noTeleports, cutoff)
 		return Search(hearth, noTeleports, cutoff)
 	end, savings)
+	if next(taxis) and ns.Convenience and ns.Convenience() > 0 then
+		local simple = ns.Savings.PreferSimple(planned, ns.Convenience(), function(cutoff, maxWalking)
+			flightsOnly = true
+			local found = Search(true, true, cutoff, false, false, false, maxWalking)
+			flightsOnly = false
+			return found
+		end)
+		if simple then
+			return simple
+		end
+	end
 	if next(taxis) and (options.flightAllowance or 0) > 0 then
 		local flight = ns.Savings.PreferFlight(planned, options.flightAllowance or 0, function(cutoff, maxWalking)
 			return Search(true, withoutTeleports or teleportMinimum > 0, cutoff, false, false, false, maxWalking)

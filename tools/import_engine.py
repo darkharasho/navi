@@ -358,7 +358,89 @@ local function RefreshCosts(forced, replace, setting)
 \t\tend
 """),
     ),
+    "Routing/Savings.lua": (
+        ("""-- Explain when charging for yards in the goal zone makes a ride win over the direct walk.
+""",
+         """-- The flights, boats, trams and teleports of a plan: each is one more thing to find, wait for and get off.
+---@param plan SPFPlan
+---@return number
+local function Rides(plan)
+\tlocal rides = 0
+\tfor _, leg in ipairs(plan.legs) do
+\t\tif leg.mode ~= "walk" and leg.mode ~= "passage" and leg.mode ~= "lift" then
+\t\t\trides = rides + 1
+\t\tend
+\tend
+\treturn rides
+end
+
+---@param plan SPFPlan
+---@return number ms on foot
+local function OnFoot(plan)
+\tlocal walking = 0
+\tfor _, leg in ipairs(plan.legs) do
+\t\tif leg.mode == "walk" then
+\t\t\twalking = walking + leg.arrive - leg.depart
+\t\tend
+\tend
+\treturn walking
+end
+
+-- A flight the whole way is less to do than a tram and then a flight, so it is taken unless the rest saves `minimum`.
+-- Half of that is the most it may add on foot.
+---@param planned SPFPlan?
+---@param minimum number ms
+---@param search fun(cutoff: number, maxWalking: number): SPFPlan?
+---@return SPFPlan?
+function Savings.PreferSimple(planned, minimum, search)
+\tif not planned or Rides(planned) < 2 then
+\t\treturn nil
+\tend
+\tlocal simple = search(planned.arrive + minimum, OnFoot(planned) + minimum / 2)
+\tif not simple or Rides(simple) >= Rides(planned) then
+\t\treturn nil
+\tend
+\tsimple.preferred = true
+\t-- The quicker way still needs to settle before committing to the preference.
+\tsimple.needsStart = simple.needsStart or planned.needsStart
+\tsimple.needsGoal = simple.needsGoal or planned.needsGoal
+\tfor _, pending in ipairs(planned.pendingWalks) do
+\t\tsimple.pendingWalks[#simple.pendingWalks + 1] = pending
+\tend
+\treturn simple
+end
+
+-- Explain when charging for yards in the goal zone makes a ride win over the direct walk.
+"""),
+    ),
     "Routing/Planner.lua": (
+        ("""\tlocal function Search(withoutHearth, withoutTeleports, cutoff, ridden, assumeKnown, ownLabels, maxWalking)
+""",
+         """\tlocal flightsOnly = false -- leaves out trams, boats and zeppelins (Savings.PreferSimple); a lift is part of a walk
+\tlocal function Search(withoutHearth, withoutTeleports, cutoff, ridden, assumeKnown, ownLabels, maxWalking)
+"""),
+        ("""\t\t\t\t\tif walked and edge.mode == "walk" and not edge.transfer then
+""",
+         """\t\t\t\t\tif flightsOnly and edge.route and edge.mode ~= "lift" then
+\t\t\t\t\t\tcanLeave = false
+\t\t\t\t\tend
+\t\t\t\t\tif walked and edge.mode == "walk" and not edge.transfer then
+"""),
+        ("""\tif next(taxis) and (options.flightAllowance or 0) > 0 then
+""",
+         """\tif next(taxis) and ns.Convenience and ns.Convenience() > 0 then
+\t\tlocal simple = ns.Savings.PreferSimple(planned, ns.Convenience(), function(cutoff, maxWalking)
+\t\t\tflightsOnly = true
+\t\t\tlocal found = Search(true, true, cutoff, false, false, false, maxWalking)
+\t\t\tflightsOnly = false
+\t\t\treturn found
+\t\tend)
+\t\tif simple then
+\t\t\treturn simple
+\t\tend
+\tend
+\tif next(taxis) and (options.flightAllowance or 0) > 0 then
+"""),
         ("""local LONG_WALK, RIDE_MARGIN = 600000, 1.1
 """, """local LONG_WALK, RIDE_MARGIN = 600000, 1.1
 -- The most arrivals the search for that ride weighs before the walk stands. A walk of twenty minutes needs 2,000 at the

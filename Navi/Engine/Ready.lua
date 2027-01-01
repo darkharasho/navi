@@ -649,6 +649,16 @@ function Engine.LongSwims(on)
 	ns.TravelPolicyChanged()
 end
 
+local convenience = 0 -- ms
+function ns.Convenience() return convenience end
+
+-- How many minutes a trip with more to change between has to save over one flight all the way. 0: only time counts.
+function Engine.Convenience(minutes)
+	if minutes * 60000 == convenience then return end
+	convenience = minutes * 60000
+	ns.TravelPolicyChanged()
+end
+
 local function Usable(v) return v ~= nil and (not canaccessvalue or canaccessvalue(v)) end
 Engine.Usable = Usable
 
