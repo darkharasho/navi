@@ -816,7 +816,8 @@ case("a crossing within one continent: the boat is behind you on landing", funct
 	is(snap().state, "waiting")
 	is(leg.from.map, leg.to.map, "not within one continent:")
 	carry()
-	run(4)
+	-- 4 to 6 s, as the planning goes
+	until_(10, function() return legNow() and legNow().mode == "walk" and snap().path end, "the walk on landing")
 	local now = legNow()
 	is(now and now.mode, "walk", "the step on landing:")
 	assert(snap().path, "no line on landing: " .. tostring(snap().text))
