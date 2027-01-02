@@ -93,6 +93,7 @@ Map.lua
 Minimap.lua
 Core.lua
 Corpse.lua
+Places.lua
 Coords.lua
 Heights.lua
 Caves.lua

@@ -494,6 +494,20 @@ function Engine.Entrance(instance)
 	return ns.Entrances[instance]
 end
 
+-- where a creature that stands still stands on a map: its first recorded spawn, in whole yards
+function Engine.Spawn(map, creature)
+	local spawns = ns.IdleSpawns and ns.IdleSpawns[map] and ns.IdleSpawns[map][creature]
+	if type(spawns) ~= "string" then return nil end
+	local x, y, z = spawns:match("^%s*(%-?%d+)%s+(%-?%d+)%s+(%-?%d+)")
+	if x then return tonumber(x), tonumber(y), tonumber(z) end
+end
+
+-- a flight master's spot, by its node
+function Engine.TaxiSpot(node)
+	local n = ns.TaxiNodes[node]
+	if n then return n.map, n.x, n.y, n.z end
+end
+
 function Engine.Riding()
 	return ns.CurrentRide()
 end
