@@ -51,6 +51,12 @@ case("several", function()
 	is(#Places.Find(""), 0)
 end)
 
+case("one or two letters are only ever a short name", function()
+	for _, text in ipairs({ "h", "i", "x", "v", "s", "ah", "on", "go", "me", "te" }) do is(#Places.Find(text), 0, text) end
+	for _, text in ipairs({ "dm", "if", "bb", "st", "sw", "tm" }) do is(#Places.Find(text), 1, text) end
+	only("gol", "Goldshire")
+end)
+
 case("no short name twice", function()
 	local owner = {}
 	for _, entry in ipairs(Places.List()) do

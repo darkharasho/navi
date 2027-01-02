@@ -93,6 +93,8 @@ local LIST = {
 	{ name = "Nighthaven", short = { "moonglade" }, taxi = 62 },
 }
 
+local STARTED = 3 -- letters typed before the start of a name counts: "h" is not Hammerfall, nor "ah" Ahn'Qiraj
+
 local function Compact(text)
 	return (text:gsub("’", "'"):lower():gsub("[^%w]", ""))
 end
@@ -105,7 +107,8 @@ end
 
 function Places.List() return LIST end
 
--- the places a typed name fits: a short name, else a full name, else the start of either. Empty when none fits.
+-- the places a typed name fits: a short name, else a full name, else the start of either once three letters are typed.
+-- Empty when none fits.
 function Places.Find(text)
 	local typed = Compact(text or "")
 	if typed == "" then return {} end
@@ -121,6 +124,7 @@ function Places.Find(text)
 	end
 	if #short > 0 then return short end
 	if #full > 0 then return full end
+	if #typed < STARTED then return {} end
 	return started
 end
 

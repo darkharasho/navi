@@ -155,7 +155,14 @@ case("several places", function()
 end)
 
 case("too many places", function()
+	local find = Navi.Places.Find
+	Navi.Places.Find = function()
+		local all = {}
+		for i, entry in ipairs(Navi.Places.List()) do all[i] = entry end
+		return all
+	end
 	SlashCmdList.NAVI("s")
+	Navi.Places.Find = find
 	is(Trip.Active(), false)
 	is(#printed, 1)
 	local names = printed[1]:match("^Navi: s could be (.-)…%. Type more of the name%.$")
@@ -185,9 +192,11 @@ case("coordinates still first", function()
 end)
 
 case("unknown words", function()
+	SlashCmdList.NAVI("h")
+	is(Trip.Active(), false)
 	SlashCmdList.NAVI("nowhere")
 	is(Trip.Active(), false)
-	assert(printed[1]:find("/navi deadmines", 1, true), printed[1])
+	assert(printed[2]:find("/navi deadmines", 1, true), printed[2])
 end)
 
 if failed > 0 then
