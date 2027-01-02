@@ -33,6 +33,8 @@ That's all there is to learn. To stop, Alt-click the marker or type `/navi`. To 
 
 Got coordinates from a guide? Type `/navi 45.8, 58.2` for the zone you're in, or `/navi Westfall 45.8, 58.2` for another.
 
+Going to a dungeon or a town? Type its name, or the short name everyone uses: `/navi deadmines`, `/navi dm`, `/navi brd`, `/navi booty bay`. Dungeons lead to the way in, towns to the inn.
+
 ## What you get
 
 <p align="center">
