@@ -5,7 +5,8 @@ local Engine, Trip = Navi.Engine, Navi.Trip
 local Usable = Engine.Usable
 
 local ZONE = 3 -- Enum.UIMapType.Zone; what is above it is a map inside a zone
-local EXAMPLE = "Type it like this: /navi 45.8, 58.2 or /navi Westfall 45.8, 58.2"
+local EXAMPLE = "Type it like this: /navi deadmines, /navi 45.8, 58.2 or /navi Westfall 45.8, 58.2"
+local LISTED = 6 -- places named when a name fits several
 local STOP = { [""] = true, stop = true, cancel = true, clear = true }
 
 local Coords = {}
@@ -34,6 +35,33 @@ local function Named(name)
 	return not several and found or nil
 end
 
+-- a place known by name: one starts the trip, several are named. False when no place fits.
+local function Place(text)
+	local found = Navi.Places.Find(text)
+	if #found == 0 then return false end
+	if #found == 1 then
+		local spot, cave = Navi.Places.Spot(found[1])
+		if not spot then return false end
+		if cave then
+			local name = found[1].name
+			local whose = name:sub(-1) == "s" and name .. "'" or name .. "'s"
+			print("Navi: the maps end before " .. whose .. " door, so I'll take you as far as they go.")
+		end
+		Trip.Start(spot)
+		return true
+	end
+	local names = {}
+	for i = 1, math.min(#found, LISTED) do names[i] = found[i].name end
+	local list
+	if #found > LISTED then
+		list = table.concat(names, ", ") .. "…"
+	else
+		list = table.concat(names, ", ", 1, #names - 1) .. " or " .. names[#names]
+	end
+	print("Navi: " .. text .. " could be " .. list .. ". Type more of the name.")
+	return true
+end
+
 -- What was typed after /navi: false when it asks to stop; anything else is a place, or is answered with how to type one.
 function Coords.Go(message)
 	if STOP[message:lower():match("^%s*(.-)%s*$")] then return false end
@@ -42,6 +70,7 @@ function Coords.Go(message)
 	message = message:gsub("(%d+),(%d+)([,;/%s]%s*)(%d+),(%d+)", "%1.%2 %4.%5")
 	local zone, x, y = message:match("^%s*(%D-)[%s:,;]*(%d+%.?%d*)%s*[,;/%s]%s*(%d+%.?%d*)")
 	if not x then
+		if Place(message:match("^%s*(.-)%s*$")) then return true end
 		print("Navi: I didn't get that. " .. EXAMPLE)
 		return true
 	end

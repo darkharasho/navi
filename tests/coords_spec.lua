@@ -130,6 +130,66 @@ case("nothing does what it did", function()
 	is(Trip.Active(), false)
 end)
 
+case("a place by name", function()
+	SlashCmdList.NAVI("sfk")
+	near(Trip.Goal(), 0, -230.99, 1571.57)
+	is(#printed, 0, "printed:")
+end)
+
+case("a town by name", function()
+	SlashCmdList.NAVI("Goldshire")
+	near(Trip.Goal(), 0, -9463, 16)
+	is(#printed, 0, "printed:")
+end)
+
+case("a place replaces the trip", function()
+	SlashCmdList.NAVI("45 58")
+	SlashCmdList.NAVI("sfk")
+	near(Trip.Goal(), 0, -230.99, 1571.57)
+end)
+
+case("several places", function()
+	SlashCmdList.NAVI("razorfen")
+	is(Trip.Active(), false)
+	is(printed[1], "Navi: razorfen could be Razorfen Kraul or Razorfen Downs. Type more of the name.")
+end)
+
+case("too many places", function()
+	SlashCmdList.NAVI("s")
+	is(Trip.Active(), false)
+	is(#printed, 1)
+	local names = printed[1]:match("^Navi: s could be (.-)…%. Type more of the name%.$")
+	assert(names, printed[1])
+	local count = select(2, names:gsub(", ", "")) + 1
+	is(count, 6, names)
+end)
+
+case("a door past the maps", function()
+	local cave = { map = 1, x = 4151, y = 896, z = -17 }
+	local door = NaviPathData.ns.Entrances[48]
+	Navi.Unmapped.Door = function(map, x, y)
+		if map == door.map and x == door.x and y == door.y then return cave end
+	end
+	SlashCmdList.NAVI("bfd")
+	near(Trip.Goal(), 1, 4151, 896)
+	is(printed[1], "Navi: the maps end before Blackfathom Deeps' door, so I'll take you as far as they go.")
+end)
+
+case("coordinates still first", function()
+	SlashCmdList.NAVI("aq40")
+	local door = NaviPathData.ns.Entrances[531]
+	near(Trip.Goal(), door.map, door.x, door.y)
+	Trip.Cancel()
+	SlashCmdList.NAVI("Westfall 45.8, 58.2")
+	near(Trip.Goal(), world(1436, 45.8, 58.2))
+end)
+
+case("unknown words", function()
+	SlashCmdList.NAVI("nowhere")
+	is(Trip.Active(), false)
+	assert(printed[1]:find("/navi deadmines", 1, true), printed[1])
+end)
+
 if failed > 0 then
 	print(failed .. " failed")
 	os.exit(1)
