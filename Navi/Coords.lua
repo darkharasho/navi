@@ -40,14 +40,15 @@ local function Place(text)
 	local found = Navi.Places.Find(text)
 	if #found == 0 then return false end
 	if #found == 1 then
-		local spot, cave = Navi.Places.Spot(found[1])
+		local place = found[1]
+		local spot, cave = Navi.Places.Spot(place)
 		if not spot then return false end
 		if cave then
-			local name = found[1].name
-			local whose = name:sub(-1) == "s" and name .. "'" or name .. "'s"
-			print("Navi: the maps end before " .. whose .. " door, so I'll take you as far as they go.")
+			print("Navi: going to " .. place.name .. ". The maps end before its door, so I'll take you as far as they go.")
+		else
+			print("Navi: going to " .. place.name .. " (" .. Navi.Places.Kind(place) .. ").")
 		end
-		Trip.Start(spot)
+		Trip.Start(spot, place.name)
 		return true
 	end
 	local names = {}

@@ -128,6 +128,13 @@ function Places.Find(text)
 	return started
 end
 
+-- what at a place it leads to, as said to the player
+function Places.Kind(entry)
+	if entry.dungeon then return "the way in" end
+	if entry.inn then return "the inn" end
+	return "the flight master"
+end
+
 -- where a place leads: a dungeon's door, a town's inn. A door past the end of the walking maps leads to where they end
 -- instead, and the cave is the second value.
 function Places.Spot(entry)

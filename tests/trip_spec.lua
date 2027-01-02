@@ -346,6 +346,22 @@ case("a search over 1 s with no route says so", function()
 	shows("walking")
 end)
 
+case("a search for a named place says its name, and the next trip forgets it", function()
+	reset()
+	script.searching = true
+	script.legs = nil
+	Trip.Start(GOAL, "Deadmines")
+	report("route")
+	run(1.1)
+	shows("planning", "Finding the way to Deadmines...")
+	Trip.Cancel()
+	reset()
+	script.searching = true
+	go(nil)
+	run(1.1)
+	shows("planning", "Finding the way...")
+end)
+
 case("a search under 1 s says nothing", function()
 	reset()
 	script.searching = true

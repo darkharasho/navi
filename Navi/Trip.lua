@@ -27,6 +27,7 @@ local shown = { state = "idle", revision = 0 }
 local drawn -- a copy of the path's points, to tell a new path from the same one
 local active, goal, ticker, queued, starting
 local searching -- set while there is nothing to draw yet
+local named -- the name the trip's place was typed as (/navi deadmines), said while searching
 local lost -- set while a walk cannot be drawn
 local fighting -- set by a pick made in combat, or by living again in one, until the fight ends
 local waited -- you have been dead since the trip was last under way
@@ -434,7 +435,7 @@ local function Update()
 			end
 		end)
 	elseif searching.long then
-		text = "Finding the way..."
+		text = named and ("Finding the way to " .. named .. "...") or "Finding the way..."
 	end
 	Publish(state, path, text, sub, info)
 end
@@ -504,7 +505,8 @@ local function Begin(point, kept)
 	end
 end
 
-local function Start(point, kept)
+local function Start(point, kept, name)
+	named = name
 	if not listening then
 		listening = true
 		Engine.OnChange(OnEngine)
@@ -521,15 +523,16 @@ local function Start(point, kept)
 	geterrorhandler()(problem)
 end
 
-function Trip.Start(point)
-	Start(point)
+-- name: what the place is called, when it was asked for by name
+function Trip.Start(point, name)
+	Start(point, nil, name)
 end
 
 Engine.OnResume(function()
 	-- on the next frame: the engine is still starting it
 	C_Timer.After(0, function()
 		local point = Engine.Goal()
-		if point and not active then Start(point, true) end
+		if point and not active then Start(point, true) end -- the name is not kept over a reload
 	end)
 end)
 
