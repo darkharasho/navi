@@ -515,6 +515,32 @@ test("a quest picked mid-trip is restored and the camera carries on", function()
 	assert(w.client.quest == 42)
 end)
 
+test("a quest another addon tracks again straight after the marker takes over is not picked (Forever Routes)", function()
+	local w = world()
+	w.client.quest = 176
+	local set = C_SuperTrack.SetSuperTrackedQuestID
+	local guide = true
+	C_SuperTrack.SetSuperTrackedQuestID = function(id)
+		set(id)
+		if guide and id == 0 then C_Timer.After(0.05, function() set(176) end) end
+	end
+	w.Camera.Start()
+	for _ = 1, 240 do
+		w.client.step(1)
+		assert(w.Camera.Picked() == nil, "handed back, taken for picked")
+	end
+	assert(w.Camera.Focus() == 176, "the focus")
+	guide = false
+	w.client.step(120)
+	set(0)
+	w.client.step(120)
+	set(176)
+	w.client.step(2)
+	assert(w.Camera.Picked() == 176, "picked by the player later")
+	C_SuperTrack.SetSuperTrackedQuestID = set
+	w.Camera.Stop()
+end)
+
 test("another pin set mid-trip comes back at the end", function()
 	local w = world()
 	original_waypoint(w.client)

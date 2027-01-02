@@ -314,6 +314,10 @@ local ours -- the waypoint we placed, in map terms
 local anchor -- the same in world terms, while the marker can be read against it
 local lastSeen = {} -- the quest and the others last seen tracked, to tell what is new
 local clock, retakenAt, ownedSince = 0, nil, nil
+-- When the marker last changed what the game tracks. The quest it let go of, tracked again within ECHO seconds, was
+-- given back by another addon answering that (Forever Routes keeps its quest tracked), not picked by the player.
+local changedAt = -math.huge
+local ECHO = 1
 local blocked, unreadable = false, false
 local placed, newest = {}, 0 -- our recent pins, in map terms
 -- Whether a tracked waypoint goes before the corpse is decided inside the client, so it is asked for and seen.
@@ -436,7 +440,8 @@ local function Note()
 	if quest and quest ~= lastSeen.quest then
 		if quest ~= 0 then
 			held.newest = "quest"
-			if lastSeen.quest then picked = quest end -- not what was tracked when we began
+			local echo = quest == held.quest and clock - changedAt < ECHO
+			if lastSeen.quest and not echo then picked = quest end -- not what was tracked when we began
 		end
 		held.quest, lastSeen.quest = quest, quest
 	end
@@ -479,6 +484,7 @@ local function LetGo()
 		if Leading() or OnCorpse() then return end
 		local kind, found = Kind(), nil
 		if kind == Enum.SuperTrackingType.Quest then
+			changedAt = clock
 			C_SuperTrack.SetSuperTrackedQuestID(0)
 		else
 			for _, other in ipairs(OTHERS) do
@@ -545,6 +551,7 @@ local function Plant(px, py, transform, yaw)
 	spot.x, spot.y = transform.World(spot.mx, spot.my)
 	C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(transform.uiMap, spot.mx, spot.my))
 	C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+	changedAt = clock
 	LetGo()
 	patience, lately.moved = SETTLE, 0
 	ours = { uiMap = transform.uiMap, x = spot.mx, y = spot.my }
